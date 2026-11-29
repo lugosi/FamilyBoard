@@ -690,7 +690,7 @@ function buildSystemPrompt(input: {
   wikiConfigured: boolean;
   wikiIndex: string | null;
   skillsIndex: string | null;
-  devices: { hue: boolean; spotify: boolean; catlink: boolean };
+  devices: { hue: boolean; spotify: boolean; catlink: boolean; nest: boolean };
   petlibroConfigured?: boolean;
   stravaConfigured?: boolean;
   actor?: AgentActor;
@@ -730,7 +730,7 @@ function buildSystemPrompt(input: {
     SHOPPING_LISTS_SKILL.replace(/^skills\/shopping-lists\.md — /, ""),
     "=== END SHOPPING LISTS SKILL ===",
   );
-  if (input.devices.hue || input.devices.spotify || input.devices.catlink) {
+  if (input.devices.hue || input.devices.spotify || input.devices.catlink || input.devices.nest) {
     const bits: string[] = [];
     if (input.devices.hue) {
       bits.push(
@@ -742,6 +742,11 @@ function buildSystemPrompt(input: {
     }
     if (input.devices.catlink) {
       bits.push("CatLink litter box: catlink_control for clean_now, refill_litter, change_bag, reset_bin.");
+    }
+    if (input.devices.nest) {
+      bits.push(
+        'Nest thermostats: nest_thermostat action=status to read, action=set to change mode (heat, cool, heat_cool, off) or target in °F (targetF for heat/cool, heatF+coolF for heat_cool). Pass device (e.g. "downstairs") when several thermostats exist. Report tool errors (Eco mode, offline, out of range) plainly; do not retry around them.',
+      );
     }
     lines.push(
       "You can control home devices linked on the FamilyBoard:",

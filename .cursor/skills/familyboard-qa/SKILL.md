@@ -9,7 +9,7 @@ description: >-
 
 Follow this skill when the user asks to QA / smoke-test / verify the board / pre-merge check.
 
-Do **not** mutate devices in default QA (no CatLink Clean, Hue toggles, Spotify play/pause) unless the user explicitly asks.
+Do **not** mutate devices in default QA (no CatLink Clean, Hue toggles, Nest thermostat changes, Spotify play/pause) unless the user explicitly asks.
 
 ## Fixed order
 

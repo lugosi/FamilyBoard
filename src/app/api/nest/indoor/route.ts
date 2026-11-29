@@ -10,6 +10,7 @@ import {
   mapGoogleOAuthError,
   pickClimateDevice,
 } from "@/lib/nest-sdm";
+import { listThermostats } from "@/lib/nest-thermostat";
 
 export async function GET(request: Request) {
   try {
@@ -101,6 +102,7 @@ export async function GET(request: Request) {
       deviceName: name,
       hasData: Number.isFinite(tempC) || Number.isFinite(humidity),
       history: await getClimateHistory12h(),
+      thermostats: listThermostats(deviceList),
       apiVersion: NEST_API_VERSION,
     });
   } catch (e) {
