@@ -1,6 +1,14 @@
+import { getGoogleAccessToken } from "@/lib/google";
 import {
-  getGoogleAccessToken,
-} from "@/lib/google";
+  ThermostatError,
+  listThermostats,
+  mapSdmCommandError,
+  planThermostatChange,
+  resolveThermostat,
+  type ThermostatChangeRequest,
+  type ThermostatPlan,
+  type ThermostatState,
+} from "@/lib/nest-thermostat";
 
 export const NEST_API_VERSION = 4;
 const SDM_SCOPE = "https://www.googleapis.com/auth/sdm.service";
@@ -8,6 +16,7 @@ const SDM_SCOPE = "https://www.googleapis.com/auth/sdm.service";
 export type NestDevice = {
   name?: string;
   type?: string;
+  parentRelations?: Array<{ parent?: string; displayName?: string }>;
   traits?: {
     "sdm.devices.traits.Info"?: { customName?: string };
     "sdm.devices.traits.Temperature"?: { ambientTemperatureCelsius?: number };
@@ -107,6 +116,61 @@ export async function fetchNestSdmState(
     devices: devicesResult,
     deviceList: devicesResult.data?.devices ?? [],
   };
+}
+
+export async function executeNestCommand(
+  accessToken: string,
+  deviceName: string,
+  command: string,
+  params: Record<string, unknown>,
+): Promise<void> {
+  if (!/^enterprises\/[^/]+\/devices\/[^/]+$/.test(deviceName)) {
+    throw new ThermostatError("device_not_found", "Invalid thermostat id.", 404);
+  }
+  const res = await fetch(
+    `https://smartdevicemanagement.googleapis.com/v1/${deviceName}:executeCommand`,
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ command, params }),
+      cache: "no-store",
+    },
+  );
+  if (res.ok) return;
+  const body = (await res.json().catch(() => null)) as SdmErrorBody | null;
+  throw mapSdmCommandError(res.status, body?.error?.message);
+}
+
+export type NestThermostatChangeResult = {
+  thermostat: ThermostatState;
+  plan: ThermostatPlan;
+  /** True when nothing needed sending (already in the requested mode, no setpoint). */
+  unchanged: boolean;
+};
+
+/** Read thermostats, validate the request against the chosen device, then send SDM commands. */
+export async function changeNestThermostat(
+  accessToken: string,
+  enterpriseId: string,
+  selector: string | null | undefined,
+  req: ThermostatChangeRequest,
+): Promise<NestThermostatChangeResult> {
+  const state = await fetchNestSdmState(accessToken, enterpriseId);
+  if (state.devices.status === 401) throw mapSdmCommandError(401, null);
+  if (state.devices.status === 403) throw mapSdmCommandError(403, state.devices.data?.error?.message);
+  if (!state.devices.ok) {
+    throw new ThermostatError(
+      "upstream_error",
+      `Failed to read Nest devices${state.devices.data?.error?.message ? `: ${state.devices.data.error.message}` : ""}`,
+      502,
+    );
+  }
+  const thermostat = resolveThermostat(listThermostats(state.deviceList), selector);
+  const plan = planThermostatChange(thermostat, req);
+  for (const c of plan.commands) {
+    await executeNestCommand(accessToken, thermostat.name, c.command, c.params);
+  }
+  return { thermostat, plan, unchanged: plan.commands.length === 0 };
 }
 
 export { getGoogleAccessToken as getNestAccessToken };

@@ -43,6 +43,8 @@ import {
 } from "@/lib/weather";
 import { wmoLabel } from "@/lib/wmo";
 import { IndoorClimateCharts } from "@/components/IndoorClimateCharts";
+import { NestThermostatControls } from "@/components/NestThermostatControls";
+import type { ThermostatState } from "@/lib/nest-thermostat";
 import { BoardSettingsWidget, GearIcon } from "@/components/BoardSettingsWidget";
 import { useBoardSettings } from "@/components/useBoardSettings";
 import type { ClimateHistorySample } from "@/lib/nest-climate-history";
@@ -103,6 +105,7 @@ type IndoorClimate = {
   hasData?: boolean;
   error?: string;
   history?: ClimateHistorySample[];
+  thermostats?: ThermostatState[];
 };
 
 type SpotifyDevice = {
@@ -4063,7 +4066,22 @@ export function Board({
                       to enable Nest indoor readings.
                     </p>
                   ) : indoorClimate?.hasData ? (
-                    <div className="mt-3">
+                    <div className="mt-3 space-y-3">
+                      <NestThermostatControls
+                        thermostats={indoorClimate.thermostats ?? []}
+                        onUpdate={(t) =>
+                          setIndoorClimate((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  thermostats: (prev.thermostats ?? []).map((x) =>
+                                    x.id === t.id ? t : x,
+                                  ),
+                                }
+                              : prev,
+                          )
+                        }
+                      />
                       <IndoorClimateCharts history={indoorClimate.history ?? []} />
                     </div>
                   ) : indoorClimate?.error ? (

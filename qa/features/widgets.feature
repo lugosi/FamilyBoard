@@ -57,6 +57,13 @@ Feature: Right-column widgets
     And auth status has googleLinked true
     Then the "Indoor" widget shows climate UI or an empty-data state
 
+  Scenario: Indoor thermostat controls (manual only, mutates the device)
+    Given auth status has nestConfigured true
+    And GET "/api/nest/indoor" returns a "thermostats" array with mode, targetF, availableModes, and eco
+    Then the "Indoor" widget shows a mode selector and a target stepper per thermostat
+    And POST "/api/nest/thermostat" with targetF 49 or 91 returns 400 and does not change the device
+    And Eco mode shows locked controls and POST returns 409 with an Eco message
+
   Scenario: Indoor when Nest is not ready
     Given auth status has nestConfigured false or googleLinked false
     Then the "Indoor" widget shows Link Google or Nest setup copy
@@ -68,6 +75,6 @@ Feature: Right-column widgets
     And "turn the living room to 0%" turns it off
 
   # Default QA does NOT cover:
-  # - Control POSTs (/api/*/control, Hue toggles, Spotify transport, CatLink Clean/…)
+  # - Control POSTs (/api/*/control, /api/nest/thermostat, Hue toggles, Spotify transport, CatLink Clean/…)
   # - Visual regression / screenshots
   # - Full OAuth link flows (unless the user asks)

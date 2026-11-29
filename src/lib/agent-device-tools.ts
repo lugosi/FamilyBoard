@@ -1,7 +1,20 @@
 import type { AgentTool } from "./agent";
 import { executeCatlinkAction, getCatlinkConfig, type CatlinkAction } from "./catlink";
+import { getBackgroundGoogleRedirectUri } from "./app-url";
 import { fetchHouseDashboard, formatHouseDashboardText } from "./house-dashboard";
+import { getNestProjectId, readGoogleTokens, requireGoogleOAuthEnv } from "./google";
 import { controlHueArea, isHueConfigured, listHueAreas } from "./hue";
+import {
+  changeNestThermostat,
+  fetchNestSdmState,
+  getNestAccessToken,
+} from "./nest-sdm";
+import {
+  ThermostatError,
+  applyPlanToState,
+  listThermostats,
+  modeLabel,
+} from "./nest-thermostat";
 import { readSpotifyTokens, requireSpotifyOAuthEnv, spotifyApiFetch } from "./spotify";
 import { playSpotifyContext } from "./spotify-play";
 
@@ -26,6 +39,16 @@ async function isSpotifyReady(): Promise<boolean> {
   return Boolean((await readSpotifyTokens())?.refresh_token);
 }
 
+async function isNestReady(): Promise<boolean> {
+  try {
+    requireGoogleOAuthEnv();
+  } catch {
+    return false;
+  }
+  if (!getNestProjectId()) return false;
+  return Boolean((await readGoogleTokens())?.refresh_token);
+}
+
 async function isCatlinkReady(): Promise<boolean> {
   return Boolean(await getCatlinkConfig());
 }
@@ -34,19 +57,22 @@ export async function deviceToolsAvailable(): Promise<{
   hue: boolean;
   spotify: boolean;
   catlink: boolean;
+  nest: boolean;
 }> {
-  const [hue, spotify, catlink] = await Promise.all([
+  const [hue, spotify, catlink, nest] = await Promise.all([
     isHueConfigured(),
     isSpotifyReady(),
     isCatlinkReady(),
+    isNestReady(),
   ]);
-  return { hue, spotify, catlink };
+  return { hue, spotify, catlink, nest };
 }
 
 export function buildDeviceTools(ready: {
   hue: boolean;
   spotify: boolean;
   catlink: boolean;
+  nest: boolean;
 }): AgentTool[] {
   const tools: AgentTool[] = [
     {
@@ -277,6 +303,70 @@ export function buildDeviceTools(ready: {
           reset_bin: "CatLink · reset bin",
         };
         return { response: { ok: true, action }, label: labels[action] };
+      },
+    });
+  }
+
+  if (ready.nest) {
+    tools.push({
+      declaration: {
+        name: "nest_thermostat",
+        description:
+          "Read or change Nest thermostats. action=status lists each thermostat's mode, target, and current temperature (°F). action=set changes mode and/or target. Pass device as the room/thermostat name (e.g. downstairs) when more than one exists. For heat or cool use targetF; for heat_cool use heatF and coolF. Targets are limited to 50–90°F and refused while the thermostat is in Eco mode or off.",
+        parameters: {
+          type: "object",
+          properties: {
+            action: { type: "string", enum: ["status", "set"] },
+            device: {
+              type: "string",
+              description: 'Thermostat name from status, e.g. "Downstairs"',
+            },
+            mode: { type: "string", enum: ["heat", "cool", "heat_cool", "off"] },
+            targetF: { type: "number", description: "Single target in °F for heat or cool mode" },
+            heatF: { type: "number", description: "Low target in °F for heat_cool mode" },
+            coolF: { type: "number", description: "High target in °F for heat_cool mode" },
+          },
+          required: ["action"],
+        },
+      },
+      async run(args) {
+        const action = str(args.action) ?? "";
+        const projectId = getNestProjectId();
+        if (!projectId) throw new Error("Set GOOGLE_NEST_PROJECT_ID");
+        try {
+          const token = await getNestAccessToken(getBackgroundGoogleRedirectUri());
+          if (action === "status") {
+            const { deviceList } = await fetchNestSdmState(token, projectId);
+            const thermostats = listThermostats(deviceList);
+            return {
+              response: { thermostats },
+              label: `Nest · ${thermostats.length} thermostat(s)`,
+            };
+          }
+          if (action !== "set") throw new Error("Unsupported Nest action");
+          const result = await changeNestThermostat(token, projectId, str(args.device), {
+            mode: args.mode,
+            targetF: args.targetF,
+            heatF: args.heatF,
+            coolF: args.coolF,
+          });
+          const t = applyPlanToState(result.thermostat, result.plan);
+          const what =
+            t.mode === "HEATCOOL"
+              ? `${modeLabel(t.mode)} ${t.heatF}–${t.coolF}°F`
+              : t.mode && t.mode !== "OFF" && t.targetF !== null
+                ? `${modeLabel(t.mode)} ${t.targetF}°F`
+                : t.mode
+                  ? modeLabel(t.mode)
+                  : "updated";
+          return {
+            response: { ok: true, unchanged: result.unchanged, thermostat: t },
+            label: `Nest · ${t.label} · ${what}`,
+          };
+        } catch (e) {
+          if (e instanceof ThermostatError) throw new Error(e.message);
+          throw e;
+        }
       },
     });
   }

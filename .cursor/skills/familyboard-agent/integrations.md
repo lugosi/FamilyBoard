@@ -125,6 +125,10 @@ Env: `PETLIBRO_EMAIL`, `PETLIBRO_PASSWORD`, optional `PETLIBRO_REGION`, `PETLIBR
 - Same Google OAuth client; needs Device Access **enterprise** project id + PCM authorize (`/api/auth/nest/pcm`).
 - `invalid_grant` → clear tokens, ask user to re-link.
 - Indoor charts: `IndoorClimateCharts.tsx`.
+- **Thermostat control** (`nest-thermostat.ts` pure planner/validator, `executeNestCommand` / `changeNestThermostat` in `nest-sdm.ts`): `GET /api/nest/indoor` also returns `thermostats[]`; `POST|PATCH /api/nest/thermostat` `{ deviceId?, mode?, targetF?, heatF?, coolF?, unit? }` (°F default; SDM is °C). UI: `NestThermostatControls.tsx` (mode buttons + steppers, applies 800 ms after the last tap).
+- Scope: the existing `sdm.service` scope already covers read **and** `executeCommand` (SetMode, SetHeat, SetCool, SetRange) — no re-link just for this. A 403 means the PCM grant lacks device control: re-run `/api/auth/nest/pcm` and tick the thermostat.
+- Rules: targets 50–90 °F, heat/cool gap ≥ 3 °F; HEAT/COOL take `targetF`, HEATCOOL takes `heatF`+`coolF`, OFF refuses temps. Eco (`MANUAL_ECO`) and offline devices are refused with 409 (we never silently turn Eco off). Mode change runs before setpoint. Clear errors carry a `code`.
+- Agent tool `nest_thermostat` (`status` | `set`, `device` matched by room name like "downstairs") only appears when Google is linked and `GOOGLE_NEST_PROJECT_ID` is set. Tests: `scripts/nest-thermostat.test.mjs`. Untested against a live Nest at time of writing.
 
 ## Status codes (Board expectations)
 
