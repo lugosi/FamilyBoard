@@ -2,10 +2,10 @@ import { NextResponse } from "next/server";
 import {
   controlHueArea,
   getHueBridgeIp,
-  HUE_THEMES,
   listHueAreas,
   readHueUsername,
 } from "@/lib/hue";
+import { buildHueActionPlan } from "@/lib/hue-action";
 
 export async function PATCH(
   request: Request,
@@ -18,11 +18,21 @@ export async function PATCH(
     return NextResponse.json({ error: "Hue not configured" }, { status: 501 });
   }
 
-  let body: { on?: boolean; theme?: string };
+  let body: { on?: boolean; theme?: string; brightness?: unknown };
   try {
-    body = (await request.json()) as { on?: boolean; theme?: string };
+    body = (await request.json()) as { on?: boolean; theme?: string; brightness?: unknown };
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+
+  const theme = (typeof body.theme === "string" ? body.theme : "").trim().toLowerCase();
+  try {
+    buildHueActionPlan({ on: body.on, theme, brightness: body.brightness });
+  } catch (e) {
+    return NextResponse.json(
+      { error: e instanceof Error ? e.message : "Invalid Hue request" },
+      { status: 400 },
+    );
   }
 
   try {
@@ -31,23 +41,11 @@ export async function PATCH(
     if (!area) {
       return NextResponse.json({ error: "Unknown Hue area" }, { status: 404 });
     }
-    const theme = (body.theme ?? "").trim().toLowerCase();
-    if (theme && !(theme in HUE_THEMES)) {
-      return NextResponse.json(
-        { error: "Unknown theme. Use bright, relax, focus, or nightlight." },
-        { status: 400 },
-      );
-    }
-    if (typeof body.on !== "boolean" && !theme) {
-      return NextResponse.json(
-        { error: 'Provide { "on": true|false } or { "theme": "bright|relax|focus|nightlight" }' },
-        { status: 400 },
-      );
-    }
     const result = await controlHueArea({
       area: area.name,
       on: body.on,
       theme: theme || undefined,
+      brightness: body.brightness,
     });
     return NextResponse.json({ ok: true, ...result });
   } catch (e) {

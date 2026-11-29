@@ -61,6 +61,12 @@ Feature: Right-column widgets
     Given auth status has nestConfigured false or googleLinked false
     Then the "Indoor" widget shows Link Google or Nest setup copy
 
+  Scenario: Hue brightness (manual, needs a paired bridge)
+    Given Hue is paired
+    When I ask the agent "dim the living room to 40%"
+    Then control_lights is called with brightness 40 and the room is on at about 40%
+    And "turn the living room to 0%" turns it off
+
   # Default QA does NOT cover:
   # - Control POSTs (/api/*/control, Hue toggles, Spotify transport, CatLink Clean/…)
   # - Visual regression / screenshots

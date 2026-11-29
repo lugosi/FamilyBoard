@@ -1,28 +1,23 @@
 import fs from "fs/promises";
 import path from "path";
 import { getDataDir } from "./data-dir";
+import { buildHueActionPlan, hueBriToPercent, type HueTheme } from "./hue-action";
 import { squashHueAreaName } from "./hue-name";
 
+export { HUE_THEMES, type HueTheme } from "./hue-action";
 export { squashHueAreaName } from "./hue-name";
 
 const HUE_FILE = "hue.json";
 
 type HueFile = { username: string };
 
-export const HUE_THEMES = {
-  bright: { on: true, bri: 254, ct: 250 },
-  relax: { on: true, bri: 170, ct: 367 },
-  focus: { on: true, bri: 220, ct: 233 },
-  nightlight: { on: true, bri: 25, ct: 447 },
-} as const;
-
-export type HueTheme = keyof typeof HUE_THEMES;
-
 export type HueArea = {
   id: string;
   name: string;
   type: "room" | "zone";
   on: boolean;
+  /** Last brightness set on the group, 1-100 percent (from the bridge's group action). */
+  brightness?: number;
 };
 
 export function getHueBridgeIp(): string | null {
@@ -87,7 +82,7 @@ export async function listHueAreas(): Promise<HueArea[]> {
   if (!res.ok) throw new Error(`Hue bridge returned ${res.status}`);
   const raw = (await res.json()) as Record<
     string,
-    { name?: string; type?: string; state?: { any_on?: boolean }; action?: { on?: boolean } }
+    { name?: string; type?: string; state?: { any_on?: boolean }; action?: { on?: boolean; bri?: number } }
   >;
   return Object.entries(raw)
     .map(([id, g]) => {
@@ -98,6 +93,9 @@ export async function listHueAreas(): Promise<HueArea[]> {
         name: g.name ?? `Area ${id}`,
         type: t as "room" | "zone",
         on: Boolean(g.state?.any_on ?? g.action?.on),
+        ...(typeof g.action?.bri === "number"
+          ? { brightness: hueBriToPercent(g.action.bri) }
+          : {}),
       };
     })
     .filter((v): v is HueArea => Boolean(v))
@@ -130,28 +128,38 @@ export async function controlHueArea(input: {
   area: string;
   on?: boolean;
   theme?: string;
-}): Promise<{ area: HueArea; on: boolean; theme?: HueTheme }> {
-  const hasOn = typeof input.on === "boolean";
-  const themeRaw = input.theme?.trim().toLowerCase() ?? "";
-  const theme = themeRaw ? (themeRaw as HueTheme) : undefined;
-  if (!hasOn && !theme) {
-    throw new Error('Say on/off, or a theme: bright, relax, focus, nightlight');
-  }
-  if (theme && !(theme in HUE_THEMES)) {
-    throw new Error("Unknown theme. Use bright, relax, focus, or nightlight.");
-  }
+  /** Percent 0-100 (also "40%"); 0 turns the room off. */
+  brightness?: unknown;
+}): Promise<{ area: HueArea; on: boolean; theme?: HueTheme; brightness?: number }> {
+  const plan = buildHueActionPlan(input);
   const area = await findHueArea(input.area);
   const { bridgeIp, username } = await requireHue();
-  const payload = theme ? HUE_THEMES[theme] : { on: Boolean(input.on) };
   const res = await hueBridgeFetch(bridgeIp, username, `/groups/${area.id}/action`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
+    body: JSON.stringify(plan.payload),
   });
   if (!res.ok) throw new Error(`Hue bridge returned ${res.status}`);
+  const errors = ((await res.json().catch(() => [])) as unknown);
+  if (Array.isArray(errors)) {
+    const failed = errors.find(
+      (r): r is { error: { description?: string } } =>
+        Boolean(r) && typeof r === "object" && "error" in r,
+    );
+    if (failed) {
+      throw new Error(`Hue bridge rejected the change: ${failed.error.description ?? "unknown error"}`);
+    }
+  }
   return {
-    area: { ...area, on: theme ? true : Boolean(input.on) },
-    on: theme ? true : Boolean(input.on),
-    ...(theme ? { theme } : {}),
+    area: {
+      ...area,
+      on: plan.on,
+      ...(plan.brightness !== undefined && plan.brightness > 0
+        ? { brightness: plan.brightness }
+        : {}),
+    },
+    on: plan.on,
+    ...(plan.theme ? { theme: plan.theme } : {}),
+    ...(plan.brightness !== undefined ? { brightness: plan.brightness } : {}),
   };
 }

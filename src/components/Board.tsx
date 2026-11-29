@@ -62,6 +62,7 @@ type HueArea = {
   name: string;
   on: boolean;
   type: string;
+  brightness?: number;
 };
 
 type Status = {
@@ -264,6 +265,40 @@ function HueBulbTitleIcon({ on }: { on: boolean }) {
     >
       <path d={HUE_BULB_PATH} />
     </svg>
+  );
+}
+
+function HueBrightnessSlider({
+  name,
+  value,
+  disabled,
+  onCommit,
+}: {
+  name: string;
+  value: number;
+  disabled: boolean;
+  onCommit: (percent: number) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  return (
+    <div className="mt-1.5 flex items-center gap-2">
+      <input
+        type="range"
+        min={0}
+        max={100}
+        step={5}
+        value={draft}
+        disabled={disabled}
+        aria-label={`${name} brightness`}
+        className="min-w-0 flex-1 accent-amber-400 disabled:opacity-40"
+        onChange={(e) => setDraft(Number(e.target.value))}
+        onPointerUp={() => draft !== value && onCommit(draft)}
+        onKeyUp={() => draft !== value && onCommit(draft)}
+      />
+      <span className="w-9 shrink-0 text-right text-xs tabular-nums text-slate-400 sm:text-sm">
+        {draft}%
+      </span>
+    </div>
   );
 }
 
@@ -1722,6 +1757,22 @@ export function Board({
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ theme }),
+    });
+    setBusy(null);
+    if (!res.ok) {
+      const j = (await res.json().catch(() => ({}))) as { error?: string };
+      setMessage(j.error ?? "Hue request failed");
+      return;
+    }
+    await fetchBoard();
+  }
+
+  async function applyHueBrightness(id: string, brightness: number) {
+    setBusy(`hue-bri-${id}`);
+    const res = await fetch(`/api/hue/areas/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ brightness }),
     });
     setBusy(null);
     if (!res.ok) {
@@ -3830,6 +3881,13 @@ export function Board({
                                 {area.on ? "On" : "Off"}
                               </button>
                             </div>
+                            <HueBrightnessSlider
+                              key={`${area.id}-${area.brightness ?? "x"}-${area.on}`}
+                              name={area.name}
+                              value={area.on ? (area.brightness ?? 100) : 0}
+                              disabled={busy === `hue-bri-${area.id}`}
+                              onCommit={(pct) => void applyHueBrightness(area.id, pct)}
+                            />
                           </li>
                         ))}
                       </ul>
@@ -3893,6 +3951,13 @@ export function Board({
                                       {area.on ? "On" : "Off"}
                                     </button>
                                   </div>
+                                  <HueBrightnessSlider
+                                    key={`${area.id}-${area.brightness ?? "x"}-${area.on}`}
+                                    name={area.name}
+                                    value={area.on ? (area.brightness ?? 100) : 0}
+                                    disabled={busy === `hue-bri-${area.id}`}
+                                    onCommit={(pct) => void applyHueBrightness(area.id, pct)}
+                                  />
                                 </li>
                               ))}
                             </ul>
