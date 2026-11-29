@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "qa:smoke": "node scripts/qa-smoke.mjs",
-    "test": "node --test scripts/*.test.mjs"
+    "test": "node --test scripts/*.test.mjs",
+    "docs:sync-wiki": "node scripts/sync-overview-to-wiki.mjs"
   },
   "dependencies": {
     "@resvg/resvg-js": "^2.6.2",

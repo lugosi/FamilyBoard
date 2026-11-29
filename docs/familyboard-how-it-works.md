@@ -1,0 +1,189 @@
+---
+title: How FamilyBoard and its assistant work
+summary: Plain-language tour of the FamilyBoard dashboard and the AI assistant (tools, approvals, memory, scheduler), its current limits, and a list of idea starters.
+tags: [familyboard, assistant, overview, ideas]
+updated: 2026-11-28
+last_reviewed: 2026-11-28
+---
+
+# How FamilyBoard and its assistant work
+
+**Last reviewed: 2026-11-28** (against the code at that date). Source of truth is `docs/familyboard-how-it-works.md` in the FamilyBoard repo; the wiki copy at `familyboard/how-it-works.md` is published from it, so edit the repo file, not the wiki page.
+
+Written so Caroline can skim it and brainstorm what to build next. Snapshot of the code as of late November 2026. If something here disagrees with the app, the app wins.
+
+## 1. What FamilyBoard is
+
+FamilyBoard is a web app that runs at home (on the TrueNAS server) and shows on a wall display, tablet or phone. It has two tabs:
+
+- **Board**: the live dashboard (calendar plus a column of widgets).
+- **AI**: the assistant chat, the family wiki browser, and a Tools area.
+
+An optional unlock code can protect it if it is reachable from the internet.
+
+### Board widgets
+
+| Widget | What it does |
+|---|---|
+| **Calendar** | Main area. Google Calendar, weeks start Monday, shows 3 weeks by default and moves forward on its own. Shows daily weather icons. |
+| **Clock** | Time. The board turns greyscale at night (after sunset or 10pm, until sunrise or 7am). |
+| **Weather** | Now, high/low, rain chance, and morning / afternoon / night summary. Free Open-Meteo data, no account. |
+| **Indoor (Nest)** | Thermostat readings with indoor temperature and humidity charts, and controls. Uses Google Nest. Needs a one-time Google Device Access setup. |
+| **Hue** | Philips Hue lights on the home network. Scenes: bright, relax, focus, nightlight. |
+| **Spotify** | Now playing, devices, play/pause/skip/volume, and a built-in web player. Needs Spotify Premium. |
+| **Catlink** | Litter box: Clean, Refill, Change bag, Reset; cat weight, pee and poop counts today; red blinking alert when the waste bin is full. |
+| **Petlibro** | Cat feeder and water fountain: portions eaten, water drunk, food and water level. Feeds long-term diet history. |
+| **Settings** | Pick the AI model, colour theme, night mode, and reorder or hide widgets. |
+
+Widgets can be collapsed, reordered, hidden, or expanded to full size.
+
+### Other places
+
+- **Gmail**: there is no inbox widget. Instead there is a "drop-box" inbox: forward an email (a school notice, an invitation) to the linked Gmail account, then "Scan inbox" (button, assistant request, or an optional timer). It pulls out to-dos and calendar events and labels the email as processed.
+- **Wiki browser** (AI tab, Wiki view): browse, search, edit, move and delete the family's notes. See section 2.
+- **Strava**: each family member can link their own account; the assistant can then summarise training.
+
+## 2. How the assistant works
+
+### Where it runs
+
+- **Web**: the AI tab (and an "Ask" overlay opened from the Board). One prompt box, many saved conversations. If you send another message while it is thinking, it folds the new text into the same question and answers once.
+- **Slack**: the same assistant answers DMs and @mentions, replies in threads, and sends scheduled messages. It is open to the whole family Slack workspace. It connects outward to Slack, so the board does not have to be exposed.
+
+Same brain, same tools, same wiki in both places.
+
+### The model
+
+Google **Gemini**, via an API key. Default is the cheapest, **Gemini 3.5 Flash-Lite**. The Settings widget can switch to 3.6 Flash, 3.8 Flash, Gemini 4 Hydrogen (most capable, most expensive) or the legacy 2.5 Flash. The Settings choice beats the environment variable, which beats the default. The assistant works by "function calling": the model decides which tool to call, the server runs it, and the result goes back to the model, repeating until it can answer.
+
+Built-in rules: only state facts from tool results, attached files or wiki pages it actually read; say "I couldn't find it" instead of guessing; the latest message is the task, and earlier messages are only background. The server rejects a wiki write that is about a different topic than the latest message.
+
+### Tools it has
+
+| Group | Tools | Available when |
+|---|---|---|
+| Calendar | list calendars, find / create / update / delete events | Google linked |
+| Inbox | scan the Gmail drop-box into to-dos and events | Google linked |
+| Google Sheets | read a spreadsheet (shared link) | Google linked with Sheets access |
+| To-dos | list, add, update, complete (shopping items can carry a link; it suggests an Amazon search link if none given) | always; stored in the wiki at `todos/list.md` when the wiki is on |
+| Wiki | search, read, create page, edit a section, rewrite page, move, delete, save as a reusable skill | wiki configured |
+| Web | `search_web` (Google Search through Gemini) and `fetch_url` (read any public page, calendar feed or PDF, safely) | always |
+| House | "house dashboard" overview: lights, climate, litter, feeders, music, with tappable follow-up actions | devices linked |
+| Lights | list lights, control lights by room | Hue paired |
+| Music | Spotify: play/pause/next, play an album, play a mood (searches playlists) | Spotify linked, needs an active speaker |
+| Litter box | Catlink: clean, refill, change bag, reset | Catlink linked |
+| Pet diet | `petlibro_consumption`: today plus history of food, water and weight, with charts | Petlibro linked |
+| Training | Strava athlete, recent activities, training summary | Strava linked |
+| Photos | `correct_image_reading`: fix what the assistant read from a photo | after an image upload |
+| Charts | tools can return charts; shown in the web chat, as PNG pictures in Slack | always |
+
+You can also attach PDFs and photos in chat or Slack.
+
+**Skills** are reusable how-tos saved as wiki pages under `skills/` (for example shopping lists, Strava training). The assistant can save a conversation as a skill ("do this again next week with new data") and scheduled checks can run a skill.
+
+### Approval flow: what asks first, what runs silently
+
+**Needs Approve / Deny (tap in chat, or the buttons or typing "approve" / "deny" in Slack):**
+
+- Creating, changing or deleting calendar events.
+- Any change to the shared family wiki: create page, edit section, rewrite, move, delete, save skill.
+
+A pending request expires after 30 minutes.
+
+**Runs immediately:**
+
+- All reading (calendar, wiki, web, sheets, inbox, device status).
+- To-do add / update / complete.
+- Device actions: lights, Spotify, litter box.
+- Scheduled checks and the morning brief.
+- Notes in your own personal `.context` folder (below), with exceptions.
+
+### Sessions and memory
+
+There are four layers:
+
+1. **Web chat history**: saved conversations on the server. Not put in the wiki.
+2. **Slack short-term memory**: roughly the last 12 turns, forgotten after about 30 minutes of quiet, per DM or channel thread.
+3. **Personal context (Slack)**: durable notes in the hidden wiki folder `.context/<SlackUserId>/`. When someone first DMs the bot, it creates a profile, an `open-loops.md` (things still pending), and `pets.md` / `strava.md` when relevant. Each Slack turn, the assistant sees an index of that person's pages, reads the relevant ones, and quietly writes back new durable facts (a trip, a hike, a preference, a work item) without being told to "remember". Facts look like `- Prefers miles · created: 2026-01-15 · updated: 2026-03-01 · weight: 3`. Each fact stays fresh for **30 days times its weight** (weight 1 to 5, bumped when it comes up again). Stale facts are still listed, but the assistant must confirm or drop them before using them. Silent writes only apply to the speaker's own folder, and fall back to Approve if the message had a photo or file, or used the web, inbox or sheets that turn.
+4. **The family wiki as shared memory**: a folder of markdown pages in a private GitHub repo (`people/`, `house/`, `recipes/`, `school/`, `health/`, `travel/`, `notes/`, `todos/`, `skills/`). Pages have a short front-matter header (title, summary, tags, last updated). The assistant is given an index (title and summary of every page), not the page text, and reads pages when needed. Every save is a GitHub commit, so history and undo are in GitHub. Edits that clash with someone else's change are refused instead of overwriting.
+
+### Scheduler and morning brief
+
+- **Scheduled checks**: saved prompts that run on a repeating schedule (for example every morning, weekdays, a certain time). They are managed in AI, Tools, Scheduled checks. Each run is one snapshot, for example fetch a page and report the price shown. The reply always says what it found, including "nothing changed". Results go to a web chat and / or Slack DMs. A missed run still fires once when the server comes back.
+- **Morning brief**: a built-in scheduled check that gathers calendar, weather, to-dos and house status and sends them to chosen people. People subscribe by DMing the bot (`morning on` / `morning off`). The recipient list can also come from wiki `people/` pages that have a Slack ID.
+- **Price and web tracking** is just a scheduled check whose prompt says "look at this page / search this and tell me the price".
+
+### Photos and files
+
+When you upload a photo, the assistant reads it once and stores only the **text it read**, for **24 hours**. The picture itself is never kept. After that turn, the text stands in for the photo, and anyone in the chat can correct it. Photos are meant for filling in records (an event flyer, a school sheet), and the assistant is told not to quote them back. In stored history the reply to a photo turn is replaced with a placeholder. PDFs are turned into text on upload.
+
+### Privacy: current state
+
+- Today everything lives in **one shared private GitHub wiki** and is readable by whoever holds the access token, and by the AI service (Gemini) when it is used. Do not store card numbers or similar.
+- The hidden `.context/<SlackUserId>/` folders are hidden from the wiki browser and each person's Slack turns can only read their own folder, but they are **not truly private**: they sit in the same repo.
+- **Planned ("Layer B")**: a separate private GitHub repo per person for personal context. Not built yet.
+- Slack is open to the whole workspace. The board can be locked with an access code.
+- Device passwords and login tokens are stored on the server's data disk, not in the wiki.
+
+## 3. Current limits and known gaps
+
+- **Gemini only**; the default model is the small one, so complex multi-step requests can miss. The bigger models cost more.
+- **Approve step is shared**: anyone in the chat or Slack can approve a calendar or wiki change. There is no "only Caroline can approve".
+- **No true private memory** yet (Layer B above). Personal notes are shared-repo storage.
+- **Personal memory exists only in Slack.** The web AI tab does not read or write `.context` folders.
+- **One snapshot, not a live watcher**: scheduled checks run at set times; there is no "tell me the moment X changes".
+- **Limited alerting**: the board shows the full waste-bin alert, but the assistant does not proactively message about devices (low food, bin full, thermostat out of range) unless a scheduled check asks it to.
+- **Gmail is read-only**: it can sort mail into to-dos and events but cannot reply or send. No Gmail inbox widget.
+- **No two-way grocery or ordering**: shopping items are links, not purchases.
+- **Music**: needs an active Spotify speaker and Premium; mood search uses playlist search, so Spotify's own curated playlists may not show up.
+- **Device clouds are unofficial**: Catlink and Petlibro use the apps' private APIs and can break when the vendor changes them. Only one Catlink phone-app login at a time. Petlibro needs an email and password account.
+- **Photos are short-lived**: the reading is kept 24 hours and the original is never kept, so you cannot ask about an old photo tomorrow.
+- **Web search** is only as good as Google Search grounding; local store stock and prices are often not found.
+- **Wiki limits**: pages are text only (no images); folders up to three levels deep; the assistant sees only titles and summaries until it opens a page, so a vague summary makes a page hard to find.
+- **Slack-first scheduling**: Slack DMs need people to have messaged the bot (or have a Slack ID on a `people/` page).
+- **Reading chats**: web conversations are not searchable by the assistant, and are not in the wiki.
+
+## 4. Idea starters
+
+Each line: the idea, then **Builds on** (what exists) and **Needs** (what to build).
+
+### Kids and school
+
+1. **School paper to calendar**: snap a photo of the school flyer or newsletter, event goes on the calendar after one Approve. **Builds on:** photo reading, calendar tools, Approve flow. **Needs:** a school-specific skill page; maybe a standing "who is this for" question.
+2. **Weekly school brief**: Sunday evening message with each kid's week, what to bring, early-release days. **Builds on:** scheduled checks, morning brief, `school/` wiki pages. **Needs:** a skill that reads the school pages plus the week's calendar; a Sunday schedule.
+3. **Forms and deadlines tracker**: permission slips and fees as to-dos with due dates, nagged until done. **Builds on:** to-dos, inbox drop-box, scheduler. **Needs:** due dates as real fields (today they are free text) and a reminder run.
+
+### Chores
+
+4. **Chore rotation**: who does what this week, shown on the board and in Slack. **Builds on:** wiki page, to-dos, scheduler. **Needs:** a rotation rule in a skill; a small board widget or a morning-brief section.
+5. **Done-and-reward tracker**: kids mark chores done in Slack, points stored in the wiki. **Builds on:** Slack, wiki edits. **Needs:** a points page format; decide whether kid edits skip Approve.
+
+### Meals
+
+6. **Dinner planner**: plan the week from recipes and the calendar (busy nights get easy meals). **Builds on:** `recipes/` pages, calendar, wiki search. **Needs:** a planning skill; a meal-plan page; display on the board.
+7. **Shopping list from the plan**: turn the week's meals into the shopping to-do list. **Builds on:** shopping to-dos with links, `fetch_url`. **Needs:** ingredient parsing from recipes; grouping by store or aisle.
+
+### Pets
+
+8. **Cat health nudges**: tell us when weight, water or litter visits drift from normal. **Builds on:** Petlibro and Catlink history (about 180 days), scheduled checks. **Needs:** a threshold or trend check and a proactive Slack message.
+9. **Vet and meds tracker**: shots, flea treatment and refills as calendar entries with reminders. **Builds on:** `health/` wiki pages, calendar, `pets.md`. **Needs:** a pet-care skill; recurring event creation.
+
+### Home
+
+10. **Scenes by voice or message**: "movie night" dims lights, pauses the thermostat change, starts a playlist. **Builds on:** Hue, Spotify and Nest tools. **Needs:** an agent tool for Nest control (the board has it, the assistant does not yet) and a named-scene definition.
+11. **Maintenance reminders**: filter changes, smoke-alarm batteries, warranty expiry. **Builds on:** `house/` pages, scheduler, calendar. **Needs:** dates stored in a consistent page format and a monthly check.
+12. **Away and bedtime mode**: one request that turns off lights, lowers the thermostat, and reports anything open. **Builds on:** house dashboard, Hue. **Needs:** Nest control as a tool; a short checklist skill.
+
+### Travel
+
+13. **Trip planner page**: build a trip page (flights, hotel, packing list, documents) from forwarded emails. **Builds on:** inbox drop-box, `travel/` wiki, web fetch, calendar. **Needs:** extract confirmation details into a trip template; a packing list per person based on weather.
+
+### Money
+
+14. **Price watch and bills due**: watch a product page, and list bills due this week from forwarded emails. **Builds on:** scheduled checks with web fetch, inbox scan. **Needs:** a bill extraction rule, a due-date field, a decision about privacy for money information (the wiki is shared).
+
+### Memory
+
+15. **"What did we decide?" family log**: after a conversation or decision, save a short dated note and retrieve it later (gift ideas, school choices, medical advice). **Builds on:** wiki pages, `save_skill`, search. **Needs:** a decisions page format and a prompt habit to log them.
+16. **Private notes for each person (Layer B)**: finish the planned personal repos so personal context is truly private. **Builds on:** `.context` design, fact weights. **Needs:** per-person GitHub repo and token handling; web AI tab support for personal memory.
+17. **Yearly "gift and sizes" memory**: kids' sizes, gift ideas, party notes, resurfaced a month before a birthday. **Builds on:** `people/` pages, calendar, scheduler. **Needs:** birthdays as structured data and a "30 days before" run.

@@ -117,6 +117,10 @@ Read [integrations.md](integrations.md) before touching CatLink, Petlibro, Spoti
 - Stats: cat weight + pee + poop from pet health APIs; waste bin from `garbage_tobe_full`
 - Phone: `parsePhoneInput()` strips country code; password ≤ 16 chars; password login only
 
+## Overview page (keep it current)
+
+`docs/familyboard-how-it-works.md` is the owner-facing overview (widgets, agent tools, approvals, memory/privacy, scheduler, limits, idea starters). The repo file is the source of truth; the family wiki copy `familyboard/how-it-works.md` is published from it with `npm run docs:sync-wiki` (needs `WIKILM_GITHUB_TOKEN`; `-- --dry-run` previews). Any PR that adds, removes, or changes a widget, agent tool, approval behavior, memory/privacy behavior, integration, or scheduler feature must update that file in the same PR (plus Idea starters / Known gaps if affected) and bump the `Last reviewed` date. Never edit the wiki copy directly.
+
 ## Workflow for new features
 
 ```
@@ -126,6 +130,7 @@ Read [integrations.md](integrations.md) before touching CatLink, Petlibro, Spoti
 4. Add Board UI with collapse + busy + fetchBoard
 5. Update .env.example
 6. npm run build
+7. Update docs/familyboard-how-it-works.md (see Overview page above)
 ```
 
 ## Anti-patterns

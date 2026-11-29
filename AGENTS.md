@@ -19,6 +19,10 @@ For QA / smoke / pre-merge verification:
 
 Verify non-trivial changes with `npm run build`.
 
+## Keep the overview page current
+
+The plain-language overview of the board and the assistant lives at [`docs/familyboard-how-it-works.md`](docs/familyboard-how-it-works.md) (published to the family wiki as `familyboard/how-it-works.md`). Any change that adds, removes, or changes a **widget, agent tool, approval behavior, memory/privacy behavior, integration, or scheduler feature** must update that file in the same PR, including its **Idea starters** and **Current limits and known gaps** sections when affected, and bump the `Last reviewed` date (the line under the title and `last_reviewed` in the front matter). After merge, publish it with `WIKILM_GITHUB_TOKEN=... npm run docs:sync-wiki` (use `-- --dry-run` to preview).
+
 ## Cursor Cloud specific instructions
 
 - Node 22 and npm are on the default image. Install with `npm ci`. Start the app with `npm run dev` (port 3000). Open the board at `http://localhost:3000`. Next.js 16 blocks dev assets (and hydration) when the page is opened as `127.0.0.1`, so the board stays on its server-rendered placeholders and tabs do not switch.
