@@ -91,7 +91,7 @@ export function buildDeviceTools(ready: {
         declaration: {
           name: "control_lights",
           description:
-            "Turn a Hue room/zone on or off, or set a theme (bright, relax, focus, nightlight). Match the room name from list_lights (e.g. Living room).",
+            "Turn a Hue room/zone on or off, set its brightness as a percent (0-100; 0 turns it off), or set a theme (bright, relax, focus, nightlight). Match the room name from list_lights (e.g. Living room). For \"dim the living room to 40%\" pass brightness 40. If no level is given for \"dim\", ask which level.",
           parameters: {
             type: "object",
             properties: {
@@ -101,7 +101,12 @@ export function buildDeviceTools(ready: {
               },
               on: {
                 type: "boolean",
-                description: "true = on, false = off (omit when setting a theme)",
+                description: "true = on, false = off (omit when setting a theme or brightness)",
+              },
+              brightness: {
+                type: "number",
+                description:
+                  "Brightness percent 0-100 (mapped to Hue 1-254). 0 turns the room off; any higher value turns it on at that level. Can be combined with a theme to override the theme's level.",
               },
               theme: {
                 type: "string",
@@ -117,15 +122,20 @@ export function buildDeviceTools(ready: {
             area: str(args.area) ?? "",
             on: bool(args.on),
             theme: str(args.theme),
+            brightness: args.brightness,
           });
+          const bri = result.brightness;
           const what = result.theme
-            ? `${result.theme} in ${result.area.name}`
-            : `${result.on ? "On" : "Off"} · ${result.area.name}`;
+            ? `${result.theme}${bri !== undefined ? ` ${bri}%` : ""} in ${result.area.name}`
+            : bri !== undefined && bri > 0
+              ? `${bri}% · ${result.area.name}`
+              : `${result.on ? "On" : "Off"} · ${result.area.name}`;
           return {
             response: {
               area: result.area.name,
               on: result.on,
               theme: result.theme ?? null,
+              brightnessPercent: result.brightness ?? null,
             },
             label: what,
           };

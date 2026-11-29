@@ -734,7 +734,7 @@ function buildSystemPrompt(input: {
     const bits: string[] = [];
     if (input.devices.hue) {
       bits.push(
-        "Hue lights: call list_lights then control_lights with the room name (e.g. Living room). You can turn rooms on/off or set theme bright/relax/focus/nightlight.",
+        "Hue lights: call list_lights then control_lights with the room name (e.g. Living room). You can turn rooms on/off, set brightness as a percent 0-100 (brightness; 0 = off, e.g. \"dim the kitchen to 40%\"), or set theme bright/relax/focus/nightlight.",
       );
     }
     if (input.devices.spotify) {

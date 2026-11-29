@@ -116,6 +116,7 @@ Env: `PETLIBRO_EMAIL`, `PETLIBRO_PASSWORD`, optional `PETLIBRO_REGION`, `PETLIBR
 
 - LAN to bridge; pair via `/api/hue/pair` (press bridge button).
 - Themes: `bright | relax | focus | nightlight`.
+- Brightness: percent 0-100 (`brightness` on `controlHueArea`, `control_lights`, and `PATCH /api/hue/areas/:id`) mapped to Hue `bri` 1-254; 0 = off. Logic and validation live in `src/lib/hue-action.ts` (unit-tested in `scripts/hue-brightness.test.mjs`). Brightness + theme overrides the theme's `bri`; `on:false` + brightness > 0 is rejected. `listHueAreas` returns the group's last-set `brightness` percent (not live bulb state). Not yet verified against a live bridge.
 - Persist username in `hue.json`; needs `HUE_BRIDGE_IP`.
 - Agent tools (when paired): `list_lights`, `control_lights` (room name match via `squashHueAreaName`). Also Spotify `spotify_control` and CatLink `catlink_control` when those integrations are ready (`src/lib/agent-device-tools.ts`).
 
