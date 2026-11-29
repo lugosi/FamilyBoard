@@ -49,6 +49,12 @@ These `.feature` files are **agent specs**, not an executable Cucumber suite. In
 
 Unexpected **5xx**, **401 Locked** (gate on without cookie), or connection errors = fail.
 
+## Pre-merge checklist
+
+- [ ] `npm run lint`, `npm run build`, `npm test` pass
+- [ ] `npm run qa:smoke` green
+- [ ] **Docs updated**: if the PR adds, removes, or changes a widget, agent tool, approval behavior, memory/privacy behavior, integration, or scheduler feature, `docs/familyboard-how-it-works.md` is updated (Idea starters / Known gaps too) and `Last reviewed` is bumped
+
 ## After code changes
 
 For non-trivial board/API edits, also run `npm run build` (see `AGENTS.md`).
