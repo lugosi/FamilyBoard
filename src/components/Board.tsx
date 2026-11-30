@@ -37,6 +37,7 @@ import {
   dailyForecastByDate,
   isNightForWeatherIcon,
   isNightGreyscaleActive,
+  nightModeStatusText,
   summarizeWeatherDayParts,
   type DailyForecast,
   type SunTimes,
@@ -47,6 +48,7 @@ import { IndoorClimateCharts } from "@/components/IndoorClimateCharts";
 import { NestThermostatControls } from "@/components/NestThermostatControls";
 import type { ThermostatState } from "@/lib/nest-thermostat";
 import { BoardSettingsWidget, GearIcon } from "@/components/BoardSettingsWidget";
+import { nightWindowFromSettings } from "@/lib/board-settings";
 import { useBoardSettings } from "@/components/useBoardSettings";
 import type { ClimateHistorySample } from "@/lib/nest-climate-history";
 import {
@@ -745,6 +747,18 @@ export function Board({
   });
   const boardSettings = useBoardSettings();
   const nightModeEnabled = boardSettings.settings?.nightMode ?? true;
+  const nightWindow = useMemo(
+    () =>
+      nightWindowFromSettings(
+        boardSettings.settings ?? {
+          nightStartRule: "later",
+          nightStartTime: "22:00",
+          nightEndRule: "earlier",
+          nightEndTime: "07:00",
+        },
+      ),
+    [boardSettings.settings],
+  );
   const [widgetLayout, setWidgetLayout] = useState<BoardWidgetLayout>(() =>
     defaultBoardWidgetLayout(),
   );
@@ -761,14 +775,34 @@ export function Board({
   const [nightGreyscale, setNightGreyscale] = useState(false);
   useEffect(() => {
     function tickNight() {
+      if (!nightModeEnabled) {
+        setNightGreyscale(false);
+        return;
+      }
+      const now = new Date();
+      const key = dateKeyLocal(now);
+      const byDate = weather?.sunByDate as Record<string, SunTimes> | undefined;
+      const sun = byDate?.[key];
       setNightGreyscale(
-        isNightGreyscaleActive(new Date(), sunriseToday, sunsetToday),
+        isNightGreyscaleActive(
+          now,
+          sun?.sunrise ?? sunriseToday,
+          sun?.sunset ?? sunsetToday,
+          nightWindow,
+        ),
       );
     }
     tickNight();
     const nid = window.setInterval(tickNight, 60_000);
-    return () => window.clearInterval(nid);
-  }, [sunriseToday, sunsetToday]);
+    function onVisible() {
+      if (document.visibilityState === "visible") tickNight();
+    }
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(nid);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [nightModeEnabled, nightWindow, sunriseToday, sunsetToday, weather]);
 
   useEffect(() => {
     const id = window.setInterval(() => setClockNow(new Date()), 1000);
@@ -2223,6 +2257,8 @@ export function Board({
   );
   const hourlyNext18 = weather?.hourlyNext18 as WeatherHourlyPoint[] | undefined;
   const weatherSunByDate = weather?.sunByDate as Record<string, SunTimes> | undefined;
+  const nightSunrise = weatherSunByDate?.[todayDateKey]?.sunrise ?? sunriseToday;
+  const nightSunset = weatherSunByDate?.[todayDateKey]?.sunset ?? sunsetToday;
   const weatherIconIsNight = useMemo(
     () => isNightForWeatherIcon(clockNow, weatherSunByDate),
     [clockNow, weatherSunByDate],
@@ -4107,6 +4143,13 @@ export function Board({
                   error={boardSettings.error}
                   saving={boardSettings.saving}
                   onChange={(patch) => void boardSettings.update(patch)}
+                  nightStatus={nightModeStatusText(
+                    clockNow,
+                    nightSunrise,
+                    nightSunset,
+                    nightWindow,
+                    nightModeEnabled,
+                  )}
                 />
               ),
               };

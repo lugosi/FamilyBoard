@@ -57,19 +57,64 @@ export type BoardThemeId = (typeof BOARD_THEMES)[number]["id"];
 
 export const DEFAULT_BOARD_THEME: BoardThemeId = "slate";
 
+export type NightStartRule = "clock" | "sun" | "later";
+export type NightEndRule = "clock" | "sun" | "earlier";
+
+const NIGHT_TIME = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+export function parseNightTime(value: unknown, fallback: string): string {
+  if (typeof value !== "string") return fallback;
+  const match = NIGHT_TIME.exec(value.trim());
+  return match ? `${match[1]}:${match[2]}` : fallback;
+}
+
 export type BoardSettings = {
   /** null = use GEMINI_MODEL from the environment, else the built-in default. */
   geminiModel: GeminiModelId | null;
-  /** Greyscale dimming between sunset (or 10pm) and sunrise (or 7am). */
+  /** Greyscale the board on the night schedule below. */
   nightMode: boolean;
+  /** clock = the time, sun = sunset, later = whichever is later. */
+  nightStartRule: NightStartRule;
+  /** Local HH:mm. Used by clock and later. */
+  nightStartTime: string;
+  /** clock = the time, sun = sunrise, earlier = whichever is earlier. */
+  nightEndRule: NightEndRule;
+  /** Local HH:mm. Used by clock and earlier. */
+  nightEndTime: string;
   theme: BoardThemeId;
 };
 
 export const DEFAULT_BOARD_SETTINGS: BoardSettings = {
   geminiModel: null,
   nightMode: true,
+  nightStartRule: "later",
+  nightStartTime: "22:00",
+  nightEndRule: "earlier",
+  nightEndTime: "07:00",
   theme: DEFAULT_BOARD_THEME,
 };
+
+function clockToMinutes(hhmm: string): number {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
+  if (!match) return 22 * 60;
+  const minutes = Number(match[1]) * 60 + Number(match[2]);
+  if (!Number.isFinite(minutes)) return 22 * 60;
+  return Math.min(24 * 60 - 1, Math.max(0, minutes));
+}
+
+export function nightWindowFromSettings(
+  settings: Pick<
+    BoardSettings,
+    "nightStartRule" | "nightStartTime" | "nightEndRule" | "nightEndTime"
+  >,
+) {
+  return {
+    startRule: settings.nightStartRule,
+    startMinutes: clockToMinutes(settings.nightStartTime),
+    endRule: settings.nightEndRule,
+    endMinutes: clockToMinutes(settings.nightEndTime),
+  };
+}
 
 export function isGeminiModelId(v: unknown): v is GeminiModelId {
   return (
@@ -86,7 +131,7 @@ export function mergeBoardSettings(
   current: BoardSettings,
   patch: unknown,
 ): BoardSettings {
-  const next: BoardSettings = { ...current };
+  const next: BoardSettings = { ...DEFAULT_BOARD_SETTINGS, ...current };
   if (!patch || typeof patch !== "object") return next;
   const p = patch as Record<string, unknown>;
   if ("geminiModel" in p) {
@@ -94,6 +139,14 @@ export function mergeBoardSettings(
     else if (isGeminiModelId(p.geminiModel)) next.geminiModel = p.geminiModel;
   }
   if (typeof p.nightMode === "boolean") next.nightMode = p.nightMode;
+  if (p.nightStartRule === "clock" || p.nightStartRule === "sun" || p.nightStartRule === "later") {
+    next.nightStartRule = p.nightStartRule;
+  }
+  if ("nightStartTime" in p) next.nightStartTime = parseNightTime(p.nightStartTime, next.nightStartTime);
+  if (p.nightEndRule === "clock" || p.nightEndRule === "sun" || p.nightEndRule === "earlier") {
+    next.nightEndRule = p.nightEndRule;
+  }
+  if ("nightEndTime" in p) next.nightEndTime = parseNightTime(p.nightEndTime, next.nightEndTime);
   if (isBoardThemeId(p.theme)) next.theme = p.theme;
   return next;
 }

@@ -24,7 +24,7 @@ You are working on **FamilyBoard**: a Next.js 16 family dashboard (calendar + ri
 | Concern | Pattern |
 |---------|---------|
 | UI | Almost all dashboard UX lives in `src/components/Board.tsx` (AppShell tabs: Board / AI) |
-| Settings widget | `board-settings.ts` (client-safe: model list, themes, normalize) + `board-settings-store.ts` (`DATA_DIR/board-settings.json`) + `GET/PUT /api/settings`; `useBoardSettings` + `BoardSettingsWidget`. Night mode toggle only gates the greyscale (`isNightGreyscaleActive`), not weather-icon night. Themes are `html[data-theme]` slate/sky variable overrides in `globals.css` (root layout reads the theme server-side to avoid a flash) |
+| Settings widget | `board-settings.ts` (client-safe: model list, themes, normalize) + `board-settings-store.ts` (`DATA_DIR/board-settings.json`) + `GET/PUT /api/settings`; `useBoardSettings` + `BoardSettingsWidget`. Night mode schedule only gates the greyscale (`isNightGreyscaleActive`), not weather-icon night. Themes are `html[data-theme]` slate/sky variable overrides in `globals.css` (root layout reads the theme server-side to avoid a flash) |
 | Widget layout | `board-widget-layout.ts` + `GET/PUT /api/board/widgets` — order + enabled; Arrange on column + expanded view; expand all via divider (desktop) / top control (mobile) over calendar |
 | Logic | `src/lib/<integration>.ts` |
 | HTTP | Thin `src/app/api/**/route.ts` |
@@ -57,7 +57,7 @@ Design: slate-dark, dense home-display type, tabular nums. Widgets are interacti
 
 | Feature | Helper | Rule |
 |---------|--------|------|
-| Board greyscale | `isNightGreyscaleActive` / `isNightAt` | Starts at **max(sunset, 10pm)**; ends **min(sunrise, 7am)** |
+| Board greyscale | `isNightGreyscaleActive` / `isNightAt` | Settings widget schedule. Default starts at **max(sunset, 10pm)** and ends **min(sunrise, 7am)**. Sun times from another calendar day are ignored (clock fallback) so a UTC server cannot push night start to tomorrow's sunset. |
 | Weather icons | `isNightForWeatherIcon` / `isNightForWeatherIconAt` | True **sunset → sunrise** (use `sunByDate` for hourly) |
 
 Never conflate these.
