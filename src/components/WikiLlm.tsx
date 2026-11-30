@@ -1016,11 +1016,14 @@ export function WikiLlm({
     setBusy(`${decision}-${pending.id}`);
     setError(null);
     const resolution: ApprovalResolved = decision === "approve" ? "approved" : "rejected";
+    const ac = new AbortController();
+    const timer = window.setTimeout(() => ac.abort(), 45_000);
     try {
       const res = await fetch("/api/agent/approve", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: pending.id, decision }),
+        signal: ac.signal,
       });
       const json = await parseJsonSafe<{
         reply?: string;
@@ -1071,8 +1074,28 @@ export function WikiLlm({
         void refresh();
       }
     } catch (e) {
-      const message = e instanceof Error ? e.message : "approve_error";
-      if (/expired/i.test(message)) {
+      const aborted = e instanceof Error && e.name === "AbortError";
+      const message = aborted
+        ? "That is taking too long. If nothing changed, tap Approve again."
+        : e instanceof Error
+          ? e.message
+          : "approve_error";
+      if (/already approved/i.test(message)) {
+        const prev = chatRef.current;
+        let idx = prev.findIndex(
+          (t) => t.role === "model" && t.pendingApproval?.id === pending.id && !t.approvalResolved,
+        );
+        if (idx < 0) idx = turnIndex;
+        const turn = prev[idx];
+        if (turn?.pendingApproval && !turn.approvalResolved) {
+          const next = [...prev];
+          next[idx] = { ...turn, approvalResolved: "approved" };
+          chatRef.current = next;
+          setChat(next);
+          await persistSession(next);
+        }
+        return;
+      } else if (/expired/i.test(message)) {
         const prev = chatRef.current;
         let idx = prev.findIndex(
           (t) => t.role === "model" && t.pendingApproval?.id === pending.id && !t.approvalResolved,
@@ -1089,6 +1112,7 @@ export function WikiLlm({
       }
       setError(message);
     } finally {
+      window.clearTimeout(timer);
       setBusy(null);
       focusPrompt();
     }
