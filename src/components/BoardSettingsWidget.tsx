@@ -1,6 +1,11 @@
 "use client";
 
-import type { BoardSettings, BoardThemeId } from "@/lib/board-settings";
+import type {
+  BoardSettings,
+  BoardThemeId,
+  NightEndRule,
+  NightStartRule,
+} from "@/lib/board-settings";
 import type { BoardSettingsSnapshot } from "@/components/useBoardSettings";
 
 const FIELD_LABEL =
@@ -31,6 +36,7 @@ export function BoardSettingsWidget({
   error,
   saving,
   onChange,
+  nightStatus,
 }: {
   collapsed: boolean;
   onToggleCollapse: () => void;
@@ -38,6 +44,7 @@ export function BoardSettingsWidget({
   error: string | null;
   saving: boolean;
   onChange: (patch: Partial<BoardSettings>) => void;
+  nightStatus?: string;
 }) {
   const settings = snapshot?.settings;
   const defaultLabel =
@@ -117,31 +124,90 @@ export function BoardSettingsWidget({
             </p>
           </div>
 
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className={FIELD_LABEL} id="board-night-mode-label">
-                Night mode
-              </p>
-              <p className="text-xs text-slate-400 sm:text-sm">
-                Greyscale the board from sunset (or 10pm) until sunrise (or 7am).
-              </p>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={settings.nightMode}
-              aria-labelledby="board-night-mode-label"
-              className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${
-                settings.nightMode ? "bg-sky-500" : "bg-slate-700"
-              }`}
-              onClick={() => onChange({ nightMode: !settings.nightMode })}
-            >
-              <span
-                className={`absolute left-0.5 top-0.5 h-6 w-6 rounded-full bg-white shadow transition-transform ${
-                  settings.nightMode ? "translate-x-5" : "translate-x-0"
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className={FIELD_LABEL} id="board-night-mode-label">
+                  Night mode
+                </p>
+                <p className="text-xs text-slate-400 sm:text-sm">
+                  {nightStatus ??
+                    (settings.nightMode ? "Greyscale on the schedule below." : "Off")}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.nightMode}
+                aria-labelledby="board-night-mode-label"
+                className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${
+                  settings.nightMode ? "bg-sky-500" : "bg-slate-700"
                 }`}
-              />
-            </button>
+                onClick={() => onChange({ nightMode: !settings.nightMode })}
+              >
+                <span
+                  className={`absolute left-0.5 top-0.5 h-6 w-6 rounded-full bg-white shadow transition-transform ${
+                    settings.nightMode ? "translate-x-5" : "translate-x-0"
+                  }`}
+                />
+              </button>
+            </div>
+            {settings.nightMode ? (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <label className={FIELD_LABEL} htmlFor="board-night-start-rule">
+                    Starts
+                  </label>
+                  <select
+                    id="board-night-start-rule"
+                    className="w-full rounded-md border border-slate-700 bg-slate-950/70 px-2 py-2 text-base text-slate-100"
+                    value={settings.nightStartRule}
+                    onChange={(e) =>
+                      onChange({ nightStartRule: e.target.value as NightStartRule })
+                    }
+                  >
+                    <option value="later">Sunset or later</option>
+                    <option value="sun">At sunset</option>
+                    <option value="clock">At a set time</option>
+                  </select>
+                  {settings.nightStartRule === "sun" ? null : (
+                    <input
+                      type="time"
+                      aria-label="Night mode start time"
+                      className="w-full rounded-md border border-slate-700 bg-slate-950/70 px-2 py-2 text-base text-slate-100"
+                      value={settings.nightStartTime}
+                      onChange={(e) => onChange({ nightStartTime: e.target.value })}
+                    />
+                  )}
+                </div>
+                <div className="space-y-1.5">
+                  <label className={FIELD_LABEL} htmlFor="board-night-end-rule">
+                    Ends
+                  </label>
+                  <select
+                    id="board-night-end-rule"
+                    className="w-full rounded-md border border-slate-700 bg-slate-950/70 px-2 py-2 text-base text-slate-100"
+                    value={settings.nightEndRule}
+                    onChange={(e) =>
+                      onChange({ nightEndRule: e.target.value as NightEndRule })
+                    }
+                  >
+                    <option value="earlier">Sunrise or earlier</option>
+                    <option value="sun">At sunrise</option>
+                    <option value="clock">At a set time</option>
+                  </select>
+                  {settings.nightEndRule === "sun" ? null : (
+                    <input
+                      type="time"
+                      aria-label="Night mode end time"
+                      className="w-full rounded-md border border-slate-700 bg-slate-950/70 px-2 py-2 text-base text-slate-100"
+                      value={settings.nightEndTime}
+                      onChange={(e) => onChange({ nightEndTime: e.target.value })}
+                    />
+                  )}
+                </div>
+              </div>
+            ) : null}
           </div>
 
           <div className="space-y-1.5">

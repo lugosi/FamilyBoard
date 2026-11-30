@@ -26,14 +26,14 @@ An optional unlock code can protect it if it is reachable from the internet.
 | Widget | What it does |
 |---|---|
 | **Calendar** | Main area. Google Calendar, weeks start Monday, shows 3 weeks by default and moves forward on its own. Shows daily weather icons. |
-| **Clock** | Time. The board turns greyscale at night (after sunset or 10pm, until sunrise or 7am). |
+| **Clock** | Time. The board turns greyscale on the night-mode schedule in Settings. The default is 10pm or sunset, whichever is later, until 7am or sunrise, whichever is earlier. |
 | **Weather** | Now, high/low, rain chance, and morning / afternoon / night summary. Free Open-Meteo data, no account. |
 | **Indoor (Nest)** | Thermostat readings with indoor temperature and humidity charts, and controls. Uses Google Nest. Needs a one-time Google Device Access setup. |
 | **Hue** | Philips Hue lights on the home network. Scenes: bright, relax, focus, nightlight. |
 | **Spotify** | Now playing, devices, play/pause/skip/volume, and a built-in web player. Needs Spotify Premium. |
 | **Catlink** | Litter box: Clean, Refill, Change bag, Reset; cat weight, pee and poop counts today; red blinking alert when the waste bin is full. |
 | **Petlibro** | Cat feeder and water fountain: portions eaten, water drunk, food and water level. Feeds long-term diet history. |
-| **Settings** | Pick the AI model, colour theme, night mode, and reorder or hide widgets. |
+| **Settings** | Pick the AI model, colour theme, and night mode (on/off, plus when greyscale starts and ends). Reorder or hide widgets from Arrange. |
 
 Widgets can be collapsed, reordered, hidden, or expanded to full size.
 

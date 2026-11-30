@@ -59,12 +59,6 @@ export type SunTimes = {
   sunset?: string;
 };
 
-function localTimeTodayMs(now: Date, hour: number, minute = 0): number {
-  const d = new Date(now);
-  d.setHours(hour, minute, 0, 0);
-  return d.getTime();
-}
-
 function dateKeyLocal(d: Date): string {
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, "0");
@@ -72,26 +66,143 @@ function dateKeyLocal(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-/** True during night hours for icons/greyscale (not before 10pm; ends by sunrise or 7am). */
+/** Greyscale window. Defaults match the old rule: later of sunset and 10pm, earlier of sunrise and 7am. */
+export type NightWindow = {
+  /** clock = set time, sun = sunset, later = max(sunset, set time). */
+  startRule: "clock" | "sun" | "later";
+  /** Minutes from local midnight. */
+  startMinutes: number;
+  /** clock = set time, sun = sunrise, earlier = min(sunrise, set time). */
+  endRule: "clock" | "sun" | "earlier";
+  endMinutes: number;
+};
+
+export const DEFAULT_NIGHT_WINDOW: NightWindow = {
+  startRule: "later",
+  startMinutes: 22 * 60,
+  endRule: "earlier",
+  endMinutes: 7 * 60,
+};
+
+function clampMinutes(n: number): number {
+  if (!Number.isFinite(n)) return 0;
+  return Math.min(24 * 60 - 1, Math.max(0, Math.floor(n)));
+}
+
+function sameLocalDate(a: Date, b: Date): boolean {
+  return (
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  );
+}
+
+/**
+ * Minutes from local midnight when `iso` is on `now`'s calendar day.
+ * Sun times from another day are ignored — a UTC server used to hand the
+ * board tomorrow's sunset in the evening, which pushed night start into the future.
+ */
+function sunMinutesOnDay(iso: string | undefined, now: Date): number | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime()) || !sameLocalDate(d, now)) return null;
+  return d.getHours() * 60 + d.getMinutes();
+}
+
+function nightStartMinutes(now: Date, sunset: string | undefined, window: NightWindow): number {
+  const clock = clampMinutes(window.startMinutes);
+  const sun = sunMinutesOnDay(sunset, now);
+  if (window.startRule === "sun") return sun ?? clock;
+  if (window.startRule === "later") return sun == null ? clock : Math.max(sun, clock);
+  return clock;
+}
+
+function nightEndMinutes(now: Date, sunrise: string | undefined, window: NightWindow): number {
+  const clock = clampMinutes(window.endMinutes);
+  const sun = sunMinutesOnDay(sunrise, now);
+  if (window.endRule === "sun") return sun ?? clock;
+  if (window.endRule === "earlier") return sun == null ? clock : Math.min(sun, clock);
+  return clock;
+}
+
+/** True during the greyscale window. The window crosses midnight when start is after end. */
 export function isNightAt(
   now: Date,
   sunriseToday?: string,
   sunsetToday?: string,
+  window: NightWindow = DEFAULT_NIGHT_WINDOW,
 ): boolean {
-  const t = now.getTime();
-  const tenPmMs = localTimeTodayMs(now, 22);
-  const sevenAmMs = localTimeTodayMs(now, 7);
+  const start = nightStartMinutes(now, sunsetToday, window);
+  const end = nightEndMinutes(now, sunriseToday, window);
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  if (start > end) return nowMin >= start || nowMin < end;
+  return nowMin >= start && nowMin < end;
+}
 
-  const sunriseMs = sunriseToday ? new Date(sunriseToday).getTime() : NaN;
-  const sunsetMs = sunsetToday ? new Date(sunsetToday).getTime() : NaN;
-  if (Number.isFinite(sunriseMs) && Number.isFinite(sunsetMs)) {
-    const nightStartMs = Math.max(sunsetMs, tenPmMs);
-    const nightEndMs = Math.min(sunriseMs, sevenAmMs);
-    return t < nightEndMs || t >= nightStartMs;
+export function formatClockMinutes(minutes: number): string {
+  const m = clampMinutes(minutes);
+  const h24 = Math.floor(m / 60);
+  const min = m % 60;
+  const ap = h24 >= 12 ? "pm" : "am";
+  let h12 = h24 % 12;
+  if (h12 === 0) h12 = 12;
+  if (min === 0) return `${h12}${ap}`;
+  return `${h12}:${String(min).padStart(2, "0")}${ap}`;
+}
+
+export function nightModeStatusText(
+  now: Date,
+  sunriseToday: string | undefined,
+  sunsetToday: string | undefined,
+  window: NightWindow,
+  enabled: boolean,
+): string {
+  if (!enabled) return "Off";
+  const end = nightEndMinutes(now, sunriseToday, window);
+  const start = nightStartMinutes(now, sunsetToday, window);
+  if (isNightAt(now, sunriseToday, sunsetToday, window)) {
+    return `On now · until ${formatClockMinutes(end)}`;
   }
+  return `Off until ${formatClockMinutes(start)}`;
+}
 
-  const h = now.getHours();
-  return h >= 22 || h < 7;
+function safeTimeZone(timeZone: string): string {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone }).format();
+    return timeZone;
+  } catch {
+    return "UTC";
+  }
+}
+
+function zonedParts(now: Date, timeZone: string): Record<string, string> {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: safeTimeZone(timeZone),
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).formatToParts(now);
+  const out: Record<string, string> = {};
+  for (const part of parts) {
+    if (part.type !== "literal") out[part.type] = part.value;
+  }
+  if (out.hour === "24") out.hour = "00";
+  return out;
+}
+
+/** YYYY-MM-DD in the forecast timezone (Open-Meteo local dates, not the server clock). */
+export function forecastDateKey(now: Date, timeZone: string): string {
+  const p = zonedParts(now, timeZone);
+  return `${p.year}-${p.month}-${p.day}`;
+}
+
+/** YYYY-MM-DDTHH:mm in the forecast timezone, for comparing Open-Meteo local timestamps. */
+export function forecastDateTimeKey(now: Date, timeZone: string): string {
+  const p = zonedParts(now, timeZone);
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
 }
 
 /** Night weather icons: after sunset or before sunrise for that calendar day. */
@@ -130,8 +241,9 @@ export function isNightGreyscaleActive(
   now: Date,
   sunriseToday?: string,
   sunsetToday?: string,
+  window: NightWindow = DEFAULT_NIGHT_WINDOW,
 ): boolean {
-  return isNightAt(now, sunriseToday, sunsetToday);
+  return isNightAt(now, sunriseToday, sunsetToday, window);
 }
 
 export function getWeatherCoordinates(): { lat: number; lon: number } | null {
@@ -514,12 +626,11 @@ export async function fetchOpenMeteoAt(
     };
   });
 
-  const now = Date.now();
-  const currentHourStart = new Date(now);
-  currentHourStart.setMinutes(0, 0, 0);
-  const startIdx = hourlyTimes.findIndex(
-    (t) => new Date(t).getTime() >= currentHourStart.getTime(),
-  );
+  const nowMs = Date.now();
+  const zone = safeTimeZone(tz);
+  const forecastNow = forecastDateTimeKey(new Date(nowMs), zone);
+  const hourKey = `${forecastNow.slice(0, 13)}:00`;
+  const startIdx = hourlyTimes.findIndex((t) => (t ?? "").slice(0, 16) >= hourKey);
   const fromIdx = startIdx >= 0 ? startIdx : 0;
   const hourlyNext18 = hourlyTimes
     .slice(fromIdx, fromIdx + HOURLY_FORECAST_HOURS)
@@ -545,11 +656,8 @@ export async function fetchOpenMeteoAt(
       sunset: dailySunset[i],
     };
   }
-  const todayDate =
-    hourlyTimes.find((t) => new Date(t).getTime() >= now)?.slice(0, 10) ??
-    times[0] ??
-    "";
-  const todayDailyIdx = todayDate ? times.indexOf(todayDate) : 0;
+  const todayDate = forecastDateKey(new Date(nowMs), zone);
+  const todayDailyIdx = times.indexOf(todayDate);
   const dayIdx = todayDailyIdx >= 0 ? todayDailyIdx : 0;
 
   return {

@@ -25,7 +25,12 @@ test("normalizeBoardSettings falls back to defaults", () => {
 });
 
 test("mergeBoardSettings applies valid fields and keeps current on invalid", () => {
-  const current = { geminiModel: "gemini-3.6-flash", nightMode: false, theme: "forest" };
+  const current = {
+    ...DEFAULT_BOARD_SETTINGS,
+    geminiModel: "gemini-3.6-flash",
+    nightMode: false,
+    theme: "forest",
+  };
   assert.deepEqual(mergeBoardSettings(current, { nightMode: true }), {
     ...current,
     nightMode: true,
@@ -33,6 +38,23 @@ test("mergeBoardSettings applies valid fields and keeps current on invalid", () 
   assert.deepEqual(mergeBoardSettings(current, { theme: "bogus", geminiModel: "x" }), current);
   assert.equal(mergeBoardSettings(current, { geminiModel: null }).geminiModel, null);
   assert.equal(mergeBoardSettings(current, { geminiModel: "" }).geminiModel, null);
+});
+
+test("older settings files pick up the night schedule defaults", () => {
+  const settings = normalizeBoardSettings({ nightMode: false, theme: "ember" });
+  assert.equal(settings.nightMode, false);
+  assert.equal(settings.theme, "ember");
+  assert.equal(settings.nightStartRule, "later");
+  assert.equal(settings.nightStartTime, "22:00");
+  assert.equal(settings.nightEndRule, "earlier");
+  assert.equal(settings.nightEndTime, "07:00");
+  assert.equal(
+    mergeBoardSettings(settings, { nightStartRule: "sun", nightStartTime: "99:99", nightEndTime: "21:15" })
+      .nightStartTime,
+    "22:00",
+  );
+  assert.equal(mergeBoardSettings(settings, { nightEndTime: "21:15" }).nightEndTime, "21:15");
+  assert.equal(mergeBoardSettings(settings, { nightStartRule: "noon" }).nightStartRule, "later");
 });
 
 test("resolveGeminiModelId: setting beats env beats default", () => {
