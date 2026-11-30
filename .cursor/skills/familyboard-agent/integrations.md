@@ -157,7 +157,7 @@ Env: `PETLIBRO_EMAIL`, `PETLIBRO_PASSWORD`, optional `PETLIBRO_REGION`, `PETLIBR
 
 ## Slack bot (`src/lib/slack.ts`, `src/lib/slack-bot.ts`)
 
-- Socket Mode: `apps.connections.open` (app token `xapp-`, `connections:write`) → WebSocket (Node 22 global `WebSocket`, no SDK). Ack every envelope with `{ envelope_id }` immediately; Slack retries un-acked events, so dedupe on `event_id`.
+- Socket Mode: `apps.connections.open` (app token `xapp-`, `connections:write`) → WebSocket (Node 22 global `WebSocket`, no SDK). Ack every envelope with `{ envelope_id }` immediately; Slack retries un-acked events, so dedupe on `event_id`. Approve/Deny is not queued behind the agent turn: `chat.update` to Applying…/Denying… runs first (Slack greys the message until that update), then the write, then a second update with the result or the error on that same message. In-flight pending ids are deduped so a retry does not apply twice.
 - On `disconnect` frames (Slack refreshes sockets every few hours) close and reconnect; backoff up to 60s on failures.
 - Events: `message.im` (DMs, skip any `subtype` / `bot_id` / own user) and `app_mention` (reply in `thread_ts ?? ts`). Memory key is the DM user or the channel thread; thread turns are prefixed with the speaker's name.
 - Reply text is Slack mrkdwn (agent channel `"slack"`); changed-state actions are appended as ✅ lines. 👀 reaction while working.

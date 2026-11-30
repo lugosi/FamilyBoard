@@ -88,7 +88,7 @@ You can also attach PDFs and photos in chat or Slack.
 - Creating, changing or deleting calendar events.
 - Any change to the shared family wiki: create page, edit section, rewrite, move, delete, save skill.
 
-A pending request expires after 30 minutes.
+A pending request expires after 30 minutes. On Slack, the message switches to Applying… or Denying… as soon as you tap, then to Approved, Denied, or the error. It should not stay grey.
 
 **Runs immediately:**
 

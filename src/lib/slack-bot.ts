@@ -36,6 +36,7 @@ import {
   setSlackReaction,
   slackAuthTest,
   slackMessageAfterApproval,
+  slackPlainMessage,
   slackTextToPlain,
   splitSlackText,
   updateSlackMessage,
@@ -167,6 +168,9 @@ type BotGlobal = {
   queue: Promise<void>;
   seenEvents: string[];
 };
+
+/** Pending ids whose Approve/Deny is already running. Slack retries the click if the ack is late. */
+const approvalInFlight = new Set<string>();
 
 const g = globalThis as typeof globalThis & { __familyboardSlackBot?: BotGlobal };
 
@@ -552,10 +556,28 @@ async function handleInteractive(payload: SlackInteractivePayload): Promise<void
   const messageTs = payload.message?.ts || payload.container?.message_ts;
   if (!channel || !messageTs) return;
 
+  const pendingId = action.value;
+  if (approvalInFlight.has(pendingId)) return;
+  approvalInFlight.add(pendingId);
+
   const state = bot().state;
+  const originalText = payload.message?.text;
+  const originalBlocks = payload.message?.blocks;
+  // Slack greys the whole message until the app answers. The ack is not enough
+  // on its own when the write is slow or chat.update of the original blocks
+  // fails: the overlay stays. Replace the message immediately, then again with
+  // the result (or the error) so it cannot sit grey.
+  const progress = slackPlainMessage(approve ? "Applying…" : "Denying…");
+  await updateSlackMessage({
+    channel,
+    ts: messageTs,
+    text: progress.text,
+    blocks: progress.blocks,
+  }).catch(() => undefined);
+
   try {
     const result = await resolvePendingApproval({
-      id: action.value,
+      id: pendingId,
       decision: approve ? "approve" : "reject",
       redirectUri: getBackgroundGoogleRedirectUri(),
     });
@@ -568,16 +590,12 @@ async function handleInteractive(payload: SlackInteractivePayload): Promise<void
       : "🚫 *Denied* — nothing was written.";
     // Keep the conversation that was already on the message. chat.update replaces
     // the whole body, so swapping in only the short result made people lose it.
-    const updated = slackMessageAfterApproval({
-      originalText: payload.message?.text,
-      originalBlocks: payload.message?.blocks,
-      statusLine,
-    });
-    await updateSlackMessage({
+    await replaceApprovalMessage({
       channel,
       ts: messageTs,
-      text: updated.text,
-      blocks: updated.blocks,
+      originalText,
+      originalBlocks,
+      statusLine,
     });
     if (detail) {
       await postSlackText({
@@ -589,10 +607,44 @@ async function handleInteractive(payload: SlackInteractivePayload): Promise<void
     state.handled += 1;
   } catch (e) {
     const err = e instanceof Error ? e.message : "Could not resolve that review.";
-    await postSlackText({
+    await replaceApprovalMessage({
       channel,
-      text: err,
-      threadTs: messageTs,
+      ts: messageTs,
+      originalText,
+      originalBlocks,
+      statusLine: `⚠️ ${err}`,
+    }).catch(() => undefined);
+  } finally {
+    approvalInFlight.delete(pendingId);
+  }
+}
+
+async function replaceApprovalMessage(input: {
+  channel: string;
+  ts: string;
+  originalText?: string;
+  originalBlocks?: Record<string, unknown>[];
+  statusLine: string;
+}): Promise<void> {
+  const updated = slackMessageAfterApproval({
+    originalText: input.originalText,
+    originalBlocks: input.originalBlocks,
+    statusLine: input.statusLine,
+  });
+  try {
+    await updateSlackMessage({
+      channel: input.channel,
+      ts: input.ts,
+      text: updated.text,
+      blocks: updated.blocks,
+    });
+  } catch {
+    const plain = slackPlainMessage(input.statusLine);
+    await updateSlackMessage({
+      channel: input.channel,
+      ts: input.ts,
+      text: plain.text,
+      blocks: plain.blocks,
     });
   }
 }
@@ -629,7 +681,13 @@ function onFrame(b: BotGlobal, ws: WebSocket, raw: string): void {
   } catch {
     return;
   }
-  if (frame.envelope_id) ws.send(JSON.stringify({ envelope_id: frame.envelope_id }));
+  if (frame.envelope_id) {
+    try {
+      ws.send(JSON.stringify({ envelope_id: frame.envelope_id }));
+    } catch (e) {
+      b.state.lastError = `Socket ack: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
 
   if (frame.type === "hello") {
     b.attempts = 0;
@@ -646,11 +704,11 @@ function onFrame(b: BotGlobal, ws: WebSocket, raw: string): void {
     const payload = parseInteractivePayload(frame.payload);
     if (!payload) return;
     b.state.lastEventAt = new Date().toISOString();
-    b.queue = b.queue
-      .then(() => handleInteractive(payload))
-      .catch((e) => {
-        b.state.lastError = e instanceof Error ? e.message : String(e);
-      });
+    // Do not wait behind an agent turn or a chart upload. Those can outlast
+    // Slack's click timeout and leave the message grey.
+    void handleInteractive(payload).catch((e) => {
+      b.state.lastError = e instanceof Error ? e.message : String(e);
+    });
     return;
   }
   if (frame.type !== "events_api") return;

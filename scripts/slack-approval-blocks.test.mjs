@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { pendingApprovalBlocks, slackMessageAfterApproval } from "../src/lib/slack.ts";
+import {
+  pendingApprovalBlocks,
+  slackMessageAfterApproval,
+  slackPlainMessage,
+} from "../src/lib/slack.ts";
 
 test("pendingApprovalBlocks exposes Approve and Deny action buttons", () => {
   const blocks = pendingApprovalBlocks("pend_abc", "Create event: Dentist Tue 3pm");
@@ -56,6 +60,14 @@ test("approval update without blocks still keeps the original text", () => {
   assert.equal(updated.blocks.length, 1);
   assert.match(String(updated.blocks[0].text?.text ?? ""), /Here is the plan we talked about/);
   assert.match(String(updated.blocks[0].text?.text ?? ""), /Denied/);
+});
+
+test("slackPlainMessage is a single section with no buttons", () => {
+  const message = slackPlainMessage("Applying…");
+  assert.equal(message.blocks.length, 1);
+  assert.equal(message.blocks[0].type, "section");
+  assert.match(message.text, /Applying/);
+  assert.equal(message.blocks.some((block) => block.type === "actions"), false);
 });
 
 test("pendingApprovalBlocks escapes triple backticks in summary", () => {

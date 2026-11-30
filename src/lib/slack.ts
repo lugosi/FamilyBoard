@@ -252,6 +252,19 @@ export function slackMessageAfterApproval(input: {
   };
 }
 
+/**
+ * One short section. Used the moment Approve/Deny is tapped so Slack drops the
+ * grey loading overlay before the write finishes, and as a fallback when
+ * echoing the original blocks is rejected.
+ */
+export function slackPlainMessage(line: string): { text: string; blocks: SlackBlock[] } {
+  const text = clipSlackText(line, SLACK_SECTION_TEXT_CHARS);
+  return {
+    text: clipSlackText(text, SLACK_SAFE_TEXT_CHARS),
+    blocks: [{ type: "section", text: { type: "mrkdwn", text } }],
+  };
+}
+
 /** Block Kit Approve / Deny row for a staged calendar/wiki write. */
 export function pendingApprovalBlocks(pendingId: string, summary: string): SlackBlock[] {
   const clipped = clipSlackText(summary, 2700);
