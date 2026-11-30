@@ -2,13 +2,13 @@
 title: How FamilyBoard and its assistant work
 summary: Plain-language tour of the FamilyBoard dashboard and the AI assistant (tools, approvals, memory, scheduler), its current limits, and a list of idea starters.
 tags: [familyboard, assistant, overview, ideas]
-updated: 2026-11-29
-last_reviewed: 2026-11-29
+updated: 2026-11-30
+last_reviewed: 2026-11-30
 ---
 
 # How FamilyBoard and its assistant work
 
-**Last reviewed: 2026-11-29** (against the code at that date). Source of truth is `docs/familyboard-how-it-works.md` in the FamilyBoard repo; the wiki copy at `familyboard/how-it-works.md` is published from it, so edit the repo file, not the wiki page.
+**Last reviewed: 2026-11-30** (against the code at that date). Source of truth is `docs/familyboard-how-it-works.md` in the FamilyBoard repo; the wiki copy at `familyboard/how-it-works.md` is published from it, so edit the repo file, not the wiki page.
 
 Written so Caroline can skim it and brainstorm what to build next. Snapshot of the code as of late November 2026. If something here disagrees with the app, the app wins.
 
@@ -104,7 +104,7 @@ There are four layers:
 
 1. **Web chat history**: saved conversations on the server. Not put in the wiki.
 2. **Slack short-term memory**: roughly the last 12 turns, forgotten after about 30 minutes of quiet, per DM or channel thread.
-3. **Personal context (Slack)**: durable notes in the hidden wiki folder `.context/<SlackUserId>/`. When someone first DMs the bot, it creates a profile, an `open-loops.md` (things still pending), and `pets.md` / `strava.md` when relevant. Each Slack turn, the assistant sees an index of that person's pages, reads the relevant ones, and quietly writes back new durable facts (a trip, a hike, a preference, a work item) without being told to "remember". Facts look like `- Prefers miles · created: 2026-01-15 · updated: 2026-03-01 · weight: 3`. Each fact stays fresh for **30 days times its weight** (weight 1 to 5, bumped when it comes up again). Stale facts are still listed, but the assistant must confirm or drop them before using them. Silent writes only apply to the speaker's own folder, and fall back to Approve if the message had a photo or file, or used the web, inbox or sheets that turn.
+3. **Personal context (Slack)**: durable notes in the hidden wiki folder `.context/<SlackUserId>/`. When someone first DMs the bot, it creates a profile, an `open-loops.md` (things still pending), and `pets.md` / `strava.md` when relevant. Each Slack turn, the assistant sees an index of that person's pages, reads the relevant ones, and quietly writes back new durable facts (a trip, a hike, a preference, a work item) without being told to "remember". Facts look like `- Prefers miles · created: 2026-01-15 · updated: 2026-03-01 · weight: 3`. Each fact stays fresh for **30 days times its weight** (weight 1 to 5, bumped when it comes up again). Stale facts are still listed, but the assistant must confirm or drop them before using them. Silent writes only apply to the speaker's own folder, and fall back to Approve if the message had a photo or file, or used the web, inbox or sheets that turn. Updating that person's own `open-loops.md` Active list does not: that page saves immediately even then.
 4. **The family wiki as shared memory**: a folder of markdown pages in a private GitHub repo (`people/`, `house/`, `recipes/`, `school/`, `health/`, `travel/`, `notes/`, `todos/`, `skills/`). Pages have a short front-matter header (title, summary, tags, last updated). The assistant is given an index (title and summary of every page), not the page text, and reads pages when needed. Every save is a GitHub commit, so history and undo are in GitHub. Edits that clash with someone else's change are refused instead of overwriting.
 
 ### Scheduler and morning brief

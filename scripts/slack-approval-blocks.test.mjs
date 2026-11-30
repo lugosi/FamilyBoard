@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { pendingApprovalBlocks } from "../src/lib/slack.ts";
+import { pendingApprovalBlocks, slackMessageAfterApproval } from "../src/lib/slack.ts";
 
 test("pendingApprovalBlocks exposes Approve and Deny action buttons", () => {
   const blocks = pendingApprovalBlocks("pend_abc", "Create event: Dentist Tue 3pm");
@@ -28,6 +28,34 @@ test("pendingApprovalBlocks exposes Approve and Deny action buttons", () => {
   assert.equal(deny.style, "danger");
   assert.equal(deny.value, "pend_abc");
   assert.equal(deny.text?.text, "Deny");
+});
+
+test("approval update keeps the conversation and drops only the buttons", () => {
+  const conversation = {
+    type: "section",
+    text: { type: "mrkdwn", text: "Math class is Tuesday at 8pm. I can add it." },
+  };
+  const review = pendingApprovalBlocks("pend_abc", "Create event: Math Tue 8pm");
+  const updated = slackMessageAfterApproval({
+    originalText: "Math class is Tuesday at 8pm. I can add it.",
+    originalBlocks: [conversation, ...review],
+    statusLine: "✅ *Approved* — changes applied.",
+  });
+  assert.equal(updated.blocks.some((block) => block.type === "actions"), false);
+  assert.equal(updated.blocks[0], conversation);
+  assert.match(String(updated.blocks.at(-1)?.text?.text ?? ""), /Approved/);
+  assert.match(updated.text, /Math class is Tuesday at 8pm/);
+  assert.match(updated.text, /Approved/);
+});
+
+test("approval update without blocks still keeps the original text", () => {
+  const updated = slackMessageAfterApproval({
+    originalText: "Here is the plan we talked about.",
+    statusLine: "🚫 *Denied* — nothing was written.",
+  });
+  assert.equal(updated.blocks.length, 1);
+  assert.match(String(updated.blocks[0].text?.text ?? ""), /Here is the plan we talked about/);
+  assert.match(String(updated.blocks[0].text?.text ?? ""), /Denied/);
 });
 
 test("pendingApprovalBlocks escapes triple backticks in summary", () => {

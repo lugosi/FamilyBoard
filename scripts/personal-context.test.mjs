@@ -186,20 +186,46 @@ test("silent write: traversal and look-alike paths need approval", () => {
   assert.equal(isSilentContextWrite("edit_wiki_section", {}, own), false);
 });
 
-test("silent write: move, delete, rewrite are never silent; no owner means no silent writes", () => {
+test("silent write: move, delete, and rewrite of other pages are never silent; no owner means no silent writes", () => {
   const own = { ownerId: ME };
   const path = `.context/${ME}/profile.md`;
   for (const tool of ["move_wiki_page", "delete_wiki_page", "rewrite_wiki_page", "save_skill"]) {
     assert.equal(isSilentContextWrite(tool, { path, newPath: `.context/${ME}/b.md` }, own), false);
   }
+  assert.equal(
+    isSilentContextWrite("rewrite_wiki_page", { path: `.context/${ME}/open-loops.md`, body: "x" }, own),
+    true,
+  );
   assert.equal(isSilentContextWrite("move_wiki_page", { path: "people/maya.md", newPath: `.context/${ME}/x.md` }, own), false);
   assert.equal(isSilentContextWrite("edit_wiki_section", edit(path), {}), false);
   assert.equal(isSilentContextWrite("edit_wiki_section", edit(path), { ownerId: null }), false);
 });
 
-test("silent write: untrusted input in the turn forces approval", () => {
-  const args = edit(`.context/${ME}/open-loops.md`);
-  assert.equal(isSilentContextWrite("edit_wiki_section", args, { ownerId: ME, untrustedInput: true }), false);
+test("silent write: untrusted input forces approval except the speaker's open-loops page", () => {
+  const loops = edit(`.context/${ME}/open-loops.md`);
+  assert.equal(isSilentContextWrite("edit_wiki_section", loops, { ownerId: ME, untrustedInput: true }), true);
+  assert.equal(
+    isSilentContextWrite(
+      "rewrite_wiki_page",
+      { path: `.context/${ME}/open-loops.md`, body: "## Active\n- hike" },
+      { ownerId: ME, untrustedInput: true },
+    ),
+    true,
+  );
+  assert.equal(
+    isSilentContextWrite("edit_wiki_section", edit(`.context/${ME}/profile.md`), {
+      ownerId: ME,
+      untrustedInput: true,
+    }),
+    false,
+  );
+  assert.equal(
+    isSilentContextWrite("rewrite_wiki_page", { path: `.context/UOTHER99/open-loops.md` }, {
+      ownerId: ME,
+      untrustedInput: true,
+    }),
+    false,
+  );
   assert.equal(messageHasUntrustedInput({ content: "hi" }), false);
   assert.equal(messageHasUntrustedInput({ content: "hi", images: [{}] }), true);
   assert.equal(messageHasUntrustedInput({ content: 'see\n\n[Attached image "a.jpg" (3 KB)]' }), true);
