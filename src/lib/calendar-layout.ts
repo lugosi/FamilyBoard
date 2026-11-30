@@ -177,6 +177,33 @@ export function eventInclusiveDateKeys(ev: GEvent): string[] {
   return out;
 }
 
+/**
+ * Local window for the Today strip on the calendar.
+ * Starts at 8:00am. Runs through the 8pm hour (anything that starts before 9:00pm),
+ * so an 8:00pm or 8:15pm class is kept. A 9:00pm event is not.
+ */
+export const TODAY_SNAPSHOT_START_HOUR = 8;
+export const TODAY_SNAPSHOT_END_HOUR = 21;
+
+/**
+ * Timed event for the Today strip, or null when it misses the window.
+ * Returned instants are the event's real start and end (not clipped to 8:00pm),
+ * so an 8:00–9:00pm class keeps both times.
+ */
+export function todaySnapshotTimedBounds(
+  ev: GEvent,
+  day: Date,
+): { start: Date; end: Date } | null {
+  const b = getEventBounds(ev);
+  if (!b || b.kind !== "timed") return null;
+  const windowStart = startOfDay(day);
+  windowStart.setHours(TODAY_SNAPSHOT_START_HOUR, 0, 0, 0);
+  const windowEnd = startOfDay(day);
+  windowEnd.setHours(TODAY_SNAPSHOT_END_HOUR, 0, 0, 0);
+  if (b.end <= windowStart || b.start >= windowEnd) return null;
+  return { start: b.start, end: b.end };
+}
+
 /** Timed events on this calendar day, sorted by start time. */
 export function timedEventsForCompactDay(events: GEvent[], day: Date): GEvent[] {
   const out: GEvent[] = [];
