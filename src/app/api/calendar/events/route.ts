@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getGoogleRedirectUri } from "@/lib/app-url";
+import { buildEventRecurrence, type RecurrenceInput } from "@/lib/calendar-recurrence";
 import {
   getCalendarClient,
   getDefaultCalendarId,
@@ -87,6 +88,7 @@ type NewEventBody = {
   startDate?: string;
   endDate?: string;
   calendarId?: string;
+  recurrence?: RecurrenceInput;
 };
 
 export async function POST(request: Request) {
@@ -132,7 +134,9 @@ export async function POST(request: Request) {
       summary: string;
       start: { dateTime: string; timeZone: string } | { date: string };
       end: { dateTime: string; timeZone: string } | { date: string };
+      recurrence?: string[];
     };
+    let recurrenceDescription: string | undefined;
 
     if (hasAllDay) {
       if (!DATE_KEY.test(body.startDate!) || !DATE_KEY.test(body.endDate!)) {
@@ -160,14 +164,31 @@ export async function POST(request: Request) {
       };
     }
 
+    const recurrence = buildEventRecurrence(body.recurrence, {
+      start: hasAllDay ? body.startDate! : body.start!,
+      allDay: hasAllDay,
+      timeZone: tz,
+    });
+    if (recurrence) {
+      requestBody.recurrence = recurrence.rules;
+      recurrenceDescription = recurrence.description;
+    }
+
     const created = await calendar.events.insert({
       calendarId,
       requestBody,
     });
-    return NextResponse.json({ event: created.data });
+    return NextResponse.json({
+      event: created.data,
+      recurrence: recurrenceDescription,
+    });
   } catch (e) {
     const message = e instanceof Error ? e.message : "calendar_error";
-    const status = message.includes("not linked") ? 401 : 500;
+    const status = message.includes("not linked")
+      ? 401
+      : /repeat|interval|until|count|byDay|day "|start date|Event start/.test(message)
+        ? 400
+        : 500;
     return NextResponse.json({ error: message }, { status });
   }
 }

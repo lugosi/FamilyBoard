@@ -13,6 +13,15 @@ import { useSearchParams } from "next/navigation";
 import { CompactCalendarGrid } from "@/components/calendar/CompactCalendarGrid";
 import { EventDateTimePicker } from "@/components/calendar/EventDateTimePicker";
 import {
+  EventRepeatFields,
+  type BoardRepeat,
+} from "@/components/calendar/EventRepeatFields";
+import {
+  normalizeRecurrence,
+  weekdayCodeFromDateKey,
+  type WeekdayCode,
+} from "@/lib/calendar-recurrence";
+import {
   addDays,
   dateKeyLocal,
   DEFAULT_HOME_CALENDAR_WEEKS,
@@ -667,6 +676,10 @@ export function Board({
   const [newSummary, setNewSummary] = useState("");
   const [newTimes, setNewTimes] = useState(() => initialNewEventRange());
   const [newAllDay, setNewAllDay] = useState(false);
+  const [newRepeat, setNewRepeat] = useState<BoardRepeat>("none");
+  const [newInterval, setNewInterval] = useState(1);
+  const [newByDay, setNewByDay] = useState<WeekdayCode[]>([]);
+  const [newUntil, setNewUntil] = useState("");
   const [newEventOpen, setNewEventOpen] = useState(false);
 
   const [editOpen, setEditOpen] = useState<CalendarEvent | null>(null);
@@ -1401,6 +1414,10 @@ export function Board({
     setNewSummary("");
     setNewAllDay(false);
     setNewTimes(initialNewEventRange(forDay));
+    setNewRepeat("none");
+    setNewInterval(1);
+    setNewByDay([]);
+    setNewUntil("");
     setNewEventOpen(true);
   }
 
@@ -1476,6 +1493,35 @@ export function Board({
       };
     }
 
+    if (newRepeat !== "none") {
+      if (!Number.isInteger(newInterval) || newInterval < 1 || newInterval > 52) {
+        setBusy(null);
+        setMessage("Repeat interval must be from 1 to 52.");
+        return;
+      }
+      try {
+        normalizeRecurrence(
+          {
+            repeat: newRepeat,
+            interval: newInterval,
+            byDay: newRepeat === "weekly" ? newByDay : undefined,
+            until: newUntil.trim() || undefined,
+          },
+          newTimes.start.trim().slice(0, 10),
+        );
+      } catch (e) {
+        setBusy(null);
+        setMessage(e instanceof Error ? e.message : "Check the repeat settings.");
+        return;
+      }
+      payload.recurrence = {
+        repeat: newRepeat,
+        interval: newInterval > 1 ? newInterval : undefined,
+        byDay: newRepeat === "weekly" ? newByDay : undefined,
+        until: newUntil.trim() || undefined,
+      };
+    }
+
     const res = await fetch("/api/calendar/events", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1487,7 +1533,12 @@ export function Board({
       setMessage(j.error ?? "Could not create event");
       return;
     }
-    setMessage("Event created.");
+    const created = (await res.json().catch(() => ({}))) as { recurrence?: string };
+    setMessage(
+      created.recurrence
+        ? `Event created. Repeats ${created.recurrence}.`
+        : "Event created.",
+    );
     setNewEventOpen(false);
     await fetchBoard();
   }
@@ -4288,7 +4339,14 @@ export function Board({
                 label={newAllDay ? "Start date" : "Start"}
                 value={newTimes.start}
                 allDay={newAllDay}
-                onChange={(start) => setNewTimes((t) => ({ ...t, start }))}
+                onChange={(start) => {
+                  setNewTimes((t) => ({ ...t, start }));
+                  if (newRepeat === "weekly" && newByDay.length === 1) {
+                    const prev = weekdayCodeFromDateKey(newTimes.start.slice(0, 10));
+                    const next = weekdayCodeFromDateKey(start.slice(0, 10));
+                    if (prev && next && newByDay[0] === prev) setNewByDay([next]);
+                  }
+                }}
               />
               <EventDateTimePicker
                 label={newAllDay ? "End date (inclusive)" : "End"}
@@ -4296,6 +4354,17 @@ export function Board({
                 allDay={newAllDay}
                 min={newTimes.start}
                 onChange={(end) => setNewTimes((t) => ({ ...t, end }))}
+              />
+              <EventRepeatFields
+                startValue={newTimes.start}
+                repeat={newRepeat}
+                interval={newInterval}
+                byDay={newByDay}
+                until={newUntil}
+                onRepeat={setNewRepeat}
+                onInterval={setNewInterval}
+                onByDay={setNewByDay}
+                onUntil={setNewUntil}
               />
             </div>
             <div className="flex shrink-0 flex-wrap gap-2 border-t border-slate-800 px-5 py-4">

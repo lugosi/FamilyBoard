@@ -18,9 +18,10 @@ import {
   todayDateKey,
   updateCalendarEvent,
 } from "./calendar";
+import { buildEventRecurrence } from "./calendar-recurrence";
 
 /** Always injected so the model treats calendar rules like a saved skill. */
-const FAMILY_CALENDAR_SKILL = `skills/family-calendar.md — Family calendar (Berkeley / Pacific): Always create events on the Berkeley calendar. Times are America/Los_Angeles wall-clock (Pacific) like 2026-11-14T09:00 — never Z, never UTC, never offsets. Default length 1 hour. find_events before bulk creates; skip duplicates. Confirm with the local day and time.`;
+const FAMILY_CALENDAR_SKILL = `skills/family-calendar.md — Family calendar (Berkeley / Pacific): Always create events on the Berkeley calendar. Times are America/Los_Angeles wall-clock (Pacific) like 2026-11-14T09:00 — never Z, never UTC, never offsets. Default length 1 hour. find_events before bulk creates; skip duplicates. Confirm with the local day and time. To repeat an event, set create_event repeat to daily, weekly, weekdays, monthly, or yearly. Optional: interval (every N), byDay (MO TU WE TH FR SA SU, weekly only), and either until (YYYY-MM-DD, last day included) or count. Do not send both until and count.`;
 
 /** Shared house-status skill for the AI tab and Slack. */
 const HOUSE_DASHBOARD_SKILL = `skills/house-dashboard.md — House dashboard: When someone asks for the house status, dashboard, overview, "how's the house", what's on, or similar, call house_dashboard first. Present its summary cleanly (sections for lights / litter / music / weather). Call out attention items (waste bin full) first. Offer the returned quickActions as the next step; if they pick one, run the matching device tool. Do not invent device state — only what house_dashboard returned.`;
@@ -171,6 +172,32 @@ export type AgentTool = {
 type Tool = AgentTool;
 type ToolContext = AgentToolContext;
 
+function createEventPreviewLabel(
+  tool: string,
+  args: Record<string, unknown>,
+  timeZone: string,
+): string {
+  const base = previewWriteLabel(tool, args, timeZone);
+  if (tool !== "create_event" || !args.repeat) return base;
+  const start = typeof args.start === "string" ? args.start : args.startDate;
+  if (typeof start !== "string") return base;
+  try {
+    const phrase = buildEventRecurrence(
+      {
+        repeat: args.repeat,
+        interval: args.interval,
+        byDay: args.byDay,
+        until: args.until,
+        count: args.count,
+      },
+      { start, allDay: args.allDay === true || !args.start, timeZone },
+    )?.description;
+    return phrase ? `${base} · ${phrase}` : base;
+  } catch {
+    return base;
+  }
+}
+
 const str = (v: unknown): string | undefined =>
   typeof v === "string" && v.trim() ? v.trim() : undefined;
 const bool = (v: unknown): boolean | undefined =>
@@ -274,7 +301,7 @@ const calendarTools: Tool[] = [
     declaration: {
       name: "create_event",
       description:
-        "Add an event to the Berkeley family calendar (Pacific time). Timed events need start (end optional, defaults to +1 hour); all-day events need allDay and startDate. Times are local wall-clock with no Z/offset, e.g. 2026-11-14T09:00.",
+        "Add an event to the Berkeley family calendar (Pacific time). Timed events need start (end optional, defaults to +1 hour); all-day events need allDay and startDate. Times are local wall-clock with no Z/offset, e.g. 2026-11-14T09:00. To repeat, set repeat to daily, weekly, weekdays, monthly, or yearly. Weekly defaults to the weekday of start; pass byDay to choose days. interval is every N of that period. Pass until (YYYY-MM-DD, inclusive) or count, never both.",
       parameters: {
         type: "object",
         properties: {
@@ -282,6 +309,27 @@ const calendarTools: Tool[] = [
           ...timeProps,
           location: { type: "string" },
           description: { type: "string" },
+          repeat: {
+            type: "string",
+            description: "daily, weekly, weekdays, monthly, or yearly. Omit for a one-time event.",
+          },
+          interval: {
+            type: "integer",
+            description: "Repeat every N days, weeks, months, or years. Default 1. For weekdays, N is weeks.",
+          },
+          byDay: {
+            type: "array",
+            items: { type: "string" },
+            description: "Weekly only. Days as MO, TU, WE, TH, FR, SA, SU.",
+          },
+          until: {
+            type: "string",
+            description: "Last date the event occurs, YYYY-MM-DD, inclusive. Do not combine with count.",
+          },
+          count: {
+            type: "integer",
+            description: "How many times the event occurs. Do not combine with until.",
+          },
         },
         required: ["summary"],
       },
@@ -296,10 +344,19 @@ const calendarTools: Tool[] = [
         endDate: str(args.endDate),
         location: str(args.location),
         description: str(args.description),
+        recurrence: str(args.repeat)
+          ? {
+              repeat: str(args.repeat),
+              interval: args.interval,
+              byDay: args.byDay,
+              until: str(args.until),
+              count: args.count,
+            }
+          : undefined,
       });
       return {
         response: { event: created },
-        label: `Added “${created.summary}” · ${formatWhen(created.start, ctx.timeZone)}`,
+        label: `Added “${created.summary}” · ${formatWhen(created.start, ctx.timeZone)}${created.recurrence ? ` · ${created.recurrence}` : ""}`,
       };
     },
   },
@@ -768,6 +825,7 @@ function buildSystemPrompt(input: {
       "Always create events on the Berkeley calendar (create_event ignores other calendars). Do not use primary or any other calendar for new events.",
       `Timezone is ${input.timeZone} (Pacific). Pass start/end as wall-clock with no offset and no Z — example 2026-11-14T09:00 means 9:00 AM Pacific. Never convert to UTC yourself.`,
       "If an event length is not given, omit end (the server defaults to +1 hour) or send start and end an hour apart.",
+      "When they want a repeating event (every Tuesday, weekdays, every month, a school-year series), set repeat on one create_event. Do not create a separate event for each day. until is the last day included; count is how many times. Never send both.",
       "To change or delete an event, call find_events first and use its eventId and calendarId. If several events match, ask which one.",
       "=== END FAMILY CALENDAR SKILL ===",
       "For a Google Sheets link, call read_google_sheet to get its rows.",
@@ -1067,7 +1125,7 @@ export async function runFamilyAgent(input: {
           response = { error: preError };
           actions.push({ tool: call.name, ok: false, label: `${call.name} failed: ${preError}` });
         } else {
-          const label = previewWriteLabel(call.name, args, ctx.timeZone);
+          const label = createEventPreviewLabel(call.name, args, ctx.timeZone);
           staged.push({ tool: call.name, args, label });
           response = {
             status: "pending_approval",
