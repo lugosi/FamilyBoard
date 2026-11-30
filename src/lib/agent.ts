@@ -40,7 +40,12 @@ const CAT_DIET_SKILL = `skills/cat-diet.md — Cat diet & hydration (Petlibro + 
  */
 const SHOPPING_LISTS_SKILL = `skills/shopping-lists.md — Shopping lists (Black Friday, wishlists, gifts) + local retail near Santa Monica CA: When adding an item to a shopping / Black Friday / wishlist / gift list and no product URL was given, add the item first (add_todo with shopping=true, or edit_wiki_section / create_wiki_page on the list), then offer an Amazon product search link from the tool's suggestedAmazonSearchUrl (or https://www.amazon.com/s?k=<urlencoded name>). Prefer the returned quickActions chips; if they accept, call update_todo with that url (or rewrite the wiki checklist line as [Item](url)). Prefer a specific product URL the family pastes over a search URL. Never invent ASINs, prices, or stock. When asked if something is available locally / in-store near Santa Monica (or West LA), call search_web for "<item> in stock near Santa Monica CA" (or a named store: Target, Best Buy, Apple, Costco, Whole Foods, REI, …); then fetch_url concrete store/product pages from those results. Report store + neighborhood/distance when known; say when stock is unconfirmed. Offer Amazon and local options together when helpful. If wiki page skills/shopping-lists.md exists, read_wiki_page it and prefer those steps.`;
 import { AGENT_GROUNDING_RULES } from "./agent-grounding";
-import { offTopicWikiWriteError, TOPIC_FOCUS_RULES } from "./agent-topic-focus";
+import {
+  offTopicWikiWriteError,
+  TOPIC_FOCUS_RULES,
+  unsavedWikiWriteNotice,
+  writeTarget,
+} from "./agent-topic-focus";
 import {
   amazonProductSearchUrl,
   extractUrlFromText,
@@ -95,6 +100,8 @@ export type AgentAction = {
   tool: string;
   ok: boolean;
   label: string;
+  /** Page path or title the write aimed at (blocked/failed writes only). */
+  target?: string;
 };
 
 export type AgentQuickAction = {
@@ -788,13 +795,13 @@ function buildSystemPrompt(input: {
         ? `This is a DM: read and update pages under \`${pc.folder}/\` when the latest message is about them.`
         : "This is a shared channel: prefer open-loops / thin profile for write-back; avoid dumping private detail into the channel reply.",
       "Only read a context page (read_wiki_page) when the latest message matches it; do not open a page for another topic.",
-      "SILENT WRITES (no Approve): edit_wiki_section / create_wiki_page under this folder apply immediately (unless the message has an attachment or you used web/file/mail tools this turn; then it is proposed for Approve, so tell them in a few words), only for new durable facts the latest message just stated — do not wait for “remember” / “save”. Topic-agnostic: pets, hikes, trips, work, house, training, shopping — anything they may follow up on after chat memory dies.",
+      "SILENT WRITES (no Approve): edit_wiki_section / create_wiki_page under this folder apply immediately (unless the message has an attachment or you used web/file/mail tools this turn; then it is proposed for Approve, so tell them in a few words), only for new durable facts the latest message just stated (when it is a vague “update wiki” / “save that”, the durable facts from the recent conversation) — do not wait for “remember” / “save”. Topic-agnostic: pets, hikes, trips, work, house, training, shopping — anything they may follow up on after chat memory dies.",
       "Where to put it:",
       `- Default: open-loops.md ## Active — one short bullet for any in-flight topic (hike prep, trip planning, work project, pet illness, house issue, “still deciding …”). Clear when resolved.`,
       `- Topic page: if a theme has lasting detail (gear list, itinerary, work prefs, pet health), use an existing page (pets.md, strava.md, …) or create_wiki_page with category \`${pc.folder}\` and a short title (e.g. hike, travel, work) — silent. Put durable lines under ## Facts.`,
       `- profile.md ## Facts — how they like to be addressed, standing prefs that aren’t topic-specific.`,
       `Fact line exactly: \`- <text> · created: YYYY-MM-DD · updated: YYYY-MM-DD · weight: N\`. New → created=updated=today, weight 1 (prefs) or 2 (episodes). Same fact again → bump weight (max 5) + refresh updated. Fresh for 30×weight days — do NOT trust STALE facts.`,
-      "Write back only what the latest user message just added. If it is a question or a new subject, answer it and do not update notes from an earlier topic. Skipping write-back is correct when the latest message adds nothing new.",
+      "Write back only what the latest user message just added (for a vague “update wiki” / “save that”, what the recent conversation just established). If a write is blocked or fails, say plainly what was not saved; never claim it was. If it is a question or a new subject, answer it and do not update notes from an earlier topic. Skipping write-back is correct when the latest message adds nothing new.",
       "Do not announce wiki paths or “I saved to the wiki” unless they asked you to remember something. Stamp page frontmatter updated when you edit.",
       "Family wiki outside `.context/` still needs Approve — after a silent `.context/` write, you may also propose a shared-page edit, only when the latest message is about that page. Do not invent personal facts. Chat memory may be empty after ~30 minutes — rely on fresh context.",
       "=== PERSONAL INDEX ===",
@@ -1007,7 +1014,10 @@ export async function runFamilyAgent(input: {
         textFromParts(turn.parts) ||
         (actions.length ? "Done." : "Sorry, I didn't get a reply. Try again?");
       // Same attachment for every channel; AI tab renders SVG, Slack turns fences into bars.
-      const reply = injectChatCharts(rawReply, collectedCharts);
+      const reply = injectChatCharts(
+        `${rawReply}${unsavedWikiWriteNotice(actions)}`,
+        collectedCharts,
+      );
       return finalizeAgentResult({
         reply,
         actions,
@@ -1039,7 +1049,8 @@ export async function runFamilyAgent(input: {
         actions.push({
           tool: call.name,
           ok: false,
-          label: `${call.name} blocked: different topic than the latest message`,
+          label: `${call.name} blocked: not about the latest message or recent conversation`,
+          target: writeTarget(call.args ?? {}),
         });
       } else if (
         WRITE_TOOLS_NEEDING_APPROVAL.has(call.name) &&
@@ -1080,7 +1091,12 @@ export async function runFamilyAgent(input: {
         } catch (e) {
           const message = e instanceof Error ? e.message : String(e);
           response = { error: message };
-          actions.push({ tool: call.name, ok: false, label: `${call.name} failed: ${message}` });
+          actions.push({
+            tool: call.name,
+            ok: false,
+            label: `${call.name} failed: ${message}`,
+            target: writeTarget(call.args ?? {}),
+          });
         }
       }
       responses.push({
@@ -1097,7 +1113,7 @@ export async function runFamilyAgent(input: {
   {
     const { injectChatCharts } = await import("./chat-chart");
     return finalizeAgentResult({
-      reply: injectChatCharts("Done.", collectedCharts),
+      reply: injectChatCharts(`Done.${unsavedWikiWriteNotice(actions)}`, collectedCharts),
       actions,
       quickActions,
       charts: collectedCharts,

@@ -2,7 +2,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { offTopicWikiWriteError, TOPIC_FOCUS_RULES } from "../src/lib/agent-topic-focus.ts";
+import {
+  offTopicWikiWriteError,
+  TOPIC_FOCUS_RULES,
+  unsavedWikiWriteNotice,
+} from "../src/lib/agent-topic-focus.ts";
 
 const KART_TEXT =
   "- Race 2 Kart #67 32.958s at Culver City · created: 2026-11-20 · updated: 2026-11-20 · weight: 2";
@@ -168,4 +172,100 @@ test("agent.ts wires topic focus and drops the always-write-back wording", () =>
   assert.match(agent, /offTopicWikiWriteError/);
   assert.doesNotMatch(agent, /Skipping write-back is a bug/);
   assert.doesNotMatch(agent, /MUST have called a silent/);
+});
+
+const bikeThread = (latest) => [
+  { role: "user", content: "Caroline: I'm looking at tires for my gravel bike, a Lauf Seigla" },
+  { role: "model", content: "The Seigla clears up to 45mm. Want road-ish or loose gravel tires?" },
+  { role: "user", content: "Caroline: Pirelli Cinturato Gravel M in 40mm sounds right" },
+  { role: "model", content: "Good pick for mixed gravel." },
+  { role: "user", content: latest },
+];
+
+const BIKE_FACT = "- Gravel bike: Lauf Seigla, considering Pirelli Cinturato Gravel M 40mm tires";
+
+test("vague 'Update wiki' after a bike thread does not block the bike notes", () => {
+  for (const latest of ["Caroline: Update wiki", "Update wiki", "Caroline: save it to my profile", "Caroline: update the wiki please"]) {
+    const messages = bikeThread(latest);
+    assert.equal(
+      offTopicWikiWriteError(messages, "edit_wiki_section", {
+        path: ".context/U123/profile.md",
+        section: "Facts",
+        text: BIKE_FACT,
+        mode: "append",
+      }),
+      undefined,
+      latest,
+    );
+    assert.equal(
+      offTopicWikiWriteError(messages, "create_wiki_page", {
+        category: ".context/U123",
+        title: "gravel-bike",
+        summary: "Gravel bike and tires",
+        body: `## Facts\n${BIKE_FACT}`,
+      }),
+      undefined,
+      latest,
+    );
+  }
+});
+
+test("vague follow-up still blocks a write about something else entirely", () => {
+  assert.match(
+    offTopicWikiWriteError(bikeThread("Caroline: Update wiki"), "edit_wiki_section", {
+      path: "notes/k1-speed-race-results.md",
+      section: "Results",
+      text: KART_TEXT,
+      mode: "append",
+    }) ?? "",
+    /Blocked/,
+  );
+});
+
+test("vague follow-up uses the last substantive user message even beyond the recent window", () => {
+  const filler = Array.from({ length: 5 }, (_, i) => [
+    { role: "user", content: "ok" },
+    { role: "model", content: `Noted ${i}.` },
+  ]).flat();
+  const messages = [
+    { role: "user", content: "Caroline: Lauf Seigla gravel bike tire clearance?" },
+    ...filler,
+    { role: "user", content: "Caroline: Update wiki" },
+  ];
+  assert.equal(
+    offTopicWikiWriteError(messages, "edit_wiki_section", {
+      path: ".context/U123/profile.md",
+      section: "Facts",
+      text: "- Rides a Lauf Seigla gravel bike",
+      mode: "append",
+    }),
+    undefined,
+  );
+});
+
+test("a non-vague new subject after the bike thread still blocks bike notes", () => {
+  assert.match(
+    offTopicWikiWriteError(bikeThread("Caroline: What time does the farmers market open on Sunday?"), "edit_wiki_section", {
+      path: ".context/U123/profile.md",
+      section: "Facts",
+      text: BIKE_FACT,
+      mode: "append",
+    }) ?? "",
+    /Blocked/,
+  );
+});
+
+test("unsaved notice appears for blocked writes and clears when the same tool is retried", () => {
+  const blocked = { tool: "edit_wiki_section", ok: false, label: "x blocked", target: ".context/U1/profile.md" };
+  assert.match(unsavedWikiWriteNotice([blocked]), /Not saved: edit wiki section \(\.context\/U1\/profile\.md\)/);
+  assert.equal(unsavedWikiWriteNotice([blocked, { tool: "edit_wiki_section", ok: true, label: "ok" }]), "");
+  assert.equal(unsavedWikiWriteNotice([{ tool: "find_events", ok: false, label: "no" }]), "");
+  assert.equal(unsavedWikiWriteNotice([]), "");
+  const two = unsavedWikiWriteNotice([blocked, { ...blocked, tool: "create_wiki_page", target: "gravel-bike" }]);
+  assert.match(two, /edit wiki section.*create wiki page \(gravel-bike\)/);
+});
+
+test("agent.ts appends the unsaved-write notice to the reply", () => {
+  const agent = readFileSync(new URL("../src/lib/agent.ts", import.meta.url), "utf8");
+  assert.match(agent, /unsavedWikiWriteNotice\(actions\)/);
 });
