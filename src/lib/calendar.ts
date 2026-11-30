@@ -4,6 +4,10 @@ import {
   getOAuth2WithRefresh,
 } from "./google";
 import {
+  buildEventRecurrence,
+  type RecurrenceInput,
+} from "./calendar-recurrence";
+import {
   addDaysToDateKey,
   defaultEndFromStart,
   isDateKey,
@@ -39,6 +43,7 @@ export type NewEventInput = EventTimeInput & {
   location?: string;
   description?: string;
   sourceMessageId?: string;
+  recurrence?: RecurrenceInput | null;
 };
 
 export type EventPatchInput = EventTimeInput & {
@@ -235,6 +240,14 @@ export async function createCalendarEvent(
   if (!summary) throw new Error("summary is required");
   const tz = getDefaultTimeZone();
   const times = buildTimes(input, tz, true);
+  const startValue =
+    times.start && "date" in times.start ? times.start.date : times.start?.dateTime;
+  if (!startValue) throw new Error("Could not read the event start");
+  const recurrence = buildEventRecurrence(input.recurrence, {
+    start: startValue,
+    allDay: Boolean(input.allDay && times.start && "date" in times.start),
+    timeZone: tz,
+  });
   // New events always land on Berkeley (or GOOGLE_CALENDAR_ID), matching the board.
   const calendarId = await resolveCalendarId(redirectUri, input.calendarId, {
     forceDefault: true,
@@ -247,6 +260,7 @@ export async function createCalendarEvent(
       location: input.location?.trim() || undefined,
       description: input.description?.trim() || undefined,
       ...times,
+      ...(recurrence ? { recurrence: recurrence.rules } : {}),
       ...(input.sourceMessageId
         ? {
             extendedProperties: {
@@ -263,6 +277,7 @@ export async function createCalendarEvent(
     start: created.data.start?.dateTime ?? created.data.start?.date ?? "",
     end: created.data.end?.dateTime ?? created.data.end?.date ?? "",
     htmlLink: created.data.htmlLink ?? undefined,
+    recurrence: recurrence?.description,
   };
 }
 

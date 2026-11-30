@@ -62,7 +62,7 @@ Built-in rules: only state facts from tool results, attached files or wiki pages
 
 | Group | Tools | Available when |
 |---|---|---|
-| Calendar | list calendars, find / create / update / delete events | Google linked |
+| Calendar | list calendars, find / create / update / delete events. New events can repeat daily, weekly, on weekdays, monthly, or yearly | Google linked |
 | Inbox | scan the Gmail drop-box into to-dos and events | Google linked |
 | Google Sheets | read a spreadsheet (shared link) | Google linked with Sheets access |
 | To-dos | list, add, update, complete (shopping items can carry a link; it suggests an Amazon search link if none given) | always; stored in the wiki at `todos/list.md` when the wiki is on |
@@ -142,6 +142,7 @@ When you upload a photo, the assistant reads it once and stores only the **text 
 - **Wiki limits**: pages are text only (no images); folders up to three levels deep; the assistant sees only titles and summaries until it opens a page, so a vague summary makes a page hard to find.
 - **Slack-first scheduling**: Slack DMs need people to have messaged the bot (or have a Slack ID on a `people/` page).
 - **Reading chats**: web conversations are not searchable by the assistant, and are not in the wiki.
+- **One day of a repeating event**: the board and the assistant can create a series. Changing or deleting a single day does not change the rest of the series.
 
 ## 4. Idea starters
 
@@ -166,7 +167,7 @@ Each line: the idea, then **Builds on** (what exists) and **Needs** (what to bui
 ### Pets
 
 8. **Cat health nudges**: tell us when weight, water or litter visits drift from normal. **Builds on:** Petlibro and Catlink history (about 180 days), scheduled checks. **Needs:** a threshold or trend check and a proactive Slack message.
-9. **Vet and meds tracker**: shots, flea treatment and refills as calendar entries with reminders. **Builds on:** `health/` wiki pages, calendar, `pets.md`. **Needs:** a pet-care skill; recurring event creation.
+9. **Vet and meds tracker**: shots, flea treatment and refills as calendar entries with reminders. **Builds on:** `health/` wiki pages, calendar (including repeating events), `pets.md`. **Needs:** a pet-care skill.
 
 ### Home
 
