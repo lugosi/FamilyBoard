@@ -23,6 +23,7 @@ import {
   eventOverlapsLocalDay,
   getEventBounds,
   isDefaultWeeksRange,
+  todaySnapshotTimedBounds,
   parseLocalDateKey,
   rangeKeysToIso,
   shiftCalendarRangeByMonth,
@@ -2373,26 +2374,19 @@ export function Board({
   }, [todayEvents]);
 
   const todayTimedStrip = useMemo(() => {
-    const now = new Date();
-    const dayStart = new Date(now);
-    dayStart.setHours(8, 0, 0, 0);
-    const dayEnd = new Date(now);
-    dayEnd.setHours(20, 0, 0, 0);
+    const today = new Date();
     const fmt = (d: Date) =>
       d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
     return todayEvents
       .map((ev) => {
-        const b = getEventBounds(ev);
-        if (!b || b.kind !== "timed") return null;
-        if (b.start >= dayEnd || b.end <= dayStart) return null;
-        const start = new Date(Math.max(b.start.getTime(), dayStart.getTime()));
-        const end = new Date(Math.min(b.end.getTime(), dayEnd.getTime()));
+        const bounds = todaySnapshotTimedBounds(ev, today);
+        if (!bounds) return null;
         return {
           kind: "timed" as const,
-          key: ev.id ?? `${ev.summary ?? "event"}-${b.start.toISOString()}`,
-          startMs: start.getTime(),
-          startLabel: fmt(start),
-          endLabel: fmt(end),
+          key: ev.id ?? `${ev.summary ?? "event"}-${bounds.start.toISOString()}`,
+          startMs: bounds.start.getTime(),
+          startLabel: fmt(bounds.start),
+          endLabel: fmt(bounds.end),
           summary: ev.summary || "(no title)",
           event: ev,
         };
@@ -2412,10 +2406,11 @@ export function Board({
       .slice(0, 20);
   }, [todayEvents]);
   const todayAllDayGlance = todayAllDayStrip.slice(0, 3);
-  const todayTimedGlance = todayTimedStrip.slice(0, 5);
-  const todayHiddenCount =
-    Math.max(0, todayAllDayStrip.length - todayAllDayGlance.length) +
-    Math.max(0, todayTimedStrip.length - todayTimedGlance.length);
+  const todayTimedGlance = todayTimedStrip;
+  const todayHiddenCount = Math.max(
+    0,
+    todayAllDayStrip.length - todayAllDayGlance.length,
+  );
 
   return (
     <>
@@ -2458,7 +2453,7 @@ export function Board({
               <div className="min-w-0 flex-1">
                 {todayAllDayStrip.length === 0 && todayTimedStrip.length === 0 ? (
                   <span className="pt-1 text-base text-slate-500 sm:text-lg">
-                    No events 8am–8pm
+                    No events 8am–9pm
                   </span>
                 ) : (
                   <div className="flex flex-wrap gap-2 sm:gap-2.5">
