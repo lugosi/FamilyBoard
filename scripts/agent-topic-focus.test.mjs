@@ -255,6 +255,46 @@ test("a non-vague new subject after the bike thread still blocks bike notes", ()
   );
 });
 
+test("a longer note about the tires just discussed is allowed", () => {
+  const messages = [
+    { role: "user", content: "lugosi: Log k1 kart #67 at 32.958 seconds, Culver City race 2" },
+    { role: "model", content: "Logged." },
+    {
+      role: "user",
+      content:
+        "lugosi: Would 47mm Vittoria Terreno or Mezcal be better in sand than my 45mm Pirellis?",
+    },
+  ];
+  const note = [
+    "- Considering 47mm Vittoria Terreno or Mezcal instead of 45mm Pirellis for sand.",
+    "Wider footprint floats on loose sand and lower PSI avoids rim strikes,",
+    "which should give better stability and traction through sandy corners.",
+    FACT_SUFFIX,
+  ].join(" ");
+  assert.equal(
+    offTopicWikiWriteError(messages, "edit_wiki_section", {
+      path: ".context/U0CFFEQ7HKM/open-loops.md",
+      section: "Active",
+      text: note,
+      mode: "append",
+    }),
+    undefined,
+  );
+});
+
+test("naming one word from the new subject does not smuggle the old topic back", () => {
+  const messages = thread(GTA_MESSAGE);
+  assert.match(
+    offTopicWikiWriteError(messages, "edit_wiki_section", {
+      path: ".context/U123/open-loops.md",
+      section: "Active",
+      text: `${KART_TEXT} hotel`,
+      mode: "append",
+    }) ?? "",
+    /Blocked/,
+  );
+});
+
 test("unsaved notice appears for blocked writes and clears when the same tool is retried", () => {
   const blocked = { tool: "edit_wiki_section", ok: false, label: "x blocked", target: ".context/U1/profile.md" };
   assert.match(unsavedWikiWriteNotice([blocked]), /Not saved: edit wiki section \(\.context\/U1\/profile\.md\)/);

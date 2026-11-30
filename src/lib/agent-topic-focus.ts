@@ -8,7 +8,7 @@ import type { GeminiMessage } from "./gemini";
  */
 export const TOPIC_FOCUS_RULES = [
   "The latest user message is the only task. Earlier messages are background: use them only when the latest message clearly continues that subject (a short follow-up, or “that” / “it” / “save that”). When the latest message is a new subject, answer only that subject. Do not recap, continue, or write about the earlier one.",
-  "Wiki writes — family wiki and `.context/` — must record the latest message, or, when it is a vague follow-up (“update wiki”, “save that”), what the recent conversation was about. The server rejects a write whose content is about a different topic than that. If a write is blocked or fails, never say it was saved: retry with a correct write or state plainly what was not saved.",
+  "Wiki writes — family wiki and `.context/` — must record the latest message, or, when it is a vague follow-up (“update wiki”, “save that”), what the recent conversation was about. A longer note that stays on that subject is allowed. The server rejects a write that is about a different topic. If a write is blocked or fails, never say it was saved: retry with a correct write or state plainly what was not saved.",
 ] as const;
 
 const WIKI_WRITE_TOOLS = new Set(["create_wiki_page", "edit_wiki_section", "rewrite_wiki_page"]);
@@ -48,7 +48,7 @@ export function offTopicWikiWriteError(
     if (sharesRecentTopic(recent, written)) return undefined;
     return OFF_TOPIC_ERROR;
   }
-  if (sharesTopic(latest, written)) return undefined;
+  if (sharesTopic(latest, written, priorUserTexts(messages))) return undefined;
   return OFF_TOPIC_ERROR;
 }
 
@@ -148,17 +148,42 @@ function sameToken(contentToken: string, userToken: string): boolean {
   return false;
 }
 
-function sharesTopic(latest: string, written: string): boolean {
-  const user = tokens(latest);
-  const content = tokens(written.replace(FACT_META, ""));
-  if (!content.length) return false;
-  let shared = 0;
-  let alien = 0;
-  for (const token of content) {
-    if (user.some((candidate) => sameToken(token, candidate))) shared += 1;
-    else alien += 1;
+function priorUserTexts(messages: Pick<GeminiMessage, "role" | "content">[]): string[] {
+  const users: string[] = [];
+  for (const message of messages) {
+    if (message.role === "user" && message.content.trim()) users.push(message.content);
   }
-  return shared >= 1 && shared >= alien;
+  return users.slice(0, -1);
+}
+
+function contentTokens(written: string): string[] {
+  return tokens(written.replace(FACT_META, ""));
+}
+
+function hitCount(source: string, content: string[]): number {
+  const known = tokens(source);
+  let hits = 0;
+  for (const token of content) {
+    if (known.some((candidate) => sameToken(token, candidate))) hits += 1;
+  }
+  return hits;
+}
+
+/**
+ * Allow a note that mentions the latest subject, including a longer paraphrase.
+ * Reject it when it never mentions that subject, or when it matches an older
+ * user message more strongly (the kart note during a new question).
+ */
+function sharesTopic(latest: string, written: string, earlier: string[]): boolean {
+  const content = contentTokens(written);
+  if (!content.length) return false;
+  const latestHits = hitCount(latest, content);
+  if (latestHits < 1) return false;
+  let earlierHits = 0;
+  for (const text of earlier) {
+    earlierHits = Math.max(earlierHits, hitCount(text, content));
+  }
+  return latestHits >= earlierHits;
 }
 
 /**
