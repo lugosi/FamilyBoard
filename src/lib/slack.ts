@@ -223,6 +223,35 @@ export function clipSlackText(text: string, maxChars = SLACK_SECTION_TEXT_CHARS)
   return `${head}…${hasOpenFence(head) ? FENCE_CLOSE : ""}`;
 }
 
+/**
+ * After Approve/Deny, keep the conversation that was already in the message.
+ * Drop only the button row and append a one-line status. Replacing the whole
+ * message with the short result made people lose the thread they were reading.
+ */
+export function slackMessageAfterApproval(input: {
+  originalText?: string;
+  originalBlocks?: SlackBlock[];
+  statusLine: string;
+}): { text: string; blocks: SlackBlock[] } {
+  const status: SlackBlock = {
+    type: "section",
+    text: { type: "mrkdwn", text: input.statusLine },
+  };
+  const kept = (input.originalBlocks ?? []).filter((block) => block.type !== "actions");
+  const fallback = [input.originalText?.trim(), input.statusLine].filter(Boolean).join("\n");
+  if (kept.length) {
+    return {
+      text: clipSlackText(fallback || input.statusLine, SLACK_SAFE_TEXT_CHARS),
+      blocks: [...kept, status],
+    };
+  }
+  const text = clipSlackText(fallback || input.statusLine, SLACK_SECTION_TEXT_CHARS);
+  return {
+    text: clipSlackText(text, SLACK_SAFE_TEXT_CHARS),
+    blocks: [{ type: "section", text: { type: "mrkdwn", text } }],
+  };
+}
+
 /** Block Kit Approve / Deny row for a staged calendar/wiki write. */
 export function pendingApprovalBlocks(pendingId: string, summary: string): SlackBlock[] {
   const clipped = clipSlackText(summary, 2700);

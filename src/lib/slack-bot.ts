@@ -35,6 +35,7 @@ import {
   postSlackText,
   setSlackReaction,
   slackAuthTest,
+  slackMessageAfterApproval,
   slackTextToPlain,
   splitSlackText,
   updateSlackMessage,
@@ -140,8 +141,12 @@ type SlackInteractivePayload = {
   type?: string;
   user?: { id?: string };
   channel?: { id?: string };
-  message?: { ts?: string; text?: string };
-  container?: { channel_id?: string; message_ts?: string };
+  message?: {
+    ts?: string;
+    text?: string;
+    blocks?: Record<string, unknown>[];
+  };
+  container?: { channel_id?: string; message_ts?: string; thread_ts?: string };
   actions?: SlackAction[];
 };
 
@@ -555,30 +560,30 @@ async function handleInteractive(payload: SlackInteractivePayload): Promise<void
       redirectUri: getBackgroundGoogleRedirectUri(),
     });
     const footer = slackActionFooter(result.actions);
-    const text = markdownForSlack(`${result.reply}${footer}`, {
+    const detail = markdownForSlack(`${result.reply}${footer}`, {
       timeZone: getDefaultTimeZone(),
+    }).trim();
+    const statusLine = approve
+      ? "✅ *Approved* — changes applied."
+      : "🚫 *Denied* — nothing was written.";
+    // Keep the conversation that was already on the message. chat.update replaces
+    // the whole body, so swapping in only the short result made people lose it.
+    const updated = slackMessageAfterApproval({
+      originalText: payload.message?.text,
+      originalBlocks: payload.message?.blocks,
+      statusLine,
     });
-    const statusLine = approve ? "✅ *Approved* — changes applied." : "🚫 *Denied* — nothing was written.";
-    // chat.update hard-fails above ~4k (msg_too_long). Put as much as fits on the
-    // main message; only the overflow goes to the thread (no full duplicate).
-    const combined = `${statusLine}\n${text}`;
-    const chunks = splitSlackText(combined, SLACK_SECTION_TEXT_CHARS);
     await updateSlackMessage({
       channel,
       ts: messageTs,
-      text: clipSlackText(chunks[0]!, SLACK_SAFE_TEXT_CHARS),
-      blocks: [
-        {
-          type: "section",
-          text: { type: "mrkdwn", text: clipSlackText(chunks[0]!) },
-        },
-      ],
+      text: updated.text,
+      blocks: updated.blocks,
     });
-    if (chunks.length > 1) {
+    if (detail) {
       await postSlackText({
         channel,
-        text: chunks.slice(1).join("\n\n"),
-        threadTs: messageTs,
+        text: detail,
+        threadTs: payload.container?.thread_ts || messageTs,
       });
     }
     state.handled += 1;

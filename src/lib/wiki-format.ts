@@ -809,10 +809,17 @@ export function messageHasUntrustedInput(m: {
   return Boolean(m.images?.length) || /\[(Attached [^\]"]*|Image reading )"/.test(m.content);
 }
 
-/** Canonical wiki path a create/edit call would touch, or null when it can't be resolved. */
+/** Tools that may update the speaker's own open-loops page without Approve. */
+const OPEN_LOOP_SILENT_TOOLS: ReadonlySet<string> = new Set([
+  "create_wiki_page",
+  "edit_wiki_section",
+  "rewrite_wiki_page",
+]);
+
+/** Canonical wiki path a create/edit/rewrite call would touch, or null when it can't be resolved. */
 function silentTargetPath(tool: string, args: Record<string, unknown>): string | null {
   try {
-    if (tool === "edit_wiki_section") {
+    if (tool === "edit_wiki_section" || tool === "rewrite_wiki_page") {
       return typeof args.path === "string" ? existingWikiPath(args.path) : null;
     }
     const category = typeof args.category === "string" ? args.category : undefined;
@@ -823,19 +830,32 @@ function silentTargetPath(tool: string, args: Record<string, unknown>): string |
   }
 }
 
+function isOwnerOpenLoopsPath(path: string, ownerId: string): boolean {
+  return path === `${CONTEXT_ROOT}/${ownerId}/open-loops.md`;
+}
+
 /**
  * Continuity writes skip Approve only for create/edit inside `.context/<speakerId>/`,
  * and only when the turn has no attachments or outside content that could be steering the write.
+ * The speaker's own open-loops page (the Active list) is the exception: edit or rewrite of
+ * that one file applies immediately even after a web search or an attachment.
  */
 export function isSilentContextWrite(
   tool: string,
   args: Record<string, unknown>,
   opts: { ownerId?: string | null; untrustedInput?: boolean },
 ): boolean {
-  if (opts.untrustedInput || !opts.ownerId || !SILENT_CONTEXT_TOOLS.has(tool)) return false;
-  const owner = normalizeSlackUserId(opts.ownerId);
-  const target = silentTargetPath(tool, args);
-  if (!owner || !target) return false;
+  const owner = opts.ownerId ? normalizeSlackUserId(opts.ownerId) : null;
+  const target = owner ? silentTargetPath(tool, args) : null;
+  if (
+    owner &&
+    target &&
+    OPEN_LOOP_SILENT_TOOLS.has(tool) &&
+    isOwnerOpenLoopsPath(target, owner)
+  ) {
+    return true;
+  }
+  if (opts.untrustedInput || !owner || !SILENT_CONTEXT_TOOLS.has(tool) || !target) return false;
   return isUnderContextOwner(target, owner);
 }
 
