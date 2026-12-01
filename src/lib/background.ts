@@ -25,7 +25,9 @@ function startInboxAutoScan(): void {
   const run = async () => {
     try {
       if (!isGeminiConfigured() || !(await readGoogleTokens())?.refresh_token) return;
-      const result = await scanInboxToTodos(getBackgroundGoogleRedirectUri());
+      const result = await scanInboxToTodos(getBackgroundGoogleRedirectUri(), {
+        addTodos: false,
+      });
       if (result.scanned > 0) {
         const events = result.events.filter((e) => e.ok).length;
         console.log(

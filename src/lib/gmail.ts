@@ -137,8 +137,17 @@ export type InboxCalendarResult = {
   eventId?: string;
 };
 
+export type SuggestedInboxTodo = {
+  title: string;
+  owner?: string;
+  dueDate?: string;
+  notes?: string;
+  sourceMessageId: string;
+};
+
 export type InboxScanResult = {
   added: FamilyTodo[];
+  suggestedTodos: SuggestedInboxTodo[];
   events: InboxCalendarResult[];
   scanned: number;
   skipped: number;
@@ -158,7 +167,9 @@ type ExtractedEvent = {
 
 export async function scanInboxToTodos(
   redirectUri: string,
+  opts?: { addTodos?: boolean },
 ): Promise<InboxScanResult> {
+  const shouldAddTodos = opts?.addTodos === true;
   const gmail = await getGmail(redirectUri);
   const processedLabelId = await ensureProcessedLabelId(gmail);
   const listed = await gmail.users.messages.list({
@@ -182,7 +193,7 @@ export async function scanInboxToTodos(
     }
   }
   if (ids.length === 0) {
-    return { added: [], events: [], scanned: 0, skipped: 0 };
+    return { added: [], suggestedTodos: [], events: [], scanned: 0, skipped: 0 };
   }
 
   const emailBlocks: string[] = [];
@@ -216,8 +227,9 @@ export async function scanInboxToTodos(
             type: "OBJECT",
             properties: {
               title: { type: "STRING" },
+              owner: { type: "STRING" },
+              dueDate: { type: "STRING" },
               notes: { type: "STRING" },
-              dueHint: { type: "STRING" },
               sourceMessageId: { type: "STRING" },
             },
             required: ["title", "sourceMessageId"],
@@ -244,13 +256,13 @@ export async function scanInboxToTodos(
       },
       required: ["todos", "events"],
     },
-    system: `You triage emails forwarded to a family household inbox into todos and calendar events.
+    system: `You triage emails forwarded to a family household inbox into calendar events and optional todos.
 Today is ${today}; the family's timezone is ${tz}.
 Rules:
 - events: only for a concrete appointment, reservation, class, game, flight, or school date with a known day. Use local wall-clock times in ${tz} with no offset (YYYY-MM-DDTHH:MM).
 - timed events need start and end; if no end is given assume 1 hour. Day-only events use allDay true with startDate (endDate exclusive, optional).
 - skip events in the past and anything with an ambiguous date.
-- todos: short actionable tasks (e.g. "Pay field trip fee"). Do not duplicate an event as a todo unless there is a separate task (e.g. "RSVP").
+- todos: only concrete, clearly actionable tasks (e.g. "Pay field trip fee"). Include dueDate as YYYY-MM-DD when a deadline is stated and owner when a specific family member is named. Do not duplicate an event as a todo unless there is a separate task (e.g. "RSVP").
 - sourceMessageId must match an email messageId from the input.
 - skip newsletters, receipts with no action, and marketing.
 - if nothing applies, return empty todos and events arrays.`,
@@ -265,8 +277,9 @@ Rules:
   let parsed: {
     todos?: {
       title?: string;
+      owner?: string;
+      dueDate?: string;
       notes?: string;
-      dueHint?: string;
       sourceMessageId?: string;
     }[];
     events?: ExtractedEvent[];
@@ -279,16 +292,18 @@ Rules:
   }
 
   const idSet = new Set(ids);
-  const candidates = (parsed.todos ?? [])
+  const candidates: SuggestedInboxTodo[] = (parsed.todos ?? [])
     .filter((t) => t.title?.trim() && t.sourceMessageId && idSet.has(t.sourceMessageId.trim()))
     .map((t) => ({
       title: t.title!.trim(),
-      notes: t.notes?.trim(),
-      dueHint: t.dueHint?.trim(),
+      owner: t.owner?.trim() || undefined,
+      dueDate: t.dueDate?.trim() || undefined,
+      notes: t.notes?.trim() || undefined,
       sourceMessageId: t.sourceMessageId!.trim(),
     }));
 
-  const added = await addTodos(candidates);
+  const added = shouldAddTodos ? await addTodos(candidates) : [];
+  const suggestedTodos = shouldAddTodos ? [] : candidates;
 
   const events: InboxCalendarResult[] = [];
   for (const ev of parsed.events ?? []) {
@@ -329,11 +344,12 @@ Rules:
   }
 
   const usedIds = new Set([
-    ...candidates.map((c) => c.sourceMessageId),
+    ...(shouldAddTodos ? candidates.map((c) => c.sourceMessageId) : []),
     ...events.filter((e) => e.ok).map((e) => e.sourceMessageId),
   ]);
   return {
     added,
+    suggestedTodos,
     events,
     scanned: ids.length,
     skipped: Math.max(0, ids.length - usedIds.size),

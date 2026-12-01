@@ -66,8 +66,15 @@ Feature: WikiLLM AI tab
     And auth status has geminiConfigured true
     When I open the AI tab
     Then I open Tools and see an Inbox section and a "Scan" control
-    And Tools mentions Todos live on wiki todos/list.md (or link the wiki)
-    And the scan note reports todo(s) → wiki Todos and calendar event(s)
+    And Tools links to Todos in the Wiki tab (mentioning they are only added when asked)
+    And the scan note reports suggested task(s) (not auto-added) and calendar event(s)
+
+  Scenario: Interactive Todos in the Wiki tab
+    When I open the AI tab and switch to "Wiki"
+    Then I can access Todos directly (pinned at the top of the Wiki sidebar, or right below the wiki setup banner when unlinked)
+    And I can add a todo with title, owner, and due date
+    And I can filter open todos by owner
+    And I can check a todo off as completed, reopen it, edit its owner or due date, or delete it
 
   Scenario: Slack setup when not configured
     Given auth status has slackConfigured false

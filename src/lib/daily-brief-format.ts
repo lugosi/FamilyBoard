@@ -17,6 +17,8 @@ export type BriefEvent = {
 
 export type BriefTodo = {
   title: string;
+  owner?: string;
+  dueDate?: string;
   dueHint?: string;
 };
 
@@ -129,8 +131,10 @@ export function formatMorningBrief(
     lines.push("• None open");
   } else {
     for (const t of parts.todos.slice(0, 12)) {
-      const due = t.dueHint?.trim() ? ` (${t.dueHint.trim()})` : "";
-      lines.push(`• ${t.title.trim()}${due}`);
+      const owner = t.owner?.trim() ? ` — ${t.owner.trim()}` : "";
+      const dueRaw = t.dueDate?.trim() || t.dueHint?.trim();
+      const due = dueRaw ? ` (due ${dueRaw})` : "";
+      lines.push(`• ${t.title.trim()}${owner}${due}`);
     }
   }
 

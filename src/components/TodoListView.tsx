@@ -1,0 +1,854 @@
+"use client";
+
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import {
+  formatTodoDueLabel,
+  getTodoDueStatus,
+  sortTodos,
+  type FamilyTodo,
+} from "@/lib/todo-wiki-format";
+
+type TodoFormState = {
+  title: string;
+  owner: string;
+  dueDate: string;
+  notes: string;
+  url: string;
+};
+
+const EMPTY_FORM: TodoFormState = {
+  title: "",
+  owner: "",
+  dueDate: "",
+  notes: "",
+  url: "",
+};
+
+const inputClass =
+  "w-full rounded-xl border border-slate-700/80 bg-slate-950/80 px-3 py-2 text-lg text-white outline-none placeholder:text-slate-500 focus:border-slate-500";
+const btn =
+  "rounded-md border border-slate-600/80 bg-slate-800/90 px-3 py-1.5 text-base font-medium text-slate-100 hover:border-slate-500 hover:bg-slate-700 disabled:opacity-50";
+const primaryBtn =
+  "rounded-md bg-slate-100 px-3.5 py-2 text-base font-semibold text-slate-900 hover:bg-white disabled:opacity-50";
+const ghostBtn =
+  "rounded-md px-2.5 py-1.5 text-base font-medium text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-50";
+
+function localTodayKey(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
+async function todoRequest<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, init);
+  const ct = res.headers.get("content-type") ?? "";
+  const json = ct.includes("application/json")
+    ? ((await res.json()) as T & { error?: string })
+    : ({ error: `Unexpected response (${res.status})` } as T & { error?: string });
+  if (!res.ok) {
+    throw new Error(json.error || `Request failed (${res.status})`);
+  }
+  return json;
+}
+
+function todoControl<T>(body: Record<string, unknown>): Promise<T> {
+  return todoRequest<T>("/api/todos/control", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+export function TodoListView({
+  wikiConfigured,
+  refreshKey,
+  ownerSuggestions = [],
+  onTodosChanged,
+  onOpenRawMarkdown,
+}: {
+  wikiConfigured: boolean;
+  refreshKey: number;
+  ownerSuggestions?: string[];
+  onTodosChanged?: (counts: { open: number; overdue: number }) => void;
+  onOpenRawMarkdown?: () => void;
+}) {
+  const datalistId = useId();
+  const [todos, setTodos] = useState<FamilyTodo[] | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [ownerFilter, setOwnerFilter] = useState<string>("__all__");
+  const [showAdd, setShowAdd] = useState(false);
+  const [showAddMore, setShowAddMore] = useState(false);
+  const [addForm, setAddForm] = useState<TodoFormState>(EMPTY_FORM);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState<TodoFormState>(EMPTY_FORM);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmClearDone, setConfirmClearDone] = useState(false);
+  const [showDone, setShowDone] = useState(true);
+  const [todayKey] = useState<string>(() => localTodayKey());
+
+  const reportCounts = useCallback(
+    (list: FamilyTodo[]) => {
+      if (!onTodosChanged) return;
+      const open = list.filter((t) => !t.done);
+      const overdue = open.filter((t) => getTodoDueStatus(t, todayKey) === "overdue").length;
+      onTodosChanged({ open: open.length, overdue });
+    },
+    [onTodosChanged, todayKey],
+  );
+
+  const loadTodos = useCallback(async () => {
+    setBusy((prev) => prev ?? "load");
+    setError(null);
+    try {
+      const json = await todoRequest<{ todos: FamilyTodo[] }>("/api/todos");
+      const sorted = sortTodos(json.todos ?? []);
+      setTodos(sorted);
+      reportCounts(sorted);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load todos");
+    } finally {
+      setBusy((prev) => (prev === "load" ? null : prev));
+    }
+  }, [reportCounts]);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      void loadTodos();
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [loadTodos, refreshKey]);
+
+  const ownerList = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const raw of ownerSuggestions) {
+      const clean = raw.trim();
+      if (clean && !seen.has(clean.toLowerCase())) seen.set(clean.toLowerCase(), clean);
+    }
+    for (const t of todos ?? []) {
+      const clean = t.owner?.trim();
+      if (clean && !seen.has(clean.toLowerCase())) seen.set(clean.toLowerCase(), clean);
+    }
+    return [...seen.values()].sort((a, b) => a.localeCompare(b));
+  }, [ownerSuggestions, todos]);
+
+  const openTodos = useMemo(() => (todos ?? []).filter((t) => !t.done), [todos]);
+  const doneTodos = useMemo(() => (todos ?? []).filter((t) => t.done), [todos]);
+
+  const filterOwners = useMemo(() => {
+    const seen = new Map<string, { label: string; count: number }>();
+    let unassigned = 0;
+    for (const t of openTodos) {
+      const clean = t.owner?.trim();
+      if (!clean) {
+        unassigned += 1;
+        continue;
+      }
+      const key = clean.toLowerCase();
+      const prev = seen.get(key);
+      seen.set(key, { label: prev?.label ?? clean, count: (prev?.count ?? 0) + 1 });
+    }
+    const list = [...seen.entries()]
+      .sort((a, b) => a[1].label.localeCompare(b[1].label))
+      .map(([key, v]) => ({ key, ...v }));
+    return { list, unassigned };
+  }, [openTodos]);
+
+  const activeFilter =
+    ownerFilter === "__all__" ||
+    (ownerFilter === "__unassigned__" && filterOwners.unassigned > 0) ||
+    filterOwners.list.some((o) => o.key === ownerFilter)
+      ? ownerFilter
+      : "__all__";
+
+  const visibleOpen = useMemo(() => {
+    if (activeFilter === "__all__") return openTodos;
+    if (activeFilter === "__unassigned__") return openTodos.filter((t) => !t.owner?.trim());
+    return openTodos.filter((t) => (t.owner?.trim().toLowerCase() ?? "") === activeFilter);
+  }, [openTodos, activeFilter]);
+
+  const overdueCount = useMemo(
+    () => openTodos.filter((t) => getTodoDueStatus(t, todayKey) === "overdue").length,
+    [openTodos, todayKey],
+  );
+
+  function applyNextList(next: FamilyTodo[], message?: string) {
+    const sorted = sortTodos(next);
+    setTodos(sorted);
+    reportCounts(sorted);
+    if (message) setNotice(message);
+  }
+
+  async function handleAdd(e: React.FormEvent) {
+    e.preventDefault();
+    if (!addForm.title.trim() || busy) return;
+    setBusy("add");
+    setError(null);
+    setNotice(null);
+    try {
+      const json = await todoControl<{ todo: FamilyTodo }>({
+        action: "add",
+        title: addForm.title.trim(),
+        owner: addForm.owner.trim() || undefined,
+        dueDate: addForm.dueDate.trim() || undefined,
+        notes: addForm.notes.trim() || undefined,
+        url: addForm.url.trim() || undefined,
+      });
+      applyNextList([...(todos ?? []), json.todo], `Added “${json.todo.title}”.`);
+      setAddForm(EMPTY_FORM);
+      setShowAddMore(false);
+      setShowAdd(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not add todo");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleToggle(todo: FamilyTodo) {
+    if (busy) return;
+    setBusy(`toggle:${todo.id}`);
+    setError(null);
+    setNotice(null);
+    setConfirmDeleteId(null);
+    try {
+      const json = await todoControl<{ todo: FamilyTodo }>({
+        action: todo.done ? "uncomplete" : "complete",
+        id: todo.id,
+      });
+      applyNextList(
+        (todos ?? []).map((t) => (t.id === todo.id ? json.todo : t)),
+        json.todo.done ? `Completed “${json.todo.title}”.` : `Reopened “${json.todo.title}”.`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update todo");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleSaveEdit(e: React.FormEvent, id: string) {
+    e.preventDefault();
+    if (!editForm.title.trim() || busy) return;
+    setBusy(`edit:${id}`);
+    setError(null);
+    setNotice(null);
+    try {
+      const json = await todoControl<{ todo: FamilyTodo }>({
+        action: "update",
+        id,
+        title: editForm.title.trim(),
+        owner: editForm.owner.trim() || null,
+        dueDate: editForm.dueDate.trim() || null,
+        notes: editForm.notes.trim() || null,
+        url: editForm.url.trim() || null,
+      });
+      applyNextList(
+        (todos ?? []).map((t) => (t.id === id ? json.todo : t)),
+        `Updated “${json.todo.title}”.`,
+      );
+      setEditingId(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save changes");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleDelete(todo: FamilyTodo) {
+    if (busy) return;
+    setBusy(`delete:${todo.id}`);
+    setError(null);
+    setNotice(null);
+    try {
+      await todoControl<{ ok: boolean }>({ action: "remove", id: todo.id });
+      applyNextList(
+        (todos ?? []).filter((t) => t.id !== todo.id),
+        `Deleted “${todo.title}”.`,
+      );
+      setConfirmDeleteId(null);
+      if (editingId === todo.id) setEditingId(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete todo");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleClearCompleted() {
+    if (busy) return;
+    setBusy("clear_completed");
+    setError(null);
+    setNotice(null);
+    try {
+      const json = await todoControl<{ removed: number }>({ action: "clear_completed" });
+      applyNextList(
+        (todos ?? []).filter((t) => !t.done),
+        json.removed ? `Cleared ${json.removed} completed todo${json.removed === 1 ? "" : "s"}.` : undefined,
+      );
+      setConfirmClearDone(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not clear completed todos");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function startEditing(todo: FamilyTodo) {
+    setConfirmDeleteId(null);
+    setEditingId(todo.id);
+    setEditForm({
+      title: todo.title,
+      owner: todo.owner ?? "",
+      dueDate: todo.dueDate ?? "",
+      notes: todo.notes ?? "",
+      url: todo.url ?? "",
+    });
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <datalist id={datalistId}>
+        {ownerList.map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
+
+      <header className="sticky top-0 z-[1] flex flex-wrap items-start justify-between gap-3 border-b border-slate-800/80 bg-slate-950/75 px-4 py-3 backdrop-blur-md sm:px-5">
+        <div className="min-w-0">
+          <p className="mb-0.5 font-mono text-sm text-slate-500">
+            {wikiConfigured ? "todos/list.md" : "Local todo list"}
+          </p>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className="text-3xl font-semibold tracking-tight text-white">Todos</h2>
+            {todos ? (
+              <span className="rounded-full border border-slate-700/80 bg-slate-900/80 px-2.5 py-0.5 text-sm font-medium tabular-nums text-slate-300">
+                {openTodos.length} open
+              </span>
+            ) : null}
+            {overdueCount > 0 ? (
+              <span className="rounded-full border border-rose-700/70 bg-rose-950/60 px-2.5 py-0.5 text-sm font-medium tabular-nums text-rose-200">
+                {overdueCount} overdue
+              </span>
+            ) : null}
+          </div>
+          <p className="mt-1 text-base text-slate-400">
+            Added only when asked. Tap a box to complete, edit owner or due date, or delete.
+          </p>
+        </div>
+
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            className={primaryBtn}
+            onClick={() => {
+              setShowAdd((v) => !v);
+              setError(null);
+              setNotice(null);
+            }}
+          >
+            {showAdd ? "Close" : "+ Add todo"}
+          </button>
+          <button
+            type="button"
+            className={btn}
+            disabled={Boolean(busy)}
+            onClick={() => void loadTodos()}
+          >
+            {busy === "load" ? "Refreshing…" : "Refresh"}
+          </button>
+          {wikiConfigured && onOpenRawMarkdown ? (
+            <button
+              type="button"
+              className={ghostBtn}
+              disabled={Boolean(busy)}
+              onClick={onOpenRawMarkdown}
+              title="View or edit raw todos/list.md markdown"
+            >
+              Markdown
+            </button>
+          ) : null}
+        </div>
+      </header>
+
+      <div className="board-scrollbar min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5 sm:py-5">
+        {error ? (
+          <p className="mb-3 rounded-xl border border-amber-800/60 bg-amber-950/40 px-3 py-2 text-base text-amber-100">
+            {error}
+          </p>
+        ) : null}
+        {notice ? (
+          <p className="mb-3 rounded-xl border border-emerald-900/50 bg-emerald-950/30 px-3 py-2 text-base text-emerald-100">
+            {notice}
+          </p>
+        ) : null}
+
+        {showAdd ? (
+          <form
+            onSubmit={(e) => void handleAdd(e)}
+            className="mb-5 rounded-2xl border border-slate-700/80 bg-slate-900/70 p-4"
+            aria-label="Add todo"
+          >
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[minmax(0,1fr)_11rem_11.5rem]">
+              <input
+                className={inputClass}
+                placeholder="Task title, e.g. Pay field trip fee"
+                value={addForm.title}
+                onChange={(e) => setAddForm({ ...addForm, title: e.target.value })}
+                aria-label="Todo title"
+                required
+                autoFocus
+              />
+              <input
+                className={inputClass}
+                list={datalistId}
+                placeholder="Owner"
+                value={addForm.owner}
+                onChange={(e) => setAddForm({ ...addForm, owner: e.target.value })}
+                aria-label="Owner"
+              />
+              <input
+                type="date"
+                className={inputClass}
+                value={addForm.dueDate}
+                onChange={(e) => setAddForm({ ...addForm, dueDate: e.target.value })}
+                aria-label="Due date"
+              />
+            </div>
+
+            {showAddMore ? (
+              <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <input
+                  className={inputClass}
+                  placeholder="Notes (optional)"
+                  value={addForm.notes}
+                  onChange={(e) => setAddForm({ ...addForm, notes: e.target.value })}
+                  aria-label="Notes"
+                />
+                <input
+                  className={inputClass}
+                  placeholder="Link https://… (optional)"
+                  value={addForm.url}
+                  onChange={(e) => setAddForm({ ...addForm, url: e.target.value })}
+                  aria-label="Link URL"
+                />
+              </div>
+            ) : null}
+
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                className={ghostBtn}
+                onClick={() => setShowAddMore((v) => !v)}
+              >
+                {showAddMore ? "Hide notes & link" : "+ Notes or link"}
+              </button>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  className={btn}
+                  onClick={() => {
+                    setShowAdd(false);
+                    setAddForm(EMPTY_FORM);
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className={primaryBtn}
+                  disabled={Boolean(busy) || !addForm.title.trim()}
+                >
+                  {busy === "add" ? "Adding…" : "Add todo"}
+                </button>
+              </div>
+            </div>
+          </form>
+        ) : null}
+
+        {!todos ? (
+          <p className="py-6 text-base text-slate-400">Loading todos…</p>
+        ) : (
+          <>
+            {filterOwners.list.length > 0 ? (
+              <div className="mb-4 flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by owner">
+                <FilterChip
+                  active={activeFilter === "__all__"}
+                  label={`All (${openTodos.length})`}
+                  onClick={() => setOwnerFilter("__all__")}
+                />
+                {filterOwners.list.map((o) => (
+                  <FilterChip
+                    key={o.key}
+                    active={activeFilter === o.key}
+                    label={`${o.label} (${o.count})`}
+                    onClick={() => setOwnerFilter(o.key)}
+                  />
+                ))}
+                {filterOwners.unassigned > 0 ? (
+                  <FilterChip
+                    active={activeFilter === "__unassigned__"}
+                    label={`Unassigned (${filterOwners.unassigned})`}
+                    onClick={() => setOwnerFilter("__unassigned__")}
+                  />
+                ) : null}
+              </div>
+            ) : null}
+
+            <section aria-label="Open todos">
+              {visibleOpen.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-950/35 px-4 py-8 text-center">
+                  <p className="text-xl font-medium text-slate-200">
+                    {openTodos.length === 0 ? "Nothing open" : "No open todos for this owner"}
+                  </p>
+                  <p className="mt-1 text-base text-slate-400">
+                    {openTodos.length === 0
+                      ? "Use + Add todo above or ask the assistant to add one."
+                      : "Switch back to All to see everyone's tasks."}
+                  </p>
+                </div>
+              ) : (
+                <ul className="space-y-2">
+                  {visibleOpen.map((todo) => {
+                    const isEditing = editingId === todo.id;
+                    const isConfirmingDelete = confirmDeleteId === todo.id;
+                    const status = getTodoDueStatus(todo, todayKey);
+                    return (
+                      <li
+                        key={todo.id}
+                        className="rounded-xl border border-slate-800/90 bg-slate-900/55 px-3.5 py-3 transition-colors hover:border-slate-700/80"
+                      >
+                        {isEditing ? (
+                          <form
+                            onSubmit={(e) => void handleSaveEdit(e, todo.id)}
+                            className="space-y-2.5"
+                            aria-label={`Edit ${todo.title}`}
+                          >
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_10.5rem_11.5rem]">
+                              <input
+                                className={inputClass}
+                                value={editForm.title}
+                                onChange={(e) => setEditForm({ ...editForm, title: e.target.value })}
+                                aria-label="Edit title"
+                                required
+                                autoFocus
+                              />
+                              <input
+                                className={inputClass}
+                                list={datalistId}
+                                placeholder="Owner"
+                                value={editForm.owner}
+                                onChange={(e) => setEditForm({ ...editForm, owner: e.target.value })}
+                                aria-label="Edit owner"
+                              />
+                              <input
+                                type="date"
+                                className={inputClass}
+                                value={editForm.dueDate}
+                                onChange={(e) => setEditForm({ ...editForm, dueDate: e.target.value })}
+                                aria-label="Edit due date"
+                              />
+                            </div>
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              <input
+                                className={inputClass}
+                                placeholder="Notes"
+                                value={editForm.notes}
+                                onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
+                                aria-label="Edit notes"
+                              />
+                              <input
+                                className={inputClass}
+                                placeholder="Link https://…"
+                                value={editForm.url}
+                                onChange={(e) => setEditForm({ ...editForm, url: e.target.value })}
+                                aria-label="Edit link URL"
+                              />
+                            </div>
+                            <div className="flex justify-end gap-2">
+                              <button
+                                type="button"
+                                className={btn}
+                                onClick={() => setEditingId(null)}
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="submit"
+                                className={primaryBtn}
+                                disabled={Boolean(busy) || !editForm.title.trim()}
+                              >
+                                {busy === `edit:${todo.id}` ? "Saving…" : "Save"}
+                              </button>
+                            </div>
+                          </form>
+                        ) : (
+                          <div className="flex items-start gap-3">
+                            <button
+                              type="button"
+                              role="checkbox"
+                              aria-checked={false}
+                              aria-label={`Mark “${todo.title}” complete`}
+                              disabled={Boolean(busy)}
+                              onClick={() => void handleToggle(todo)}
+                              className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border-2 border-slate-600 bg-slate-950/70 text-transparent transition-colors hover:border-emerald-400 hover:bg-emerald-950/40 disabled:opacity-50"
+                            >
+                              <CheckIcon className="h-4 w-4" />
+                            </button>
+
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                {todo.url ? (
+                                  <a
+                                    href={todo.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-xl font-medium text-sky-200 underline decoration-sky-500/60 underline-offset-4 hover:text-white"
+                                  >
+                                    {todo.title}
+                                  </a>
+                                ) : (
+                                  <span className="text-xl font-medium text-white">
+                                    {todo.title}
+                                  </span>
+                                )}
+                                {todo.owner ? (
+                                  <span className="rounded-md border border-sky-700/60 bg-sky-950/50 px-2 py-0.5 text-sm font-medium text-sky-200">
+                                    {todo.owner}
+                                  </span>
+                                ) : null}
+                                {todo.dueDate ? (
+                                  <DueBadge status={status} label={formatTodoDueLabel(todo.dueDate, todayKey)} />
+                                ) : todo.dueHint ? (
+                                  <DueBadge status="upcoming" label={todo.dueHint} />
+                                ) : null}
+                              </div>
+                              {todo.notes ? (
+                                <p className="mt-1 text-base leading-snug text-slate-400">
+                                  {todo.notes}
+                                </p>
+                              ) : null}
+                            </div>
+
+                            <div className="flex shrink-0 items-center gap-1">
+                              {isConfirmingDelete ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="rounded-md bg-red-600 px-2.5 py-1.5 text-sm font-semibold text-white hover:bg-red-500 disabled:opacity-50"
+                                    disabled={Boolean(busy)}
+                                    onClick={() => void handleDelete(todo)}
+                                  >
+                                    {busy === `delete:${todo.id}` ? "Deleting…" : "Delete"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={ghostBtn}
+                                    onClick={() => setConfirmDeleteId(null)}
+                                  >
+                                    Cancel
+                                  </button>
+                                </>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    className={ghostBtn}
+                                    disabled={Boolean(busy)}
+                                    onClick={() => startEditing(todo)}
+                                  >
+                                    Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="rounded-md px-2.5 py-1.5 text-base font-medium text-slate-400 hover:bg-red-950/60 hover:text-red-200 disabled:opacity-50"
+                                    disabled={Boolean(busy)}
+                                    onClick={() => setConfirmDeleteId(todo.id)}
+                                  >
+                                    Delete
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+
+            {doneTodos.length > 0 ? (
+              <section className="mt-6" aria-label="Completed todos">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    className="flex items-center gap-2 rounded-lg px-2 py-1 text-base font-semibold uppercase tracking-wider text-slate-400 hover:bg-slate-800/60 hover:text-slate-200"
+                    aria-expanded={showDone}
+                    onClick={() => setShowDone((v) => !v)}
+                  >
+                    <svg
+                      aria-hidden
+                      viewBox="0 0 16 16"
+                      className={`h-3.5 w-3.5 transition-transform ${showDone ? "rotate-90" : ""}`}
+                    >
+                      <path fill="currentColor" d="M6 3.5 11 8l-5 4.5V3.5Z" />
+                    </svg>
+                    <span>Completed ({doneTodos.length})</span>
+                  </button>
+
+                  {confirmClearDone ? (
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-sm text-slate-300">Delete all {doneTodos.length}?</span>
+                      <button
+                        type="button"
+                        className="rounded-md bg-red-600 px-2.5 py-1 text-sm font-semibold text-white hover:bg-red-500 disabled:opacity-50"
+                        disabled={Boolean(busy)}
+                        onClick={() => void handleClearCompleted()}
+                      >
+                        {busy === "clear_completed" ? "Clearing…" : "Clear"}
+                      </button>
+                      <button
+                        type="button"
+                        className={ghostBtn}
+                        onClick={() => setConfirmClearDone(false)}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="rounded-md px-2.5 py-1 text-sm font-medium text-slate-400 hover:bg-slate-800 hover:text-red-200 disabled:opacity-50"
+                      disabled={Boolean(busy)}
+                      onClick={() => setConfirmClearDone(true)}
+                    >
+                      Clear completed
+                    </button>
+                  )}
+                </div>
+
+                {showDone ? (
+                  <ul className="space-y-1.5">
+                    {doneTodos.map((todo) => (
+                      <li
+                        key={todo.id}
+                        className="flex items-center gap-3 rounded-xl border border-slate-800/60 bg-slate-950/40 px-3.5 py-2.5"
+                      >
+                        <button
+                          type="button"
+                          role="checkbox"
+                          aria-checked={true}
+                          aria-label={`Mark “${todo.title}” incomplete`}
+                          disabled={Boolean(busy)}
+                          onClick={() => void handleToggle(todo)}
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border-2 border-emerald-600/80 bg-emerald-600/25 text-emerald-300 transition-colors hover:bg-emerald-600/40 disabled:opacity-50"
+                        >
+                          <CheckIcon className="h-4 w-4" />
+                        </button>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <span className="text-lg text-slate-400 line-through">
+                              {todo.title}
+                            </span>
+                            {todo.owner ? (
+                              <span className="rounded-md border border-slate-800 bg-slate-900/70 px-2 py-0.5 text-sm text-slate-400">
+                                {todo.owner}
+                              </span>
+                            ) : null}
+                            {todo.dueDate ? (
+                              <span className="text-sm text-slate-500">
+                                {formatTodoDueLabel(todo.dueDate, todayKey)}
+                              </span>
+                            ) : null}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="shrink-0 rounded-md px-2.5 py-1.5 text-sm font-medium text-slate-400 hover:bg-red-950/60 hover:text-red-200 disabled:opacity-50"
+                          disabled={Boolean(busy)}
+                          onClick={() => void handleDelete(todo)}
+                        >
+                          {busy === `delete:${todo.id}` ? "Deleting…" : "Delete"}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </section>
+            ) : null}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function FilterChip({
+  active,
+  label,
+  onClick,
+}: {
+  active: boolean;
+  label: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`rounded-full border px-3 py-1 text-sm font-medium transition-colors ${
+        active
+          ? "border-sky-500/70 bg-sky-500/20 text-white"
+          : "border-slate-700/80 bg-slate-900/60 text-slate-300 hover:border-slate-600 hover:text-white"
+      }`}
+    >
+      {label}
+    </button>
+  );
+}
+
+function DueBadge({
+  status,
+  label,
+}: {
+  status: ReturnType<typeof getTodoDueStatus>;
+  label: string;
+}) {
+  const tone =
+    status === "overdue"
+      ? "border-rose-700/70 bg-rose-950/60 text-rose-200"
+      : status === "today"
+        ? "border-amber-600/70 bg-amber-950/60 text-amber-200"
+        : status === "soon"
+          ? "border-emerald-700/60 bg-emerald-950/40 text-emerald-200"
+          : "border-slate-700/70 bg-slate-900/70 text-slate-300";
+  const prefix = status === "overdue" ? "Overdue · " : "Due ";
+  return (
+    <span className={`rounded-md border px-2 py-0.5 text-sm font-medium ${tone}`}>
+      {prefix}
+      {label}
+    </span>
+  );
+}
+
+function CheckIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 16 16"
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
+    </svg>
+  );
+}

@@ -73,7 +73,10 @@ test("formatMorningBrief includes calendar weather todos and house", () => {
         },
         { summary: "Holiday", start: "2026-11-19", allDay: true },
       ],
-      todos: [{ title: "Pack lunches", dueHint: "morning" }],
+      todos: [
+        { title: "Pack lunches", owner: "Caroline", dueDate: "2026-11-19" },
+        { title: "Return books", dueHint: "Friday" },
+      ],
       houseAttention: [{ title: "Litter box", status: "Needs attention · Change bag" }],
     },
     "slack",
@@ -83,7 +86,8 @@ test("formatMorningBrief includes calendar weather todos and house", () => {
   assert.match(text, /School drop-off/);
   assert.match(text, /Emerson/);
   assert.match(text, /all day — Holiday/);
-  assert.match(text, /Pack lunches/);
+  assert.match(text, /Pack lunches — Caroline \(due 2026-11-19\)/);
+  assert.match(text, /Return books \(due Friday\)/);
   assert.match(text, /Litter box/);
 });
 

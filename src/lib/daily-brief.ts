@@ -90,7 +90,12 @@ async function gatherParts(now = new Date()): Promise<MorningBriefParts> {
     todos = all
       .filter((t) => !t.done)
       .slice(0, 12)
-      .map((t) => ({ title: t.title, dueHint: t.dueHint }));
+      .map((t) => ({
+        title: t.title,
+        owner: t.owner,
+        dueDate: t.dueDate,
+        dueHint: t.dueHint,
+      }));
   } catch {
     /* optional */
   }

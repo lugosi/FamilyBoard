@@ -39,8 +39,8 @@ Widgets can be collapsed, reordered, hidden, or expanded to full size.
 
 ### Other places
 
-- **Gmail**: there is no inbox widget. Instead there is a "drop-box" inbox: forward an email (a school notice, an invitation) to the linked Gmail account, then "Scan inbox" (button, assistant request, or an optional timer). It pulls out to-dos and calendar events and labels the email as processed.
-- **Wiki browser** (AI tab, Wiki view): browse, search, edit, move and delete the family's notes. See section 2.
+- **Gmail**: there is no inbox widget. Instead there is a "drop-box" inbox: forward an email (a school notice, an invitation) to the linked Gmail account, then "Scan inbox" (button, assistant request, or an optional timer). It extracts calendar events and lists suggested tasks (never auto-adding todos unless asked) and labels the email as processed.
+- **Wiki browser** (AI tab, Wiki view): browse, search, edit, move and delete the family's notes, with a pinned **Todos** button at the top of the sidebar that opens an interactive checklist (add with owner and due date, filter by owner, check off, edit, or delete). See section 2.
 - **Strava**: each family member can link their own account; the assistant can then summarise training.
 
 ## 2. How the assistant works
@@ -63,9 +63,9 @@ Built-in rules: only state facts from tool results, attached files or wiki pages
 | Group | Tools | Available when |
 |---|---|---|
 | Calendar | list calendars, find / create / update / delete events. New events can repeat daily, weekly, on weekdays, monthly, or yearly | Google linked |
-| Inbox | scan the Gmail drop-box into to-dos and events | Google linked |
+| Inbox | scan the Gmail drop-box for calendar events and suggested tasks (adds todos only if explicitly asked) | Google linked |
 | Google Sheets | read a spreadsheet (shared link) | Google linked with Sheets access |
-| To-dos | list, add, update, complete (shopping items can carry a link; it suggests an Amazon search link if none given) | always; stored in the wiki at `todos/list.md` when the wiki is on |
+| To-dos | list (filter by owner), add, update, complete, delete — with **owner** and structured **due date** (`YYYY-MM-DD`). Only added or deleted when explicitly asked; shopping items can carry a link (suggests an Amazon search link if none given) | always; stored in the wiki at `todos/list.md` when the wiki is on (interactive checklist in the Wiki tab) |
 | Wiki | search, read, create page, edit a section, rewrite page, move, delete, save as a reusable skill | wiki configured |
 | Web | `search_web` (Google Search through Gemini) and `fetch_url` (read any public page, calendar feed or PDF, safely) | always |
 | House | "house dashboard" overview: lights, climate, litter, feeders, music, with tappable follow-up actions | devices linked |
@@ -93,7 +93,7 @@ A pending request expires after 30 minutes. On Slack, the message switches to Ap
 **Runs immediately:**
 
 - All reading (calendar, wiki, web, sheets, inbox, device status).
-- To-do add / update / complete.
+- To-do add / update / complete / delete (server blocks unrequested adds and deletes unless you asked).
 - Device actions: lights, Spotify, litter box.
 - Scheduled checks and the morning brief.
 - Notes in your own personal `.context` folder (below), with exceptions.
@@ -133,7 +133,7 @@ When you upload a photo, the assistant reads it once and stores only the **text 
 - **Personal memory exists only in Slack.** The web AI tab does not read or write `.context` folders.
 - **One snapshot, not a live watcher**: scheduled checks run at set times; there is no "tell me the moment X changes".
 - **Limited alerting**: the board shows the full waste-bin alert, but the assistant does not proactively message about devices (low food, bin full, thermostat out of range) unless a scheduled check asks it to.
-- **Gmail is read-only**: it can sort mail into to-dos and events but cannot reply or send. No Gmail inbox widget.
+- **Gmail is read-only**: it can extract events and suggested tasks from forwarded mail, but cannot reply or send. No Gmail inbox widget.
 - **No two-way grocery or ordering**: shopping items are links, not purchases.
 - **Music**: needs an active Spotify speaker and Premium; mood search uses playlist search, so Spotify's own curated playlists may not show up.
 - **Device clouds are unofficial**: Catlink and Petlibro use the apps' private APIs and can break when the vendor changes them. Only one Catlink phone-app login at a time. Petlibro needs an email and password account.
@@ -152,7 +152,7 @@ Each line: the idea, then **Builds on** (what exists) and **Needs** (what to bui
 
 1. **School paper to calendar**: snap a photo of the school flyer or newsletter, event goes on the calendar after one Approve. **Builds on:** photo reading, calendar tools, Approve flow. **Needs:** a school-specific skill page; maybe a standing "who is this for" question.
 2. **Weekly school brief**: Sunday evening message with each kid's week, what to bring, early-release days. **Builds on:** scheduled checks, morning brief, `school/` wiki pages. **Needs:** a skill that reads the school pages plus the week's calendar; a Sunday schedule.
-3. **Forms and deadlines tracker**: permission slips and fees as to-dos with due dates, nagged until done. **Builds on:** to-dos, inbox drop-box, scheduler. **Needs:** due dates as real fields (today they are free text) and a reminder run.
+3. **Forms and deadlines tracker**: permission slips and fees as to-dos with owner and due date, nagged until done. **Builds on:** to-dos (with owner + `dueDate`), inbox drop-box, scheduler. **Needs:** a scheduled reminder check for overdue/upcoming to-dos.
 
 ### Chores
 
@@ -181,7 +181,7 @@ Each line: the idea, then **Builds on** (what exists) and **Needs** (what to bui
 
 ### Money
 
-14. **Price watch and bills due**: watch a product page, and list bills due this week from forwarded emails. **Builds on:** scheduled checks with web fetch, inbox scan. **Needs:** a bill extraction rule, a due-date field, a decision about privacy for money information (the wiki is shared).
+14. **Price watch and bills due**: watch a product page, and list bills due this week from forwarded emails. **Builds on:** scheduled checks with web fetch, inbox scan, to-dos with `dueDate`. **Needs:** a bill extraction rule and a decision about privacy for money information (the wiki is shared).
 
 ### Memory
 
