@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   formatTodoDueLabel,
   getTodoDueStatus,
@@ -32,6 +32,57 @@ const primaryBtn =
   "rounded-md bg-slate-100 px-3 py-1.5 text-sm font-semibold text-slate-900 hover:bg-white disabled:opacity-50 sm:px-3.5 sm:py-2 sm:text-base";
 const ghostBtn =
   "rounded-md px-2.5 py-1.5 text-sm font-medium text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-50 sm:text-base";
+
+/** Unique, case-insensitive owner names preserving first-seen casing. */
+function uniqueOwnerNames(names: Iterable<string>): string[] {
+  const seen = new Map<string, string>();
+  for (const raw of names) {
+    const clean = raw.trim();
+    if (clean && !seen.has(clean.toLowerCase())) seen.set(clean.toLowerCase(), clean);
+  }
+  return [...seen.values()].sort((a, b) => a.localeCompare(b));
+}
+
+function OwnerSelect({
+  value,
+  onChange,
+  options,
+  ariaLabel,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  options: string[];
+  ariaLabel: string;
+}) {
+  const current = value.trim();
+  const hasCurrent =
+    Boolean(current) &&
+    options.some((name) => name.toLowerCase() === current.toLowerCase());
+  const selectedValue = hasCurrent
+    ? (options.find((name) => name.toLowerCase() === current.toLowerCase()) ?? current)
+    : current
+      ? current
+      : "";
+
+  return (
+    <select
+      className={inputClass}
+      value={selectedValue}
+      onChange={(e) => onChange(e.target.value)}
+      aria-label={ariaLabel}
+    >
+      <option value="">Unassigned</option>
+      {!hasCurrent && current ? (
+        <option value={current}>{current}</option>
+      ) : null}
+      {options.map((name) => (
+        <option key={name.toLowerCase()} value={name}>
+          {name}
+        </option>
+      ))}
+    </select>
+  );
+}
 
 function localTodayKey(): string {
   return new Intl.DateTimeFormat("en-CA", {
@@ -76,7 +127,6 @@ export function TodoListView({
   onOpenRawMarkdown?: () => void;
   onBackToWiki?: () => void;
 }) {
-  const datalistId = useId();
   const [todos, setTodos] = useState<FamilyTodo[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -124,17 +174,11 @@ export function TodoListView({
     return () => window.clearTimeout(t);
   }, [loadTodos, refreshKey]);
 
-  const ownerList = useMemo(() => {
-    const seen = new Map<string, string>();
-    for (const raw of ownerSuggestions) {
-      const clean = raw.trim();
-      if (clean && !seen.has(clean.toLowerCase())) seen.set(clean.toLowerCase(), clean);
-    }
-    for (const t of todos ?? []) {
-      const clean = t.owner?.trim();
-      if (clean && !seen.has(clean.toLowerCase())) seen.set(clean.toLowerCase(), clean);
-    }
-    return [...seen.values()].sort((a, b) => a.localeCompare(b));
+  /** Family members from wiki `people/` pages; fall back to known todo owners. */
+  const familyOwners = useMemo(() => {
+    const fromPeople = uniqueOwnerNames(ownerSuggestions);
+    if (fromPeople.length > 0) return fromPeople;
+    return uniqueOwnerNames((todos ?? []).map((t) => t.owner ?? ""));
   }, [ownerSuggestions, todos]);
 
   const openTodos = useMemo(() => (todos ?? []).filter((t) => !t.done), [todos]);
@@ -313,12 +357,6 @@ export function TodoListView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <datalist id={datalistId}>
-        {ownerList.map((name) => (
-          <option key={name} value={name} />
-        ))}
-      </datalist>
-
       <header className="sticky top-0 z-[1] flex flex-wrap items-start justify-between gap-2.5 border-b border-slate-800/80 bg-slate-950/75 px-3.5 py-3 backdrop-blur-md sm:gap-3 sm:px-5">
         <div className="min-w-0">
           <div className="mb-0.5 flex items-center gap-2">
@@ -415,13 +453,11 @@ export function TodoListView({
                 required
                 autoFocus
               />
-              <input
-                className={inputClass}
-                list={datalistId}
-                placeholder="Owner"
+              <OwnerSelect
                 value={addForm.owner}
-                onChange={(e) => setAddForm({ ...addForm, owner: e.target.value })}
-                aria-label="Owner"
+                onChange={(owner) => setAddForm({ ...addForm, owner })}
+                options={familyOwners}
+                ariaLabel="Assignee"
               />
               <input
                 type="date"
@@ -549,13 +585,11 @@ export function TodoListView({
                                 required
                                 autoFocus
                               />
-                              <input
-                                className={inputClass}
-                                list={datalistId}
-                                placeholder="Owner"
+                              <OwnerSelect
                                 value={editForm.owner}
-                                onChange={(e) => setEditForm({ ...editForm, owner: e.target.value })}
-                                aria-label="Edit owner"
+                                onChange={(owner) => setEditForm({ ...editForm, owner })}
+                                options={familyOwners}
+                                ariaLabel="Edit assignee"
                               />
                               <input
                                 type="date"
