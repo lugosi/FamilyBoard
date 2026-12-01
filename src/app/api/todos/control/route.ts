@@ -1,18 +1,23 @@
 import { NextResponse } from "next/server";
 import {
   addTodo,
+  clearCompletedTodos,
   removeTodo,
   setTodoDone,
   updateTodo,
 } from "@/lib/todos";
+import { isValidDateKey } from "@/lib/todo-wiki-format";
 
 type ControlBody = {
-  action?: "add" | "complete" | "uncomplete" | "remove" | "update";
+  action?: "add" | "complete" | "uncomplete" | "remove" | "update" | "clear_completed";
   id?: string;
   title?: string;
-  notes?: string;
-  url?: string;
-  dueHint?: string;
+  owner?: string | null;
+  dueDate?: string | null;
+  dueHint?: string | null;
+  notes?: string | null;
+  url?: string | null;
+  done?: boolean;
 };
 
 export async function POST(request: Request) {
@@ -26,16 +31,29 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Missing action" }, { status: 400 });
   }
 
+  if (typeof body.dueDate === "string" && body.dueDate.trim() && !isValidDateKey(body.dueDate)) {
+    return NextResponse.json(
+      { error: "dueDate must be YYYY-MM-DD" },
+      { status: 400 },
+    );
+  }
+
   try {
+    if (body.action === "clear_completed") {
+      const result = await clearCompletedTodos();
+      return NextResponse.json(result);
+    }
     if (body.action === "add") {
       if (!body.title?.trim()) {
         return NextResponse.json({ error: "title is required" }, { status: 400 });
       }
       const todo = await addTodo({
         title: body.title,
-        notes: body.notes,
-        url: body.url,
-        dueHint: body.dueHint,
+        owner: body.owner ?? undefined,
+        dueDate: body.dueDate ?? undefined,
+        dueHint: body.dueHint ?? undefined,
+        notes: body.notes ?? undefined,
+        url: body.url ?? undefined,
       });
       return NextResponse.json({ todo });
     }
@@ -45,9 +63,12 @@ export async function POST(request: Request) {
     if (body.action === "update") {
       const todo = await updateTodo(body.id, {
         title: body.title,
+        owner: body.owner,
+        dueDate: body.dueDate,
+        dueHint: body.dueHint,
         notes: body.notes,
         url: body.url,
-        dueHint: body.dueHint,
+        done: body.done,
       });
       if (!todo) {
         return NextResponse.json({ error: "not_found" }, { status: 404 });

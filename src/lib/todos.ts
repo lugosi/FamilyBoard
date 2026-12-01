@@ -6,7 +6,10 @@ import { getDefaultTimeZone } from "./google";
 import {
   composeTodoChecklistPage,
   emptyTodoPage,
+  normalizeTodoDue,
+  normalizeTodoOwner,
   parseTodoChecklist,
+  sortTodos,
   TODOS_WIKI_PATH,
   type FamilyTodo,
 } from "./todo-wiki-format";
@@ -20,6 +23,26 @@ const TODOS_FILE = "todos.json";
 
 type TodosFile = {
   todos: FamilyTodo[];
+};
+
+export type NewTodoInput = {
+  title: string;
+  owner?: string;
+  dueDate?: string;
+  dueHint?: string;
+  notes?: string;
+  url?: string;
+  sourceMessageId?: string;
+};
+
+export type UpdateTodoPatch = {
+  title?: string;
+  owner?: string | null;
+  dueDate?: string | null;
+  dueHint?: string | null;
+  notes?: string | null;
+  url?: string | null;
+  done?: boolean;
 };
 
 function todayStamp(): string {
@@ -43,7 +66,9 @@ async function readJsonFile(): Promise<TodosFile> {
 }
 
 async function writeJsonFile(data: TodosFile): Promise<void> {
-  const file = path.join(getDataDir(), TODOS_FILE);
+  const dir = getDataDir();
+  await fs.mkdir(dir, { recursive: true });
+  const file = path.join(dir, TODOS_FILE);
   await fs.writeFile(file, JSON.stringify(data, null, 2), "utf-8");
 }
 
@@ -85,32 +110,33 @@ async function ensureWikiSeeded(): Promise<{ todos: FamilyTodo[]; sha?: string }
   return { todos: seed, sha: saved.sha };
 }
 
-export async function listTodos(): Promise<FamilyTodo[]> {
-  if (await wikiBackendEnabled()) {
-    const { todos } = await ensureWikiSeeded();
-    return [...todos].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  }
-  const data = await readJsonFile();
-  return data.todos.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-}
-
-export async function addTodo(input: {
-  title: string;
-  notes?: string;
-  url?: string;
-  sourceMessageId?: string;
-  dueHint?: string;
-}): Promise<FamilyTodo> {
-  const todo: FamilyTodo = {
+function buildTodo(input: NewTodoInput): FamilyTodo {
+  const due = normalizeTodoDue({ dueDate: input.dueDate, dueHint: input.dueHint });
+  return {
     id: randomUUID(),
     title: input.title.trim(),
+    owner: normalizeTodoOwner(input.owner),
+    dueDate: due.dueDate,
+    dueHint: due.dueHint,
     notes: input.notes?.trim() || undefined,
     url: input.url?.trim() || undefined,
     sourceMessageId: input.sourceMessageId,
-    dueHint: input.dueHint?.trim() || undefined,
     done: false,
     createdAt: new Date().toISOString(),
   };
+}
+
+export async function listTodos(): Promise<FamilyTodo[]> {
+  if (await wikiBackendEnabled()) {
+    const { todos } = await ensureWikiSeeded();
+    return sortTodos(todos);
+  }
+  const data = await readJsonFile();
+  return sortTodos(data.todos);
+}
+
+export async function addTodo(input: NewTodoInput): Promise<FamilyTodo> {
+  const todo = buildTodo(input);
 
   if (await wikiBackendEnabled()) {
     const { todos, sha } = await ensureWikiSeeded();
@@ -125,15 +151,7 @@ export async function addTodo(input: {
   return todo;
 }
 
-export async function addTodos(
-  items: {
-    title: string;
-    notes?: string;
-    url?: string;
-    sourceMessageId?: string;
-    dueHint?: string;
-  }[],
-): Promise<FamilyTodo[]> {
+export async function addTodos(items: NewTodoInput[]): Promise<FamilyTodo[]> {
   const cleaned = items.filter((i) => i.title?.trim());
   if (!cleaned.length) return [];
 
@@ -141,16 +159,7 @@ export async function addTodos(
     const { todos, sha } = await ensureWikiSeeded();
     const added: FamilyTodo[] = [];
     for (const item of cleaned) {
-      const todo: FamilyTodo = {
-        id: randomUUID(),
-        title: item.title.trim(),
-        notes: item.notes?.trim() || undefined,
-        url: item.url?.trim() || undefined,
-        sourceMessageId: item.sourceMessageId,
-        dueHint: item.dueHint?.trim() || undefined,
-        done: false,
-        createdAt: new Date().toISOString(),
-      };
+      const todo = buildTodo(item);
       todos.push(todo);
       added.push(todo);
     }
@@ -158,28 +167,66 @@ export async function addTodos(
     return added;
   }
 
+  const data = await readJsonFile();
   const added: FamilyTodo[] = [];
-  for (const item of cleaned) added.push(await addTodo(item));
+  for (const item of cleaned) {
+    const todo = buildTodo(item);
+    data.todos.push(todo);
+    added.push(todo);
+  }
+  await writeJsonFile(data);
   return added;
 }
 
 export async function updateTodo(
   id: string,
-  patch: { title?: string; notes?: string | null; url?: string | null; dueHint?: string | null },
+  patch: UpdateTodoPatch,
 ): Promise<FamilyTodo | null> {
   const apply = (todo: FamilyTodo): FamilyTodo => {
-    if (patch.title !== undefined) todo.title = patch.title.trim();
+    if (patch.title !== undefined && patch.title.trim()) {
+      todo.title = patch.title.trim();
+    }
+    if (patch.owner !== undefined) {
+      todo.owner =
+        patch.owner === null || !String(patch.owner).trim()
+          ? undefined
+          : normalizeTodoOwner(String(patch.owner));
+    }
+    if (patch.dueDate !== undefined || patch.dueHint !== undefined) {
+      const nextDate =
+        patch.dueDate !== undefined
+          ? patch.dueDate === null
+            ? ""
+            : String(patch.dueDate)
+          : todo.dueDate ?? "";
+      // Clearing dueDate also clears legacy dueHint unless a new dueHint was provided.
+      const nextHint =
+        patch.dueHint !== undefined
+          ? patch.dueHint === null
+            ? ""
+            : String(patch.dueHint)
+          : patch.dueDate !== undefined
+            ? ""
+            : todo.dueHint ?? "";
+      const due = normalizeTodoDue({ dueDate: nextDate, dueHint: nextHint });
+      todo.dueDate = due.dueDate;
+      todo.dueHint = due.dueHint;
+    }
     if (patch.notes !== undefined) {
-      todo.notes = patch.notes === null || !String(patch.notes).trim() ? undefined : String(patch.notes).trim();
+      todo.notes =
+        patch.notes === null || !String(patch.notes).trim()
+          ? undefined
+          : String(patch.notes).trim();
     }
     if (patch.url !== undefined) {
-      todo.url = patch.url === null || !String(patch.url).trim() ? undefined : String(patch.url).trim();
-    }
-    if (patch.dueHint !== undefined) {
-      todo.dueHint =
-        patch.dueHint === null || !String(patch.dueHint).trim()
+      todo.url =
+        patch.url === null || !String(patch.url).trim()
           ? undefined
-          : String(patch.dueHint).trim();
+          : String(patch.url).trim();
+    }
+    if (patch.done !== undefined) {
+      todo.done = patch.done;
+      todo.completedAt = patch.done ? todo.completedAt || new Date().toISOString() : undefined;
     }
     return todo;
   };
@@ -210,6 +257,7 @@ export async function setTodoDone(
     const todo = todos.find((t) => t.id === id);
     if (!todo) return null;
     todo.done = done;
+    todo.completedAt = done ? new Date().toISOString() : undefined;
     await saveWikiTodos(todos, sha);
     return todo;
   }
@@ -218,6 +266,7 @@ export async function setTodoDone(
   const todo = data.todos.find((t) => t.id === id);
   if (!todo) return null;
   todo.done = done;
+  todo.completedAt = done ? new Date().toISOString() : undefined;
   await writeJsonFile(data);
   return todo;
 }
@@ -236,4 +285,20 @@ export async function removeTodo(id: string): Promise<boolean> {
   if (next.length === data.todos.length) return false;
   await writeJsonFile({ todos: next });
   return true;
+}
+
+export async function clearCompletedTodos(): Promise<{ removed: number }> {
+  if (await wikiBackendEnabled()) {
+    const { todos, sha } = await ensureWikiSeeded();
+    const next = todos.filter((t) => !t.done);
+    const removed = todos.length - next.length;
+    if (removed > 0) await saveWikiTodos(next, sha);
+    return { removed };
+  }
+
+  const data = await readJsonFile();
+  const next = data.todos.filter((t) => !t.done);
+  const removed = data.todos.length - next.length;
+  if (removed > 0) await writeJsonFile({ todos: next });
+  return { removed };
 }

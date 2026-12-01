@@ -19,7 +19,7 @@ Someone asks to add items to a shopping, Black Friday, gift, or wishlist (wiki p
 
 ## Steps — add with Amazon offer
 
-1. If the family named a wiki shopping list, `search_wiki` / `read_wiki_page` it first. Prefer appending a checklist line with `edit_wiki_section` (mode append) under the right `##` heading. Otherwise use `add_todo` with `shopping: true`.
+1. Only add a todo when the user explicitly asks to add the item (never from casual mention). If the family named a wiki shopping list, `search_wiki` / `read_wiki_page` it first. Prefer appending a checklist line with `edit_wiki_section` (mode append) under the right `##` heading. Otherwise use `add_todo` with `shopping: true` (and `owner` / `dueDate` if mentioned).
 2. Pass `url` when they already gave one. Prefer a specific product URL over a search URL.
 3. If **no URL** was provided:
    - Still add the item.

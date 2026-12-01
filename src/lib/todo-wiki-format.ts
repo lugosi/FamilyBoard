@@ -1,23 +1,76 @@
-/** Pure parse/serialize for the wiki-backed todo checklist (no I/O). */
+/** Pure parse/serialize and sorting for the wiki-backed todo checklist (no I/O). */
 
 export type FamilyTodo = {
   id: string;
   title: string;
+  /** Family member responsible (e.g. "Caroline", "Antoine", "Family"). */
+  owner?: string;
+  /** Structured due date (YYYY-MM-DD in family timezone). */
+  dueDate?: string;
+  /** Optional free-text timing fallback for legacy items or vague dates. */
+  dueHint?: string;
   notes?: string;
   /** Optional product / reference link (Amazon search, store page, …). */
   url?: string;
   sourceMessageId?: string;
-  dueHint?: string;
   done: boolean;
+  completedAt?: string;
   createdAt: string;
 };
 
+export type TodoDueStatus = "overdue" | "today" | "soon" | "upcoming" | "none";
+
 export const TODOS_WIKI_PATH = "todos/list.md";
 
-const META_RE =
-  /<!--\s*fb:([^>]*)-->\s*$/;
+const META_RE = /<!--\s*fb:([^>]*)-->\s*$/;
 const ITEM_RE = /^(\s*)- \[([ xX])\]\s+(.+?)\s*$/;
 const MD_LINK_RE = /^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/i;
+const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+export function isValidDateKey(value: string | undefined | null): value is string {
+  if (!value) return false;
+  const m = value.trim().match(ISO_DATE_RE);
+  if (!m) return false;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return false;
+  const check = new Date(Date.UTC(y, mo - 1, d));
+  return (
+    check.getUTCFullYear() === y &&
+    check.getUTCMonth() === mo - 1 &&
+    check.getUTCDate() === d
+  );
+}
+
+export function normalizeTodoOwner(raw: string | undefined | null): string | undefined {
+  if (!raw) return undefined;
+  const clean = raw
+    .trim()
+    .replace(/^@+/, "")
+    .replace(/[;>\r\n]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 48);
+  return clean || undefined;
+}
+
+export function normalizeTodoDue(input: {
+  dueDate?: string | null;
+  dueHint?: string | null;
+}): { dueDate?: string; dueHint?: string } {
+  const rawDate = input.dueDate?.trim() || "";
+  const rawHint = input.dueHint?.trim() || "";
+  if (rawDate) {
+    if (isValidDateKey(rawDate)) return { dueDate: rawDate };
+    return { dueHint: rawHint || rawDate };
+  }
+  if (rawHint) {
+    if (isValidDateKey(rawHint)) return { dueDate: rawHint };
+    return { dueHint: rawHint };
+  }
+  return {};
+}
 
 function parseMeta(raw: string): Partial<FamilyTodo> {
   const out: Partial<FamilyTodo> = {};
@@ -27,21 +80,33 @@ function parseMeta(raw: string): Partial<FamilyTodo> {
     const val = rest.join("=").trim();
     if (!key || !val) continue;
     if (key === "id") out.id = val;
-    else if (key === "due") out.dueHint = val;
-    else if (key === "notes") out.notes = val;
+    else if (key === "owner") out.owner = normalizeTodoOwner(val);
+    else if (key === "dueDate" || key === "due") {
+      if (isValidDateKey(val)) out.dueDate = val;
+      else out.dueHint = val;
+    } else if (key === "notes") out.notes = val;
     else if (key === "url") out.url = val;
     else if (key === "src") out.sourceMessageId = val;
+    else if (key === "completed") out.completedAt = val;
     else if (key === "created") out.createdAt = val;
   }
   return out;
 }
 
+function sanitizeMetaValue(v: string): string {
+  return v.replace(/[;>\r\n]/g, " ").replace(/\s+/g, " ").trim();
+}
+
 function encodeMeta(t: FamilyTodo): string {
   const bits = [`id=${t.id}`, `created=${t.createdAt}`];
-  if (t.dueHint) bits.push(`due=${t.dueHint.replace(/[;>\n]/g, " ")}`);
-  if (t.notes) bits.push(`notes=${t.notes.replace(/[;>\n]/g, " ")}`);
-  if (t.url) bits.push(`url=${t.url.replace(/[;>\n]/g, "")}`);
-  if (t.sourceMessageId) bits.push(`src=${t.sourceMessageId.replace(/[;>\n]/g, "")}`);
+  const owner = normalizeTodoOwner(t.owner);
+  if (owner) bits.push(`owner=${sanitizeMetaValue(owner)}`);
+  const due = t.dueDate?.trim() || t.dueHint?.trim();
+  if (due) bits.push(`due=${sanitizeMetaValue(due)}`);
+  if (t.notes) bits.push(`notes=${sanitizeMetaValue(t.notes)}`);
+  if (t.url) bits.push(`url=${t.url.replace(/[;>\r\n]/g, "")}`);
+  if (t.sourceMessageId) bits.push(`src=${t.sourceMessageId.replace(/[;>\r\n]/g, "")}`);
+  if (t.done && t.completedAt) bits.push(`completed=${t.completedAt.replace(/[;>\r\n]/g, "")}`);
   return `<!-- fb:${bits.join(";")} -->`;
 }
 
@@ -53,10 +118,58 @@ export function formatTodoTitleForChecklist(t: FamilyTodo): string {
   return `[${title}](${t.url.trim()})`;
 }
 
-function parseVisibleTitle(rest: string): { title: string; url?: string } {
+/** Visible checklist body (title + optional @Owner + optional due date). */
+export function formatTodoVisibleForChecklist(t: FamilyTodo): string {
+  const parts = [formatTodoTitleForChecklist(t)];
+  const owner = normalizeTodoOwner(t.owner);
+  if (owner) parts.push(`@${owner}`);
+  const due = t.dueDate?.trim() || t.dueHint?.trim();
+  if (due) parts.push(`due ${due}`);
+  return parts.join(" · ");
+}
+
+function parseVisibleLine(raw: string): {
+  title: string;
+  url?: string;
+  owner?: string;
+  dueDate?: string;
+  dueHint?: string;
+} {
+  let rest = raw.trim();
+  let owner: string | undefined;
+  let dueDate: string | undefined;
+  let dueHint: string | undefined;
+
+  // Strip trailing ` · @Owner` and ` · due <date/text>` badges in either order.
+  for (let i = 0; i < 2; i++) {
+    const dueMatch = rest.match(/\s+·\s+due\s+([^·]+)$/i);
+    if (dueMatch && !dueDate && !dueHint) {
+      const val = dueMatch[1].trim();
+      if (isValidDateKey(val)) dueDate = val;
+      else if (val) dueHint = val;
+      rest = rest.slice(0, dueMatch.index).trim();
+      continue;
+    }
+    const ownerMatch = rest.match(/\s+·\s+@([^·]+)$/);
+    if (ownerMatch && !owner) {
+      owner = normalizeTodoOwner(ownerMatch[1]);
+      rest = rest.slice(0, ownerMatch.index).trim();
+      continue;
+    }
+    break;
+  }
+
   const md = rest.match(MD_LINK_RE);
-  if (md) return { title: md[1].trim(), url: md[2].trim() };
-  return { title: rest };
+  if (md) {
+    return {
+      title: md[1].trim(),
+      url: md[2].trim(),
+      owner,
+      dueDate,
+      dueHint,
+    };
+  }
+  return { title: rest, owner, dueDate, dueHint };
 }
 
 export function parseTodoChecklist(body: string): FamilyTodo[] {
@@ -73,48 +186,121 @@ export function parseTodoChecklist(body: string): FamilyTodo[] {
       rest = rest.slice(0, mm.index).trim();
     }
     if (!rest) continue;
-    const visible = parseVisibleTitle(rest);
+    const visible = parseVisibleLine(rest);
+    if (!visible.title) continue;
+    const dueDate = visible.dueDate || meta.dueDate;
+    const dueHint = dueDate ? undefined : visible.dueHint || meta.dueHint;
     todos.push({
       id: meta.id || `legacy-${todos.length}-${visible.title.slice(0, 24)}`,
       title: visible.title,
+      owner: visible.owner || meta.owner,
+      dueDate,
+      dueHint,
       notes: meta.notes,
       url: meta.url || visible.url,
       sourceMessageId: meta.sourceMessageId,
-      dueHint: meta.dueHint,
       done,
+      completedAt: done ? meta.completedAt : undefined,
       createdAt: meta.createdAt || new Date(0).toISOString(),
     });
   }
   return todos;
 }
 
+/** Open first (soonest dueDate → dueHint → newest created), then Done (most recent first). */
+export function sortTodos(todos: readonly FamilyTodo[]): FamilyTodo[] {
+  return [...todos].sort((a, b) => {
+    if (a.done !== b.done) return a.done ? 1 : -1;
+    if (!a.done) {
+      const aDate = a.dueDate || "";
+      const bDate = b.dueDate || "";
+      if (aDate && bDate) {
+        const cmp = aDate.localeCompare(bDate);
+        if (cmp !== 0) return cmp;
+      } else if (aDate !== bDate) {
+        return aDate ? -1 : 1;
+      }
+      const aHint = a.dueHint ? 1 : 0;
+      const bHint = b.dueHint ? 1 : 0;
+      if (aHint !== bHint) return bHint - aHint;
+      return b.createdAt.localeCompare(a.createdAt);
+    }
+    const aDoneAt = a.completedAt || a.createdAt;
+    const bDoneAt = b.completedAt || b.createdAt;
+    return bDoneAt.localeCompare(aDoneAt);
+  });
+}
+
+function dateKeyToUtcMs(dateKey: string): number {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  return Date.UTC(y, m - 1, d);
+}
+
+export function getTodoDueStatus(
+  todo: Pick<FamilyTodo, "dueDate" | "done">,
+  todayKey: string,
+): TodoDueStatus {
+  if (todo.done || !todo.dueDate || !isValidDateKey(todo.dueDate) || !isValidDateKey(todayKey)) {
+    return "none";
+  }
+  if (todo.dueDate < todayKey) return "overdue";
+  if (todo.dueDate === todayKey) return "today";
+  const diffDays = Math.round((dateKeyToUtcMs(todo.dueDate) - dateKeyToUtcMs(todayKey)) / 86_400_000);
+  return diffDays <= 3 ? "soon" : "upcoming";
+}
+
+export function formatTodoDueLabel(dueDate: string, todayKey?: string): string {
+  if (!isValidDateKey(dueDate)) return dueDate;
+  if (todayKey && isValidDateKey(todayKey)) {
+    const diffDays = Math.round((dateKeyToUtcMs(dueDate) - dateKeyToUtcMs(todayKey)) / 86_400_000);
+    if (diffDays === 0) return "Today";
+    if (diffDays === 1) return "Tomorrow";
+    if (diffDays === -1) return "Yesterday";
+  }
+  const [y, m, d] = dueDate.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const sameYear = todayKey && isValidDateKey(todayKey) && todayKey.slice(0, 4) === dueDate.slice(0, 4);
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: "UTC",
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    ...(sameYear ? {} : { year: "numeric" }),
+  }).format(dt);
+}
+
 export function composeTodoChecklistPage(todos: FamilyTodo[], updated: string): string {
-  const open = todos.filter((t) => !t.done);
-  const done = todos.filter((t) => t.done);
+  const sorted = sortTodos(todos);
+  const open = sorted.filter((t) => !t.done);
+  const done = sorted.filter((t) => t.done);
   const lines: string[] = [
     "---",
     "title: Todos",
-    "summary: Family open tasks and recently finished ones",
+    "summary: Family tasks with owner and due date",
     "tags: [todos]",
     `updated: ${updated}`,
     "---",
     "",
     "# Todos",
     "",
-    "Open tasks for the family. The assistant and inbox scan keep this page up to date.",
+    "Family tasks. Added only when asked, with owner and due date.",
     "",
     "## Open",
     "",
   ];
   if (!open.length) lines.push("_Nothing open._", "");
   else {
-    for (const t of open) lines.push(`- [ ] ${formatTodoTitleForChecklist(t)} ${encodeMeta(t)}`);
+    for (const t of open) {
+      lines.push(`- [ ] ${formatTodoVisibleForChecklist(t)} ${encodeMeta(t)}`);
+    }
     lines.push("");
   }
   lines.push("## Done", "");
   if (!done.length) lines.push("_Nothing finished yet._", "");
   else {
-    for (const t of done) lines.push(`- [x] ${formatTodoTitleForChecklist(t)} ${encodeMeta(t)}`);
+    for (const t of done) {
+      lines.push(`- [x] ${formatTodoVisibleForChecklist(t)} ${encodeMeta(t)}`);
+    }
     lines.push("");
   }
   return lines.join("\n");

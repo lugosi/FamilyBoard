@@ -33,7 +33,7 @@ export const WIKI_CATEGORIES: WikiCategory[] = [
   {
     id: "todos",
     label: "Todos",
-    hint: "open family tasks (checklist the assistant and inbox scan keep current)",
+    hint: "family tasks with owner and due date (added only when asked)",
   },
   {
     id: "skills",

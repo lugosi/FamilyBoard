@@ -238,6 +238,7 @@ const WIKI_WRITE_TOOLS = new Set([
   "save_skill",
 ]);
 const CALENDAR_WRITE_TOOLS = new Set(["create_event", "update_event", "delete_event"]);
+const TODO_WRITE_TOOLS = new Set(["add_todo", "update_todo", "complete_todo", "delete_todo"]);
 const ATTACH_ACCEPT =
   ".csv,.tsv,.xlsx,.xlsm,.pdf,.txt,.md,.json,.ics,.jpg,.jpeg,.png,.gif,.webp,application/pdf,text/*,image/jpeg,image/png,image/gif,image/webp";
 
@@ -929,6 +930,9 @@ export function WikiLlm({
       ) {
         void refresh();
       }
+      if (json.actions?.some((a) => a.ok && TODO_WRITE_TOOLS.has(a.tool))) {
+        setWikiRefreshKey((k) => k + 1);
+      }
     } catch (e) {
       if (myGen !== chatRequestGenRef.current) return;
       if (ac.signal.aborted) {
@@ -1131,16 +1135,24 @@ export function WikiLlm({
       });
       const json = await parseJsonSafe<{
         added?: { title: string }[];
+        suggestedTodos?: { title: string; owner?: string; dueDate?: string }[];
         events?: { summary: string; ok: boolean; error?: string }[];
         scanned?: number;
         error?: string;
       }>(res);
       if (!res.ok) throw new Error(json.error || `Scan failed (${res.status})`);
       const todosAdded = json.added?.length ?? 0;
+      const suggested = json.suggestedTodos?.length ?? 0;
       const eventsAdded = json.events?.filter((e) => e.ok).length ?? 0;
       const failed = json.events?.filter((e) => !e.ok) ?? [];
+      const todoPart =
+        todosAdded > 0
+          ? `${todosAdded} todo(s) added`
+          : suggested > 0
+            ? `${suggested} suggested task(s) (not auto-added)`
+            : "0 suggested tasks";
       setNote(
-        `Scanned ${json.scanned ?? 0} email(s): ${todosAdded} todo(s) → wiki Todos, ${eventsAdded} calendar event(s).` +
+        `Scanned ${json.scanned ?? 0} email(s): ${todoPart}, ${eventsAdded} calendar event(s).` +
           (failed.length
             ? ` Could not add: ${failed.map((f) => f.summary).join(", ")}.`
             : ""),
@@ -1684,33 +1696,31 @@ export function WikiLlm({
 
                   <section className="rounded-lg border border-slate-800 bg-slate-900/50 px-3 py-3 text-base leading-relaxed text-slate-300">
                     <h3 className="mb-1.5 font-semibold text-white">Todos</h3>
-                    {status?.wikilmGithubConfigured ? (
-                      <p>
-                        Live in the wiki as{" "}
-                        <button
-                          type="button"
-                          className="text-sky-300 underline underline-offset-2 hover:text-sky-200"
-                          onClick={() => {
-                            selectView("chat");
-                            setWikiFocus((prev) => ({
-                              path: "todos/list.md",
-                              nonce: (prev?.nonce ?? 0) + 1,
-                            }));
-                            selectView("wiki");
-                          }}
-                        >
-                          Todos
-                        </button>{" "}
-                        (<code className="text-slate-200">todos/list.md</code>). Ask the assistant or open that
-                        page to check them off. Shopping / Black Friday adds without a link get an Amazon offer;
-                        ask about local stock near Santa Monica too.
-                      </p>
-                    ) : (
-                      <p>
-                        Ask the assistant to list or add todos. Link the GitHub wiki to keep them on{" "}
-                        <code className="text-slate-200">todos/list.md</code>.
-                      </p>
-                    )}
+                    <p>
+                      Open{" "}
+                      <button
+                        type="button"
+                        className="text-sky-300 underline underline-offset-2 hover:text-sky-200"
+                        onClick={() => {
+                          setWikiFocus((prev) => ({
+                            path: "todos/list.md",
+                            nonce: (prev?.nonce ?? 0) + 1,
+                          }));
+                          selectView("wiki");
+                        }}
+                      >
+                        Todos
+                      </button>{" "}
+                      in the Wiki tab to check items off, set owner and due date, or delete them.
+                      Todos are only added when you ask — never auto-added from casual chat or
+                      inbox scans.
+                      {status?.wikilmGithubConfigured ? (
+                        <>
+                          {" "}
+                          Backed by <code className="text-slate-200">todos/list.md</code>.
+                        </>
+                      ) : null}
+                    </p>
                     {status?.wikilmGithubConfigured ? (
                       <div className="mt-3 rounded-md border border-slate-800 bg-slate-950/50 px-3 py-2 text-sm text-slate-400">
                         {status.shoppingListsSkillInWiki ? (
@@ -1720,9 +1730,11 @@ export function WikiLlm({
                               type="button"
                               className="text-sky-300 underline-offset-2 hover:underline"
                               onClick={() => {
-                                setWikiFocus({ path: "skills/shopping-lists.md", nonce: Date.now() });
+                                setWikiFocus((prev) => ({
+                                  path: "skills/shopping-lists.md",
+                                  nonce: (prev?.nonce ?? 0) + 1,
+                                }));
                                 selectView("wiki");
-                                selectView("chat");
                               }}
                             >
                               skills/shopping-lists.md

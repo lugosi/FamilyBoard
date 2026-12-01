@@ -2,8 +2,24 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChatMarkdown } from "@/components/ChatMarkdown";
+import { TodoListView } from "@/components/TodoListView";
 import { truncateLines, type ChatAttachment } from "@/lib/tabular";
+import { getTodoDueStatus, type FamilyTodo } from "@/lib/todo-wiki-format";
 import { splitWikiSections, type WikiSectionSlice } from "@/lib/wiki-format";
+
+const TODOS_PAGE_PATH = "todos/list.md";
+
+function isTodosPagePath(path: string | null | undefined): boolean {
+  return (path ?? "").trim().toLowerCase() === TODOS_PAGE_PATH;
+}
+
+function localTodayKey(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
 
 type WikiCategory = { id: string; label: string; hint: string };
 
@@ -124,8 +140,23 @@ export function WikiBrowser({
   const [expandedSections, setExpandedSections] = useState<Set<string>>(() => new Set());
   /** Empty = all sidebar categories collapsed (default). */
   const [expandedCats, setExpandedCats] = useState<Set<string>>(() => new Set());
+  /** When `todos/list.md` is selected, show the interactive checklist unless switched to raw markdown. */
+  const [todoRawMode, setTodoRawMode] = useState(false);
+  const [todoCounts, setTodoCounts] = useState<{ open: number; overdue: number } | null>(null);
   const selectedRef = useRef<string | null>(null);
   const lastFocusNonceRef = useRef<number | undefined>(undefined);
+
+  const loadTodoCounts = useCallback(async () => {
+    try {
+      const json = await wikiFetch<{ todos: FamilyTodo[] }>("/api/todos");
+      const todayKey = localTodayKey();
+      const open = (json.todos ?? []).filter((t) => !t.done);
+      const overdue = open.filter((t) => getTodoDueStatus(t, todayKey) === "overdue").length;
+      setTodoCounts({ open: open.length, overdue });
+    } catch {
+      // Non-fatal: the badge simply stays hidden if todos fail to load.
+    }
+  }, []);
 
   const loadList = useCallback(async (fresh = false) => {
     try {
@@ -139,9 +170,21 @@ export function WikiBrowser({
     }
   }, []);
 
-  const openPage = useCallback(async (path: string) => {
+  const openPage = useCallback(async (path: string, opts?: { rawTodo?: boolean }) => {
+    if (isTodosPagePath(path) && !opts?.rawTodo) {
+      selectedRef.current = TODOS_PAGE_PATH;
+      setSelected(TODOS_PAGE_PATH);
+      setTodoRawMode(false);
+      setPage(null);
+      setMode("view");
+      setError(null);
+      setConflict(false);
+      setNotice(null);
+      return;
+    }
     selectedRef.current = path;
     setSelected(path);
+    setTodoRawMode(Boolean(opts?.rawTodo));
     setMode("view");
     setError(null);
     setConflict(false);
@@ -172,16 +215,25 @@ export function WikiBrowser({
   }, []);
 
   useEffect(() => {
-    if (!active || !configured) return;
+    if (!active) return;
     const t = window.setTimeout(() => {
+      void loadTodoCounts();
+      if (!configured) return;
       void loadList(refreshKey > 0);
-      if (refreshKey > 0 && selectedRef.current) void openPage(selectedRef.current);
+      if (
+        refreshKey > 0 &&
+        selectedRef.current &&
+        !(isTodosPagePath(selectedRef.current) && !todoRawMode)
+      ) {
+        void openPage(selectedRef.current, { rawTodo: isTodosPagePath(selectedRef.current) });
+      }
     }, 0);
     return () => window.clearTimeout(t);
-  }, [active, configured, refreshKey, loadList, openPage]);
+  }, [active, configured, refreshKey, todoRawMode, loadList, loadTodoCounts, openPage]);
 
   useEffect(() => {
-    if (!active || !configured || !focusPath) return;
+    if (!active || !focusPath) return;
+    if (!configured && !isTodosPagePath(focusPath)) return;
     if (focusNonce !== undefined && lastFocusNonceRef.current === focusNonce) return;
     lastFocusNonceRef.current = focusNonce;
     void openPage(focusPath);
@@ -231,6 +283,11 @@ export function WikiBrowser({
       pages: (byCat.get(key) ?? []).sort((a, b) => a.title.localeCompare(b.title)),
     }));
   }, [pages, categories]);
+
+  const ownerSuggestions = useMemo(
+    () => (pages ?? []).filter((p) => p.category === "people").map((p) => p.title),
+    [pages],
+  );
 
   const viewBody = useMemo(() => (page ? bodyWithoutTitle(page) : ""), [page]);
   const { preamble, sections } = useMemo(() => splitWikiSections(viewBody), [viewBody]);
@@ -342,19 +399,28 @@ export function WikiBrowser({
 
   if (!configured) {
     return (
-      <div className="mx-auto flex max-w-lg flex-col gap-3 px-2 py-10 text-center">
-        <p className="text-2xl font-medium text-slate-100">Wiki not linked yet</p>
-        <p className="text-lg leading-relaxed text-slate-400">
-          The family wiki lives in a private GitHub repo. Set{" "}
-          <code className="rounded bg-slate-800 px-1.5 py-0.5 text-base text-slate-200">WIKILM_GITHUB_TOKEN</code>{" "}
+      <div className="flex min-h-0 flex-1 flex-col gap-3">
+        <div className="rounded-xl border border-slate-800/80 bg-slate-900/60 px-4 py-3 text-base leading-relaxed text-slate-300">
+          <span className="font-semibold text-slate-100">Wiki not linked yet.</span>{" "}
+          The family wiki lives in a private GitHub repo — set{" "}
+          <code className="rounded bg-slate-800 px-1.5 py-0.5 text-sm text-slate-200">WIKILM_GITHUB_TOKEN</code>{" "}
           (fine-grained PAT with Contents read/write on{" "}
-          <code className="rounded bg-slate-800 px-1.5 py-0.5 text-base text-slate-200">lugosi/family-wiki</code>)
-          to browse and edit it here.
-        </p>
+          <code className="rounded bg-slate-800 px-1.5 py-0.5 text-sm text-slate-200">lugosi/family-wiki</code>)
+          to browse and edit wiki pages. Local todos still work below.
+        </div>
+        <section className="relative flex min-h-[20rem] min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-slate-800/90 bg-[radial-gradient(120%_80%_at_10%_-10%,rgba(56,189,248,0.08),transparent_45%),linear-gradient(180deg,rgba(15,23,42,0.95),rgba(2,6,23,0.88))] shadow-[inset_0_1px_0_rgba(148,163,184,0.06)]">
+          <TodoListView
+            wikiConfigured={false}
+            refreshKey={refreshKey}
+            onTodosChanged={setTodoCounts}
+          />
+        </section>
       </div>
     );
   }
 
+  const showingInteractiveTodos =
+    mode !== "new" && isTodosPagePath(selected) && !todoRawMode;
   const list: (WikiPageMeta & { snippet?: string })[] | null = results;
   const openLink = (href: string) => {
     if (page) void openPage(resolveWikiLink(page.path, href));
@@ -383,6 +449,32 @@ export function WikiBrowser({
             New
           </button>
         </div>
+
+        <button
+          type="button"
+          onClick={() => void openPage(TODOS_PAGE_PATH)}
+          aria-current={showingInteractiveTodos ? "page" : undefined}
+          className={`flex w-full items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-left transition-colors ${
+            isTodosPagePath(selected) && mode !== "new"
+              ? "border-sky-500/70 bg-sky-500/15 text-white"
+              : "border-slate-700/80 bg-slate-900/75 text-slate-100 hover:border-slate-600 hover:bg-slate-800/80"
+          }`}
+        >
+          <WikiCategoryIcon id="todos" className="h-5 w-5 shrink-0" />
+          <span className="min-w-0 flex-1 text-lg font-semibold">Todos</span>
+          {todoCounts ? (
+            <span className="flex shrink-0 items-center gap-1.5 tabular-nums">
+              {todoCounts.overdue > 0 ? (
+                <span className="rounded-full border border-rose-700/70 bg-rose-950/70 px-2 py-0.5 text-xs font-semibold text-rose-200">
+                  {todoCounts.overdue} late
+                </span>
+              ) : null}
+              <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-sm font-medium text-slate-200">
+                {todoCounts.open}
+              </span>
+            </span>
+          ) : null}
+        </button>
         <div
           className="board-scrollbar max-h-64 min-h-0 flex-1 overflow-y-auto rounded-2xl border border-slate-800/80 bg-gradient-to-b from-slate-900/80 to-slate-950/40 p-2 md:max-h-none"
           aria-label="Wiki pages"
@@ -526,16 +618,31 @@ export function WikiBrowser({
               </button>
             </div>
           </form>
+        ) : showingInteractiveTodos ? (
+          <TodoListView
+            wikiConfigured={configured}
+            refreshKey={refreshKey}
+            ownerSuggestions={ownerSuggestions}
+            onTodosChanged={setTodoCounts}
+            onOpenRawMarkdown={() => void openPage(TODOS_PAGE_PATH, { rawTodo: true })}
+          />
         ) : !page ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-16 text-center">
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-16 text-center">
             {busy === "open" ? (
               <p className="text-base text-slate-400">Opening…</p>
             ) : (
               <>
                 <p className="text-2xl font-medium tracking-tight text-slate-100">Pick a page</p>
                 <p className="max-w-sm text-base leading-relaxed text-slate-400">
-                  Browse the family knowledge base, or tell the assistant “remember that…” and it files it on the right page.
+                  Browse the family knowledge base, or jump straight into Todos to check off or delete items.
                 </p>
+                <button
+                  type="button"
+                  className={primaryBtn}
+                  onClick={() => void openPage(TODOS_PAGE_PATH)}
+                >
+                  Open Todos{todoCounts ? ` (${todoCounts.open})` : ""}
+                </button>
               </>
             )}
           </div>
@@ -569,6 +676,16 @@ export function WikiBrowser({
               </div>
               {mode === "view" ? (
                 <div className="flex shrink-0 flex-wrap justify-end gap-1.5">
+                  {isTodosPagePath(page.path) ? (
+                    <button
+                      type="button"
+                      className={primaryBtn}
+                      disabled={Boolean(busy)}
+                      onClick={() => void openPage(TODOS_PAGE_PATH)}
+                    >
+                      Checklist view
+                    </button>
+                  ) : null}
                   {onAddToChat ? (
                     <button
                       type="button"

@@ -34,7 +34,9 @@ export async function POST(request: Request) {
   }
 
   try {
-    const result = await scanInboxToTodos(getGoogleRedirectUri(request));
+    const result = await scanInboxToTodos(getGoogleRedirectUri(request), {
+      addTodos: body.action === "scan_to_todos",
+    });
     return NextResponse.json(result);
   } catch (e) {
     const message = e instanceof Error ? e.message : "gmail_error";
