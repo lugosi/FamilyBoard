@@ -3,15 +3,27 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { Board } from "@/components/Board";
 import { OnekoCat } from "@/components/OnekoCat";
-import { WikiLlm } from "@/components/WikiLlm";
+import { WikiLlm, type AiViewIntent } from "@/components/WikiLlm";
+import {
+  TODOS_WIKI_PATH,
+  activeMobileNavDestination,
+  mobileTopBarTitle,
+  parseBoardMobilePane,
+  parseInitialAppDeepLink,
+  type AiSubView,
+  type AppTab,
+  type BoardMobilePane,
+  type MobileNavDestination,
+} from "@/lib/mobile-nav";
+import { getTodoDueStatus, type FamilyTodo } from "@/lib/todo-wiki-format";
 
-export type AppTab = "board" | "ai";
+export type { AppTab };
 
 const TAB_STORAGE_KEY = "familyboard-tab";
+const MOBILE_PANE_STORAGE_KEY = "familyboard-mobile-pane";
 
 function parseTab(raw: string | null | undefined): AppTab | null {
   if (raw === "board" || raw === "ai") return raw;
-  // Legacy Widgets tab → Board (expand lives on the calendar/widgets divider).
   if (raw === "widgets") return "board";
   return null;
 }
@@ -20,10 +32,8 @@ function parseTab(raw: string | null | undefined): AppTab | null {
 // re-trigger Chrome cert / "not private" interstitials on LAN HTTPS.
 function readInitialTab(): AppTab {
   try {
-    const fromQuery = parseTab(
-      new URLSearchParams(window.location.search).get("tab"),
-    );
-    if (fromQuery) return fromQuery;
+    const deep = parseInitialAppDeepLink(window.location.search);
+    if (deep.tab) return deep.tab;
   } catch {
     /* ignore */
   }
@@ -34,7 +44,32 @@ function readInitialTab(): AppTab {
   }
 }
 
+function readInitialMobilePane(): BoardMobilePane {
+  try {
+    const deep = parseInitialAppDeepLink(window.location.search);
+    if (deep.mobilePane) return deep.mobilePane;
+  } catch {
+    /* ignore */
+  }
+  try {
+    return (
+      parseBoardMobilePane(localStorage.getItem(MOBILE_PANE_STORAGE_KEY)) ??
+      "calendar"
+    );
+  } catch {
+    return "calendar";
+  }
+}
+
 const subscribeNoop = () => () => {};
+
+function localTodayKey(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
 
 function RobotIcon({ className }: { className?: string }) {
   return (
@@ -59,14 +94,110 @@ function RobotIcon({ className }: { className?: string }) {
   );
 }
 
+function CalendarNavIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <rect x="3" y="4.5" width="18" height="16.5" rx="2.5" />
+      <path d="M8 2.5v4M16 2.5v4M3 9.5h18" />
+    </svg>
+  );
+}
+
+function HomeNavIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M3 10.5 12 3l9 7.5" />
+      <path d="M5.5 9.5V20h13V9.5" />
+      <path d="M9.5 20v-6h5v6" />
+    </svg>
+  );
+}
+
+function TodosNavIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <rect x="3.5" y="3.5" width="17" height="17" rx="3" />
+      <path d="m8.2 12.2 2.5 2.5 5.2-5.4" />
+    </svg>
+  );
+}
+
+function WikiNavIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M4.5 5.5A2.5 2.5 0 0 1 7 3h12.5v17H7a2.5 2.5 0 0 0-2.5 2.5V5.5Z" />
+      <path d="M4.5 19.5A2.5 2.5 0 0 1 7 17h12.5" />
+    </svg>
+  );
+}
+
 export function AppShell() {
-  // Server snapshot is always Board so SSR markup is stable; client snapshot
-  // reads ?tab= / localStorage. Picked tab overrides after the user clicks.
-  const storedTab = useSyncExternalStore(subscribeNoop, readInitialTab, () => "board");
+  // Server snapshot is always Board/calendar so SSR markup is stable; client snapshot
+  // reads ?tab= / ?mobile= / localStorage. Picked state overrides after user taps.
+  const storedTab = useSyncExternalStore(
+    subscribeNoop,
+    readInitialTab,
+    () => "board" as AppTab,
+  );
+  const storedMobilePane = useSyncExternalStore(
+    subscribeNoop,
+    readInitialMobilePane,
+    () => "calendar" as BoardMobilePane,
+  );
   const [pickedTab, setPickedTab] = useState<AppTab | null>(null);
+  const [pickedMobilePane, setPickedMobilePane] = useState<BoardMobilePane | null>(
+    null,
+  );
   const tab = pickedTab ?? storedTab;
+  const mobilePane = pickedMobilePane ?? storedMobilePane;
+
   const [boardChatOpen, setBoardChatOpen] = useState(false);
   const [navActionsSlot, setNavActionsSlot] = useState<HTMLElement | null>(null);
+  const [aiIntent, setAiIntent] = useState<AiViewIntent | null>(null);
+  const [aiState, setAiState] = useState<{
+    view: AiSubView;
+    wikiShowingTodos: boolean;
+  }>({ view: "chat", wikiShowingTodos: false });
+  const [todoCounts, setTodoCounts] = useState<{
+    open: number;
+    overdue: number;
+  } | null>(null);
 
   const selectTab = useCallback((next: AppTab) => {
     setPickedTab(next);
@@ -78,8 +209,58 @@ export function AppShell() {
     }
   }, []);
 
+  const selectMobilePane = useCallback((next: BoardMobilePane) => {
+    setPickedMobilePane(next);
+    try {
+      localStorage.setItem(MOBILE_PANE_STORAGE_KEY, next);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const selectMobileDestination = useCallback(
+    (dest: MobileNavDestination) => {
+      setBoardChatOpen(false);
+      if (dest === "calendar" || dest === "home") {
+        selectMobilePane(dest);
+        selectTab("board");
+        return;
+      }
+      selectTab("ai");
+      const nonce = Date.now() + Math.random();
+      if (dest === "todos") {
+        setAiIntent({ view: "wiki", focusPath: TODOS_WIKI_PATH, nonce });
+      } else if (dest === "wiki") {
+        setAiIntent({ view: "wiki", focusPath: "__index__", nonce });
+      } else {
+        setAiIntent({ view: "chat", nonce });
+      }
+    },
+    [selectMobilePane, selectTab],
+  );
+
   const openBoardChat = useCallback(() => setBoardChatOpen(true), []);
   const closeBoardChat = useCallback(() => setBoardChatOpen(false), []);
+
+  // Light initial fetch for the mobile bottom-bar Todos badge.
+  useEffect(() => {
+    const ac = new AbortController();
+    fetch("/api/todos", { signal: ac.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json: { todos?: FamilyTodo[] } | null) => {
+        if (!json?.todos || ac.signal.aborted) return;
+        const today = localTodayKey();
+        const open = json.todos.filter((t) => !t.done);
+        const overdue = open.filter(
+          (t) => getTodoDueStatus(t, today) === "overdue",
+        ).length;
+        setTodoCounts({ open: open.length, overdue });
+      })
+      .catch(() => {
+        /* non-fatal */
+      });
+    return () => ac.abort();
+  }, []);
 
   useEffect(() => {
     if (!boardChatOpen) return;
@@ -98,13 +279,29 @@ export function AppShell() {
   const wikiActive = showAiPage || showAiOverlay;
   const showBoardAsk = tab === "board";
 
+  const activeMobileDest = activeMobileNavDestination({
+    tab,
+    mobilePane,
+    aiView: aiState.view,
+    wikiShowingTodos: aiState.wikiShowingTodos,
+  });
+  const mobileTitle = mobileTopBarTitle(activeMobileDest, aiState.view);
+
   return (
     <div className="flex h-dvh max-h-dvh min-h-0 flex-col overflow-hidden bg-slate-950 text-slate-100">
       <nav
-        className="relative z-40 flex shrink-0 items-center border-b border-slate-800 bg-slate-950/90 px-2 py-1.5 sm:px-4"
+        className="pt-safe relative z-40 flex min-h-12 shrink-0 items-center border-b border-slate-800 bg-slate-950/90 px-3 py-1.5 backdrop-blur-md sm:px-4 md:min-h-0"
         aria-label="Main"
       >
-        <div className="inline-flex rounded-md border border-slate-800 bg-slate-900/80 p-0.5">
+        {/* Mobile header title — bottom bar handles primary tab switching on phones. */}
+        <div className="flex min-w-0 items-center gap-2 md:hidden">
+          <span className="truncate text-base font-semibold tracking-tight text-white">
+            {mobileTitle}
+          </span>
+        </div>
+
+        {/* Desktop / tablet top segmented tabs (preserved verbatim for wall displays & QA). */}
+        <div className="hidden rounded-md border border-slate-800 bg-slate-900/80 p-0.5 md:inline-flex">
           {(
             [
               { id: "board" as const, label: "Board" },
@@ -132,17 +329,18 @@ export function AppShell() {
         {showBoardAsk ? (
           <button
             type="button"
-            className="ml-2 inline-flex items-center gap-2 rounded-md border border-slate-700 bg-slate-900/80 px-2.5 py-1.5 text-sm font-medium text-slate-200 hover:border-sky-500/60 hover:bg-slate-800 hover:text-white sm:ml-3 sm:px-3"
+            className="ml-2 hidden items-center gap-2 rounded-md border border-slate-700 bg-slate-900/80 px-2.5 py-1.5 text-sm font-medium text-slate-200 hover:border-sky-500/60 hover:bg-slate-800 hover:text-white md:inline-flex sm:ml-3 sm:px-3"
             onClick={openBoardChat}
             aria-label="Open assistant chat"
             title="Assistant"
           >
             <RobotIcon className="h-4 w-4 text-sky-300" />
-            <span className="hidden sm:inline">Ask</span>
+            <span>Ask</span>
           </button>
         ) : null}
         <div ref={setNavActionsSlot} className="ml-auto flex items-center" />
       </nav>
+
       <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
         <div
           className={
@@ -152,7 +350,10 @@ export function AppShell() {
           }
           aria-hidden={tab !== "board"}
         >
-          <Board navActionsSlot={tab === "board" ? navActionsSlot : null} />
+          <Board
+            navActionsSlot={tab === "board" ? navActionsSlot : null}
+            mobilePane={mobilePane}
+          />
         </div>
 
         <div
@@ -160,7 +361,7 @@ export function AppShell() {
             showAiPage
               ? "h-full min-h-0"
               : showAiOverlay
-                ? "absolute inset-0 z-50 flex items-stretch justify-center p-2 sm:items-center sm:p-4"
+                ? "absolute inset-0 z-50 flex items-stretch justify-center p-0 sm:items-center sm:p-4"
                 : "pointer-events-none invisible absolute inset-0 h-full min-h-0"
           }
           aria-hidden={!wikiActive}
@@ -176,7 +377,7 @@ export function AppShell() {
           <div
             className={
               showAiOverlay
-                ? "relative z-10 flex h-full max-h-[min(92dvh,54rem)] w-full max-w-3xl flex-col overflow-hidden rounded-md border border-slate-700 bg-slate-950 shadow-2xl shadow-black/50 sm:h-[min(88dvh,52rem)]"
+                ? "relative z-10 flex h-full max-h-dvh w-full max-w-3xl flex-col overflow-hidden rounded-none border-slate-700 bg-slate-950 shadow-2xl shadow-black/50 sm:h-[min(88dvh,52rem)] sm:max-h-[min(92dvh,54rem)] sm:rounded-md sm:border"
                 : "h-full min-h-0"
             }
             role={showAiOverlay ? "dialog" : undefined}
@@ -187,11 +388,70 @@ export function AppShell() {
               active={wikiActive}
               variant={showAiOverlay ? "overlay" : "page"}
               onClose={showAiOverlay ? closeBoardChat : undefined}
+              externalViewIntent={showAiPage ? aiIntent : null}
+              onViewStateChange={showAiPage ? setAiState : undefined}
+              onTodoCountsChange={setTodoCounts}
             />
           </div>
         </div>
       </div>
-      {/* Outside tab panels so the cat stays on Board and AI. */}
+
+      {/* Mobile thumb-reachable bottom navigation bar */}
+      <nav
+        className="pb-safe relative z-40 grid shrink-0 grid-cols-5 border-t border-slate-800/90 bg-slate-950/95 backdrop-blur-md md:hidden"
+        aria-label="Mobile navigation"
+      >
+        {(
+          [
+            { id: "calendar", label: "Calendar", Icon: CalendarNavIcon },
+            { id: "home", label: "Home", Icon: HomeNavIcon },
+            { id: "todos", label: "Todos", Icon: TodosNavIcon },
+            { id: "ai", label: "AI", Icon: RobotIcon },
+            { id: "wiki", label: "Wiki", Icon: WikiNavIcon },
+          ] as const
+        ).map(({ id, label, Icon }) => {
+          const active = activeMobileDest === id;
+          const showBadge =
+            id === "todos" && todoCounts && todoCounts.open > 0;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => selectMobileDestination(id)}
+              aria-current={active ? "page" : undefined}
+              className={`relative flex min-h-[3.5rem] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-medium transition-colors ${
+                active
+                  ? "text-sky-300"
+                  : "text-slate-400 active:text-slate-200"
+              }`}
+            >
+              {active ? (
+                <span
+                  aria-hidden
+                  className="absolute top-0 left-1/2 h-0.5 w-8 -translate-x-1/2 rounded-full bg-sky-400"
+                />
+              ) : null}
+              <span className="relative flex items-center justify-center">
+                <Icon className="h-5 w-5" />
+                {showBadge ? (
+                  <span
+                    className={`absolute -top-1.5 -right-2.5 flex min-w-[1.1rem] items-center justify-center rounded-full px-1 text-[10px] font-bold leading-4 tabular-nums ${
+                      todoCounts.overdue > 0
+                        ? "bg-rose-500 text-white"
+                        : "bg-sky-500 text-slate-950"
+                    }`}
+                  >
+                    {todoCounts.open > 99 ? "99+" : todoCounts.open}
+                  </span>
+                ) : null}
+              </span>
+              <span className="leading-none">{label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Outside tab panels so the cat stays on Board and AI (desktop fine-pointer only). */}
       <OnekoCat enabled />
     </div>
   );

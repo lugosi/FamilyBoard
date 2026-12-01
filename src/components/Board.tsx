@@ -11,6 +11,8 @@ import {
 import { createPortal } from "react-dom";
 import { useSearchParams } from "next/navigation";
 import { CompactCalendarGrid } from "@/components/calendar/CompactCalendarGrid";
+import { MobileCalendarAgenda } from "@/components/calendar/MobileCalendarAgenda";
+import type { BoardMobilePane } from "@/lib/mobile-nav";
 import { EventDateTimePicker } from "@/components/calendar/EventDateTimePicker";
 import {
   EventRepeatFields,
@@ -594,11 +596,17 @@ function WidgetsExpandToggle({
 
 export function Board({
   navActionsSlot,
+  mobilePane = "calendar",
 }: {
   /** Right side of the app top row; the widgets page puts its controls here. */
   navActionsSlot?: HTMLElement | null;
+  /** On phones (< md), switches between full-screen Calendar and Home widgets. */
+  mobilePane?: BoardMobilePane;
 } = {}) {
   const search = useSearchParams();
+  const [mobileCalendarView, setMobileCalendarView] = useState<"agenda" | "grid">(
+    "agenda",
+  );
   const [status, setStatus] = useState<Status | null>(null);
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [todayEvents, setTodayEvents] = useState<CalendarEvent[]>([]);
@@ -2532,8 +2540,62 @@ export function Board({
           }
         >
           {!widgetsExpanded ? (
-          <section className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900/60 p-2.5 shadow-lg shadow-slate-950/40 sm:rounded-2xl sm:p-3 md:p-4 lg:mr-2 xl:mr-2.5">
-            <div className="mb-3 flex min-w-0 shrink-0 items-start gap-3 rounded-xl border border-slate-800 bg-slate-950/50 px-3 py-3 sm:mb-4 sm:gap-4 sm:px-4 sm:py-3.5">
+          <section
+            className={`${
+              mobilePane === "home" ? "hidden md:flex" : "flex"
+            } h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900/60 p-2.5 shadow-lg shadow-slate-950/40 sm:rounded-2xl sm:p-3 md:p-4 lg:mr-2 xl:mr-2.5`}
+          >
+            {/* Mobile-only compact Agenda / Grid toggle + New button */}
+            {status?.googleLinked ? (
+              <div className="mb-2 flex shrink-0 items-center justify-between gap-2 md:hidden">
+                <div
+                  role="tablist"
+                  aria-label="Calendar view"
+                  className="inline-flex rounded-lg border border-slate-800 bg-slate-950/70 p-0.5"
+                >
+                  {(
+                    [
+                      { id: "agenda" as const, label: "Agenda" },
+                      { id: "grid" as const, label: "3-Week" },
+                    ] as const
+                  ).map(({ id, label }) => {
+                    const active = mobileCalendarView === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setMobileCalendarView(id)}
+                        className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors ${
+                          active
+                            ? "bg-slate-800 text-white"
+                            : "text-slate-400 hover:text-slate-200"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  disabled={selectedCalendarId === "__all__"}
+                  onClick={() => openNewEventModal()}
+                  className="rounded-md bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  + New event
+                </button>
+              </div>
+            ) : null}
+
+            <div
+              className={`${
+                status?.googleLinked && mobileCalendarView === "agenda"
+                  ? "hidden md:flex"
+                  : "flex"
+              } mb-3 min-w-0 shrink-0 items-start gap-3 rounded-xl border border-slate-800 bg-slate-950/50 px-3 py-3 sm:mb-4 sm:gap-4 sm:px-4 sm:py-3.5`}
+            >
               <span className="shrink-0 pt-1 text-lg font-bold tracking-tight text-white sm:text-xl">
                 Today
               </span>
@@ -2633,36 +2695,62 @@ export function Board({
 
             {status?.googleLinked ? (
               <>
-                <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden pt-2 sm:pt-3">
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden pt-1 sm:pt-3">
                   {weekStarts.length === 0 ? (
                     <p className="text-base text-slate-400 sm:text-lg">
                       No weeks in this range.
                     </p>
                   ) : (
-                    <div
-                      ref={calendarScrollRef}
-                      className="board-scrollbar flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto"
-                    >
-                      <CompactCalendarGrid
-                        weekStarts={weekStarts}
-                        events={events}
-                        dailyForecastByDate={
-                          status?.weatherConfigured ? calendarDailyForecast : undefined
-                        }
-                        eventDayWeather={lookupEventDayWeather}
-                        showCalendarSource={selectedCalendarId === "__all__"}
-                        comfortable={calendarComfortable}
-                        onSelectEvent={(ev) => openEventDetail(ev)}
-                        onDoubleClickDay={(day) => openNewEventModal(day)}
-                      />
-                    </div>
+                    <>
+                      {mobileCalendarView === "agenda" ? (
+                        <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col md:hidden">
+                          <MobileCalendarAgenda
+                            weekStarts={weekStarts}
+                            events={events}
+                            dailyForecastByDate={
+                              status?.weatherConfigured
+                                ? calendarDailyForecast
+                                : undefined
+                            }
+                            eventDayWeather={lookupEventDayWeather}
+                            showCalendarSource={selectedCalendarId === "__all__"}
+                            canCreateEvent={selectedCalendarId !== "__all__"}
+                            onSelectEvent={(ev) => openEventDetail(ev)}
+                            onCreateOnDay={(day) => openNewEventModal(day)}
+                          />
+                        </div>
+                      ) : null}
+                      <div
+                        ref={calendarScrollRef}
+                        className={`board-scrollbar h-full min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto ${
+                          mobileCalendarView === "agenda"
+                            ? "hidden md:flex"
+                            : "flex"
+                        }`}
+                      >
+                        <CompactCalendarGrid
+                          weekStarts={weekStarts}
+                          events={events}
+                          dailyForecastByDate={
+                            status?.weatherConfigured
+                              ? calendarDailyForecast
+                              : undefined
+                          }
+                          eventDayWeather={lookupEventDayWeather}
+                          showCalendarSource={selectedCalendarId === "__all__"}
+                          comfortable={calendarComfortable}
+                          onSelectEvent={(ev) => openEventDetail(ev)}
+                          onDoubleClickDay={(day) => openNewEventModal(day)}
+                        />
+                      </div>
+                    </>
                   )}
                 </div>
-                <div className="mt-3 flex shrink-0 flex-wrap items-center gap-2 border-t border-slate-800 pt-3">
+                <div className="mt-2 flex shrink-0 flex-wrap items-center gap-2 border-t border-slate-800 pt-2.5 sm:mt-3 sm:pt-3">
                   <label className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/50 px-2.5 py-1.5 text-sm text-slate-400 sm:text-base">
                     Calendar
                     <select
-                      className="rounded bg-transparent px-1.5 py-1 text-sm text-slate-100 outline-none sm:text-base"
+                      className="rounded bg-transparent px-1.5 py-1 text-base text-slate-100 outline-none sm:text-base"
                       value={selectedCalendarId}
                       onChange={(e) => {
                         markCalendarExplicitlyChosen();
@@ -2684,7 +2772,7 @@ export function Board({
                   <button
                     type="button"
                     disabled={selectedCalendarId === "__all__"}
-                    className="rounded-md bg-sky-600 px-4 py-2 text-base font-medium text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50 sm:px-5 sm:py-2.5 sm:text-lg"
+                    className="hidden rounded-md bg-sky-600 px-4 py-2 text-base font-medium text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50 md:inline-flex sm:px-5 sm:py-2.5 sm:text-lg"
                     onClick={() => openNewEventModal()}
                   >
                     New event
@@ -2746,7 +2834,9 @@ export function Board({
             className={
               widgetsExpanded
                 ? "board-scrollbar absolute inset-0 z-20 flex min-h-0 min-w-0 flex-col gap-2 overflow-x-hidden overflow-y-auto overscroll-y-contain bg-slate-950 p-2 sm:gap-3 sm:p-3"
-                : "board-scrollbar flex h-full max-h-full min-h-0 min-w-0 flex-col gap-3 overflow-x-hidden overflow-y-auto overscroll-y-contain pb-2 sm:gap-4 lg:ml-1"
+                : `board-scrollbar ${
+                    mobilePane === "home" ? "flex" : "hidden md:flex"
+                  } h-full max-h-full min-h-0 min-w-0 flex-col gap-3 overflow-x-hidden overflow-y-auto overscroll-y-contain pb-2 sm:gap-4 lg:ml-1`
             }
           >
             {widgetsExpanded ? (
@@ -2764,11 +2854,13 @@ export function Board({
                     <WidgetsExpandToggle
                       expanded={widgetsExpanded}
                       onToggle={() => setWidgetsExpanded((v) => !v)}
-                      className="h-9 w-9 lg:hidden"
+                      className="hidden h-9 w-9 md:inline-flex lg:hidden"
                     />
                     <button
                       type="button"
-                      className={`inline-flex h-9 w-9 items-center justify-center rounded-md border ${
+                      className={`${
+                        mobilePane === "home" ? "inline-flex" : "hidden md:inline-flex"
+                      } h-9 w-9 items-center justify-center rounded-md border ${
                         widgetArrangeMode
                           ? "border-sky-500 bg-sky-600 text-white hover:bg-sky-500"
                           : "border-slate-700 bg-slate-900/80 text-slate-300 hover:border-slate-500 hover:text-white"
@@ -4278,12 +4370,12 @@ export function Board({
 
       {newEventOpen ? (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-4 sm:items-center"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-0 sm:items-center sm:p-4"
           onClick={() => setNewEventOpen(false)}
           role="presentation"
         >
           <div
-            className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl"
+            className="flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border border-slate-700 bg-slate-900 shadow-2xl sm:max-h-[90dvh] sm:rounded-2xl"
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
@@ -4367,7 +4459,7 @@ export function Board({
                 onUntil={setNewUntil}
               />
             </div>
-            <div className="flex shrink-0 flex-wrap gap-2 border-t border-slate-800 px-5 py-4">
+            <div className="pb-safe flex shrink-0 flex-wrap gap-2 border-t border-slate-800 px-5 py-4">
               <button
                 type="button"
                 className="rounded-md bg-slate-800 px-4 py-2.5 text-base text-white hover:bg-slate-700 sm:text-lg"
@@ -4390,12 +4482,12 @@ export function Board({
 
       {editOpen ? (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-4 sm:items-center"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-0 sm:items-center sm:p-4"
           onClick={closeEventModal}
           role="presentation"
         >
           <div
-            className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl"
+            className="flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border border-slate-700 bg-slate-900 shadow-2xl sm:max-h-[90dvh] sm:rounded-2xl"
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
@@ -4584,7 +4676,7 @@ export function Board({
                     );
                   })()}
                 </div>
-                <div className="flex shrink-0 flex-wrap gap-2 border-t border-slate-800 px-5 py-4">
+                <div className="pb-safe flex shrink-0 flex-wrap gap-2 border-t border-slate-800 px-5 py-4">
                   <button
                     type="button"
                     className="rounded-md bg-slate-800 px-4 py-2.5 text-base text-white hover:bg-slate-700 sm:text-lg"
@@ -4659,7 +4751,7 @@ export function Board({
                     onChange={setEditEnd}
                   />
                 </div>
-                <div className="flex shrink-0 flex-wrap gap-2 border-t border-slate-800 px-5 py-4">
+                <div className="pb-safe flex shrink-0 flex-wrap gap-2 border-t border-slate-800 px-5 py-4">
                   <button
                     type="button"
                     className="rounded-md bg-slate-800 px-4 py-2.5 text-base text-white hover:bg-slate-700 sm:text-lg"

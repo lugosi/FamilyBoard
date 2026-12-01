@@ -97,10 +97,11 @@ function setSprite(
   el.style.backgroundPosition = `${sprite[0] * SPRITE}px ${sprite[1] * SPRITE}px`;
 }
 
-const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
+const DESKTOP_MOTION_QUERY =
+  "(prefers-reduced-motion: reduce), (max-width: 767px), (pointer: coarse)";
 
-function subscribeReducedMotion(onChange: () => void) {
-  const mq = window.matchMedia(REDUCED_MOTION_QUERY);
+function subscribeDesktopMotion(onChange: () => void) {
+  const mq = window.matchMedia(DESKTOP_MOTION_QUERY);
   mq.addEventListener("change", onChange);
   return () => mq.removeEventListener("change", onChange);
 }
@@ -108,10 +109,10 @@ function subscribeReducedMotion(onChange: () => void) {
 export function OnekoCat({ enabled }: { enabled: boolean }) {
   const elRef = useRef<HTMLDivElement>(null);
   const rafRef = useRef<number>(0);
-  // false during SSR and hydration so server and client markup match.
+  // false during SSR, reduced-motion, or touch/mobile screens so server and client markup match.
   const allowMotion = useSyncExternalStore(
-    subscribeReducedMotion,
-    () => !window.matchMedia(REDUCED_MOTION_QUERY).matches,
+    subscribeDesktopMotion,
+    () => !window.matchMedia(DESKTOP_MOTION_QUERY).matches,
     () => false,
   );
 

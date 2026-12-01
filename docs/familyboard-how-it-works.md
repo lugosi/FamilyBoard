@@ -2,24 +2,26 @@
 title: How FamilyBoard and its assistant work
 summary: Plain-language tour of the FamilyBoard dashboard and the AI assistant (tools, approvals, memory, scheduler), its current limits, and a list of idea starters.
 tags: [familyboard, assistant, overview, ideas]
-updated: 2026-11-30
-last_reviewed: 2026-11-30
+updated: 2026-12-01
+last_reviewed: 2026-12-01
 ---
 
 # How FamilyBoard and its assistant work
 
-**Last reviewed: 2026-11-30** (against the code at that date). Source of truth is `docs/familyboard-how-it-works.md` in the FamilyBoard repo; the wiki copy at `familyboard/how-it-works.md` is published from it, so edit the repo file, not the wiki page.
+**Last reviewed: 2026-12-01** (against the code at that date). Source of truth is `docs/familyboard-how-it-works.md` in the FamilyBoard repo; the wiki copy at `familyboard/how-it-works.md` is published from it, so edit the repo file, not the wiki page.
 
-Written so Caroline can skim it and brainstorm what to build next. Snapshot of the code as of late November 2026. If something here disagrees with the app, the app wins.
+Written so Caroline can skim it and brainstorm what to build next. Snapshot of the code as of early December 2026. If something here disagrees with the app, the app wins.
 
 ## 1. What FamilyBoard is
 
-FamilyBoard is a web app that runs at home (on the TrueNAS server) and shows on a wall display, tablet or phone. It has two tabs:
+FamilyBoard is a web app that runs at home (on the TrueNAS server) and shows on a wall display, tablet, or phone (including as an installable home-screen PWA). On desktop and wall displays it has two tabs:
 
 - **Board**: the live dashboard (calendar plus a column of widgets).
 - **AI**: the assistant chat, the family wiki browser, and a Tools area.
 
-An optional unlock code can protect it if it is reachable from the internet.
+On phones, FamilyBoard adapts into a dedicated mobile app shell with a thumb-reachable **bottom tab bar** (**Calendar**, **Home**, **Todos**, **AI**, and **Wiki**), a scrollable **Agenda** view with a horizontal day strip (with a toggle back to the 3-week grid), master-detail wiki navigation, bottom-sheet modals, safe-area support, and an **Install on phone** option in **Settings** and **AI → Tools** (standard install prompt on Android/Chrome, plus "Add to Home Screen" instructions on iOS Safari) with home-screen shortcuts and an offline fallback screen.
+
+An optional unlock code can protect it if it is reachable from the internet (PWA icons, manifest, and service worker stay reachable so home-screen installs still work).
 
 ### Board widgets
 
@@ -33,7 +35,7 @@ An optional unlock code can protect it if it is reachable from the internet.
 | **Spotify** | Now playing, devices, play/pause/skip/volume, and a built-in web player. Needs Spotify Premium. |
 | **Catlink** | Litter box: Clean, Refill, Change bag, Reset; cat weight, pee and poop counts today; red blinking alert when the waste bin is full. |
 | **Petlibro** | Cat feeder and water fountain: portions eaten, water drunk, food and water level. Feeds long-term diet history. |
-| **Settings** | Pick the AI model, colour theme, and night mode (on/off, plus when greyscale starts and ends). Reorder or hide widgets from Arrange. |
+| **Settings** | Pick the AI model, colour theme, night mode (on/off, plus when greyscale starts and ends), and install the app on your phone. Reorder or hide widgets from Arrange. |
 
 Widgets can be collapsed, reordered, hidden, or expanded to full size.
 

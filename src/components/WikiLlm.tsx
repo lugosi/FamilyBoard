@@ -9,7 +9,9 @@ import {
   type Ref,
 } from "react";
 import { ChatMarkdown } from "@/components/ChatMarkdown";
+import { PwaInstallCard } from "@/components/PwaManager";
 import { WikiBrowser } from "@/components/WikiBrowser";
+import { parseInitialAppDeepLink, type AiSubView } from "@/lib/mobile-nav";
 import type {
   ApprovalResolved,
   ChatSessionMeta,
@@ -404,8 +406,8 @@ function parseView(raw: string | null | undefined): AiView | null {
 // Same rule as AppShell: query wins, else localStorage; never rewrite the URL.
 function readInitialView(): AiView {
   try {
-    const fromQuery = parseView(new URLSearchParams(window.location.search).get("view"));
-    if (fromQuery) return fromQuery;
+    const deep = parseInitialAppDeepLink(window.location.search);
+    if (deep.aiView) return deep.aiView;
     return parseView(localStorage.getItem(VIEW_STORAGE_KEY)) ?? "chat";
   } catch {
     return "chat";
@@ -442,15 +444,30 @@ function friendlyChatError(e: unknown): string {
   return e.message || "Something went wrong. Try again.";
 }
 
+export type AiViewIntent = {
+  view: AiSubView;
+  focusPath?: string | null;
+  nonce: number;
+};
+
 export function WikiLlm({
   active = true,
   variant = "page",
   onClose,
+  externalViewIntent,
+  onViewStateChange,
+  onTodoCountsChange,
 }: {
   active?: boolean;
   /** Board Ask overlay vs full AI tab. */
   variant?: "page" | "overlay";
   onClose?: () => void;
+  /** Imperative view/page jump from mobile bottom nav or shortcuts. */
+  externalViewIntent?: AiViewIntent | null;
+  /** Reports active AI view + whether Wiki is showing Todos (for mobile nav). */
+  onViewStateChange?: (state: { view: AiSubView; wikiShowingTodos: boolean }) => void;
+  /** Bubbles todo counts up to AppShell's mobile bottom bar badge. */
+  onTodoCountsChange?: (counts: { open: number; overdue: number }) => void;
 }) {
   const isOverlay = variant === "overlay";
   const [status, setStatus] = useState<Status | null>(null);
@@ -486,9 +503,12 @@ export function WikiLlm({
   const [monitorForm, setMonitorForm] = useState(DEFAULT_MONITOR_FORM);
   const [editingMonitorId, setEditingMonitorId] = useState<string | null>(null);
   const [wikiFocus, setWikiFocus] = useState<{ path: string; nonce: number } | null>(null);
+  const [wikiShowingTodos, setWikiShowingTodos] = useState(false);
   const storedView = useSyncExternalStore(subscribeNoop, readInitialView, () => "chat" as AiView);
   const [pickedView, setPickedView] = useState<AiView | null>(null);
   const view = isOverlay ? "chat" : (pickedView ?? storedView);
+  const lastIntentNonceRef = useRef<number | null>(null);
+  const queryFocusAppliedRef = useRef(false);
 
   let unresolvedApproval: { index: number; pending: PendingApproval } | null = null;
   for (let i = chat.length - 1; i >= 0; i -= 1) {
@@ -518,6 +538,49 @@ export function WikiLlm({
       /* ignore */
     }
   }, []);
+
+  // Honor initial ?focus=<wiki-path> deep links (e.g. PWA Todos shortcut).
+  useEffect(() => {
+    if (isOverlay || queryFocusAppliedRef.current) return;
+    queryFocusAppliedRef.current = true;
+    try {
+      const deep = parseInitialAppDeepLink(window.location.search);
+      if (deep.wikiFocus) {
+        const path = deep.wikiFocus;
+        window.setTimeout(() => {
+          setWikiFocus({ path, nonce: Date.now() });
+        }, 0);
+      }
+    } catch {
+      /* ignore */
+    }
+  }, [isOverlay]);
+
+  // Honor mobile bottom-bar jumps (Todos, AI, Wiki).
+  useEffect(() => {
+    if (isOverlay || !externalViewIntent) return;
+    if (lastIntentNonceRef.current === externalViewIntent.nonce) return;
+    lastIntentNonceRef.current = externalViewIntent.nonce;
+    const { view: nextView, focusPath, nonce } = externalViewIntent;
+    window.setTimeout(() => {
+      selectView(nextView);
+      if (focusPath) {
+        setWikiFocus({ path: focusPath, nonce });
+      }
+    }, 0);
+  }, [isOverlay, externalViewIntent, selectView]);
+
+  useEffect(() => {
+    if (isOverlay || !onViewStateChange) return;
+    onViewStateChange({ view, wikiShowingTodos });
+  }, [isOverlay, onViewStateChange, view, wikiShowingTodos]);
+
+  const handleWikiSelectedChange = useCallback(
+    (state: { path: string | null; showingTodos: boolean }) => {
+      setWikiShowingTodos(state.showingTodos);
+    },
+    [],
+  );
   const loadedOnceRef = useRef(false);
   const slackDefaultedRef = useRef(false);
   const sessionsLoadedRef = useRef(false);
@@ -1184,7 +1247,7 @@ export function WikiLlm({
   }
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col overflow-hidden bg-slate-950 text-xl leading-relaxed text-slate-50">
+    <div className="relative flex h-full min-h-0 flex-col overflow-hidden bg-slate-950 text-base leading-relaxed text-slate-50 md:text-lg lg:text-xl">
       {/* Slim toolbar — no second “Assistant” title on the full AI tab. */}
       <header className="flex shrink-0 items-center gap-2 border-b border-slate-800/80 px-3 py-2 sm:px-5">
         {isOverlay ? (
@@ -1195,7 +1258,7 @@ export function WikiLlm({
           <div
             role="tablist"
             aria-label="Assistant view"
-            className="flex gap-1 rounded-md bg-slate-900 p-0.5"
+            className="hidden gap-1 rounded-md bg-slate-900 p-0.5 md:flex"
           >
             {(["chat", "wiki", "tools"] as const).map((v) => (
               <button
@@ -1224,7 +1287,7 @@ export function WikiLlm({
               {/* Compact session menu — always on overlay; mobile fallback on AI tab. */}
               <button
                 type="button"
-                className={`max-w-[14rem] truncate rounded-md border border-slate-700 px-3 py-2 text-lg text-slate-200 hover:border-slate-500 hover:bg-slate-900 sm:max-w-[18rem] ${
+                className={`max-w-[10.5rem] truncate rounded-md border border-slate-700 px-2.5 py-1.5 text-sm text-slate-200 hover:border-slate-500 hover:bg-slate-900 sm:max-w-[18rem] md:px-3 md:py-2 md:text-lg ${
                   isOverlay ? "" : "md:hidden"
                 }`}
                 onClick={() => setSessionsOpen((o) => !o)}
@@ -1238,7 +1301,7 @@ export function WikiLlm({
                 <div className="absolute right-0 top-full z-20 mt-1 flex w-[min(100vw-2rem,24rem)] flex-col overflow-hidden rounded-md border border-slate-700 bg-slate-950 shadow-xl">
                   <button
                     type="button"
-                    className="block w-full border-b border-slate-800 px-3.5 py-3 text-left text-lg font-medium text-sky-200 hover:bg-slate-900"
+                    className="block w-full border-b border-slate-800 px-3.5 py-3 text-left text-base font-medium text-sky-200 hover:bg-slate-900 md:text-lg"
                     onClick={() => void startNewSession()}
                   >
                     + New chat
@@ -1257,7 +1320,7 @@ export function WikiLlm({
                   {!isOverlay ? (
                     <button
                       type="button"
-                      className="block w-full border-t border-slate-800 px-3.5 py-3 text-left text-lg font-medium text-slate-200 hover:bg-slate-900"
+                      className="block w-full border-t border-slate-800 px-3.5 py-3 text-left text-base font-medium text-slate-200 hover:bg-slate-900 md:text-lg"
                       onClick={() => {
                         setSessionsOpen(false);
                         selectView("tools");
@@ -1271,7 +1334,7 @@ export function WikiLlm({
               ) : null}
               <button
                 type="button"
-                className="rounded-md px-3 py-2 text-lg text-slate-400 hover:bg-slate-900 hover:text-slate-200 disabled:opacity-50"
+                className="rounded-md px-2.5 py-1.5 text-sm text-slate-400 hover:bg-slate-900 hover:text-slate-200 disabled:opacity-50 md:px-3 md:py-2 md:text-lg"
                 disabled={busy === "chat"}
                 onClick={() => void startNewSession()}
               >
@@ -1423,13 +1486,15 @@ export function WikiLlm({
           ) : null}
 
           {view === "wiki" ? (
-            <div className="board-scrollbar min-h-0 flex-1 overflow-y-auto px-3 py-3 sm:px-5">
+            <div className="board-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-3 py-3 sm:px-5">
               <WikiBrowser
                 active={active && view === "wiki"}
                 configured={Boolean(status?.wikilmGithubConfigured)}
                 refreshKey={wikiRefreshKey}
                 focusPath={wikiFocus?.path}
                 focusNonce={wikiFocus?.nonce}
+                onSelectedChange={handleWikiSelectedChange}
+                onTodoCountsChange={onTodoCountsChange}
                 onAddToChat={(attachment) => {
                   setPending((prev) => {
                     if (prev.some((a) => a.name === attachment.name && a.text === attachment.text)) {
@@ -1471,6 +1536,7 @@ export function WikiLlm({
                   </button>
                 </div>
                 <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
+                  <PwaInstallCard />
 
                   {status?.stravaConfigured ? (
                     <section className="rounded-md border border-slate-800 bg-slate-900/40 p-3">
@@ -2541,7 +2607,9 @@ export function WikiLlm({
               ) : null}
 
               <form
-                className="flex shrink-0 items-end gap-2 border-t border-slate-800 bg-slate-950 px-3 py-3 sm:gap-3 sm:px-5 sm:py-4"
+                className={`flex shrink-0 items-end gap-2 border-t border-slate-800 bg-slate-950 px-2.5 py-2.5 sm:gap-3 sm:px-5 sm:py-4 ${
+                  isOverlay ? "pb-safe" : ""
+                }`}
                 onSubmit={(e) => {
                   e.preventDefault();
                   void sendPrompt();
@@ -2580,7 +2648,7 @@ export function WikiLlm({
                 <textarea
                   ref={promptRef}
                   rows={1}
-                  className="max-h-40 min-h-[3.25rem] min-w-0 flex-1 resize-none rounded-md border border-slate-600 bg-slate-900 px-4 py-3.5 text-xl leading-relaxed text-white outline-none placeholder:text-slate-500 focus:border-slate-400"
+                  className="max-h-40 min-h-[2.75rem] min-w-0 flex-1 resize-none rounded-md border border-slate-600 bg-slate-900 px-3.5 py-2.5 text-base leading-relaxed text-white outline-none placeholder:text-slate-500 focus:border-slate-400 md:min-h-[3.25rem] md:px-4 md:py-3.5 md:text-xl"
                   placeholder={
                     busy === "chat"
                       ? "Add to this reply (e.g. include HIIT)…"

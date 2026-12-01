@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isValidGateSession } from "@/lib/gate-sessions";
+import { isPwaPublicPath } from "@/lib/mobile-nav";
 import { getGateConfig, getSessionCookieName } from "@/lib/security-gate";
 
 function isPublicPath(pathname: string): boolean {
@@ -12,6 +13,7 @@ function isPublicPath(pathname: string): boolean {
     pathname === "/api/auth/strava/callback" ||
     pathname === "/api/auth/nest/pcm/callback" ||
     pathname.startsWith("/_next/") ||
+    isPwaPublicPath(pathname) ||
     pathname === "/favicon.ico" ||
     pathname === "/robots.txt" ||
     pathname === "/sitemap.xml"

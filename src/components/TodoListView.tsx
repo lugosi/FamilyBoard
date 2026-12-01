@@ -25,13 +25,13 @@ const EMPTY_FORM: TodoFormState = {
 };
 
 const inputClass =
-  "w-full rounded-xl border border-slate-700/80 bg-slate-950/80 px-3 py-2 text-lg text-white outline-none placeholder:text-slate-500 focus:border-slate-500";
+  "w-full rounded-xl border border-slate-700/80 bg-slate-950/80 px-3 py-2 text-base text-white outline-none placeholder:text-slate-500 focus:border-slate-500 sm:text-lg";
 const btn =
-  "rounded-md border border-slate-600/80 bg-slate-800/90 px-3 py-1.5 text-base font-medium text-slate-100 hover:border-slate-500 hover:bg-slate-700 disabled:opacity-50";
+  "rounded-md border border-slate-600/80 bg-slate-800/90 px-3 py-1.5 text-sm font-medium text-slate-100 hover:border-slate-500 hover:bg-slate-700 disabled:opacity-50 sm:text-base";
 const primaryBtn =
-  "rounded-md bg-slate-100 px-3.5 py-2 text-base font-semibold text-slate-900 hover:bg-white disabled:opacity-50";
+  "rounded-md bg-slate-100 px-3 py-1.5 text-sm font-semibold text-slate-900 hover:bg-white disabled:opacity-50 sm:px-3.5 sm:py-2 sm:text-base";
 const ghostBtn =
-  "rounded-md px-2.5 py-1.5 text-base font-medium text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-50";
+  "rounded-md px-2.5 py-1.5 text-sm font-medium text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-50 sm:text-base";
 
 function localTodayKey(): string {
   return new Intl.DateTimeFormat("en-CA", {
@@ -67,12 +67,14 @@ export function TodoListView({
   ownerSuggestions = [],
   onTodosChanged,
   onOpenRawMarkdown,
+  onBackToWiki,
 }: {
   wikiConfigured: boolean;
   refreshKey: number;
   ownerSuggestions?: string[];
   onTodosChanged?: (counts: { open: number; overdue: number }) => void;
   onOpenRawMarkdown?: () => void;
+  onBackToWiki?: () => void;
 }) {
   const datalistId = useId();
   const [todos, setTodos] = useState<FamilyTodo[] | null>(null);
@@ -317,25 +319,36 @@ export function TodoListView({
         ))}
       </datalist>
 
-      <header className="sticky top-0 z-[1] flex flex-wrap items-start justify-between gap-3 border-b border-slate-800/80 bg-slate-950/75 px-4 py-3 backdrop-blur-md sm:px-5">
+      <header className="sticky top-0 z-[1] flex flex-wrap items-start justify-between gap-2.5 border-b border-slate-800/80 bg-slate-950/75 px-3.5 py-3 backdrop-blur-md sm:gap-3 sm:px-5">
         <div className="min-w-0">
-          <p className="mb-0.5 font-mono text-sm text-slate-500">
-            {wikiConfigured ? "todos/list.md" : "Local todo list"}
-          </p>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className="text-3xl font-semibold tracking-tight text-white">Todos</h2>
+          <div className="mb-0.5 flex items-center gap-2">
+            {wikiConfigured && onBackToWiki ? (
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 rounded-md border border-slate-700/80 bg-slate-900/80 px-2 py-0.5 text-xs font-medium text-slate-200 hover:bg-slate-800 md:hidden"
+                onClick={onBackToWiki}
+              >
+                ← Wiki
+              </button>
+            ) : null}
+            <p className="font-mono text-xs text-slate-500 sm:text-sm">
+              {wikiConfigured ? "todos/list.md" : "Local todo list"}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">Todos</h2>
             {todos ? (
-              <span className="rounded-full border border-slate-700/80 bg-slate-900/80 px-2.5 py-0.5 text-sm font-medium tabular-nums text-slate-300">
+              <span className="rounded-full border border-slate-700/80 bg-slate-900/80 px-2.5 py-0.5 text-xs font-medium tabular-nums text-slate-300 sm:text-sm">
                 {openTodos.length} open
               </span>
             ) : null}
             {overdueCount > 0 ? (
-              <span className="rounded-full border border-rose-700/70 bg-rose-950/60 px-2.5 py-0.5 text-sm font-medium tabular-nums text-rose-200">
+              <span className="rounded-full border border-rose-700/70 bg-rose-950/60 px-2.5 py-0.5 text-xs font-medium tabular-nums text-rose-200 sm:text-sm">
                 {overdueCount} overdue
               </span>
             ) : null}
           </div>
-          <p className="mt-1 text-base text-slate-400">
+          <p className="mt-1 hidden text-sm text-slate-400 sm:block sm:text-base">
             Added only when asked. Tap a box to complete, edit owner or due date, or delete.
           </p>
         </div>

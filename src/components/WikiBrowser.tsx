@@ -97,13 +97,13 @@ function toChatAttachment(name: string, summary: string, text: string): ChatAtta
 }
 
 const inputClass =
-  "w-full rounded-xl border border-slate-700/80 bg-slate-950/80 px-3.5 py-2.5 text-xl text-white outline-none placeholder:text-slate-500 focus:border-slate-500";
+  "w-full rounded-xl border border-slate-700/80 bg-slate-950/80 px-3.5 py-2.5 text-base text-white outline-none placeholder:text-slate-500 focus:border-slate-500 md:text-xl";
 const btn =
-  "rounded-md border border-slate-600/80 bg-slate-800/90 px-3.5 py-2 text-lg font-medium text-slate-100 hover:border-slate-500 hover:bg-slate-700 disabled:opacity-50";
+  "rounded-md border border-slate-600/80 bg-slate-800/90 px-3 py-2 text-sm font-medium text-slate-100 hover:border-slate-500 hover:bg-slate-700 disabled:opacity-50 md:px-3.5 md:text-lg";
 const primaryBtn =
-  "rounded-md bg-slate-100 px-3.5 py-2 text-lg font-semibold text-slate-900 hover:bg-white disabled:opacity-50";
+  "rounded-md bg-slate-100 px-3 py-2 text-sm font-semibold text-slate-900 hover:bg-white disabled:opacity-50 md:px-3.5 md:text-lg";
 const ghostBtn =
-  "rounded-md px-2.5 py-1.5 text-base font-medium text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-50";
+  "rounded-md px-2.5 py-1.5 text-sm font-medium text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-50 md:text-base";
 
 export function WikiBrowser({
   active,
@@ -112,15 +112,21 @@ export function WikiBrowser({
   focusPath,
   focusNonce,
   onAddToChat,
+  onSelectedChange,
+  onTodoCountsChange,
 }: {
   active: boolean;
   configured: boolean;
   refreshKey: number;
-  /** When set (with a changing focusNonce), open this wiki path. */
+  /** When set (with a changing focusNonce), open this wiki path (or "__index__" to return to list). */
   focusPath?: string | null;
   focusNonce?: number;
   /** Attach the current page or a section to the chat composer and switch to Chat. */
   onAddToChat?: (attachment: ChatAttachment) => void;
+  /** Notifies parent when the selected page/Todos state changes (for mobile nav highlighting). */
+  onSelectedChange?: (state: { path: string | null; showingTodos: boolean }) => void;
+  /** Bubbles todo badge counts up to AppShell's mobile bottom bar. */
+  onTodoCountsChange?: (counts: { open: number; overdue: number }) => void;
 }) {
   const [pages, setPages] = useState<WikiPageMeta[] | null>(null);
   const [categories, setCategories] = useState<WikiCategory[]>([]);
@@ -146,17 +152,25 @@ export function WikiBrowser({
   const selectedRef = useRef<string | null>(null);
   const lastFocusNonceRef = useRef<number | undefined>(undefined);
 
+  const updateTodoCounts = useCallback(
+    (counts: { open: number; overdue: number }) => {
+      setTodoCounts(counts);
+      onTodoCountsChange?.(counts);
+    },
+    [onTodoCountsChange],
+  );
+
   const loadTodoCounts = useCallback(async () => {
     try {
       const json = await wikiFetch<{ todos: FamilyTodo[] }>("/api/todos");
       const todayKey = localTodayKey();
       const open = (json.todos ?? []).filter((t) => !t.done);
       const overdue = open.filter((t) => getTodoDueStatus(t, todayKey) === "overdue").length;
-      setTodoCounts({ open: open.length, overdue });
+      updateTodoCounts({ open: open.length, overdue });
     } catch {
       // Non-fatal: the badge simply stays hidden if todos fail to load.
     }
-  }, []);
+  }, [updateTodoCounts]);
 
   const loadList = useCallback(async (fresh = false) => {
     try {
@@ -231,13 +245,37 @@ export function WikiBrowser({
     return () => window.clearTimeout(t);
   }, [active, configured, refreshKey, todoRawMode, loadList, loadTodoCounts, openPage]);
 
+  const clearSelectionToIndex = useCallback(() => {
+    selectedRef.current = null;
+    setSelected(null);
+    setPage(null);
+    setTodoRawMode(false);
+    setMode("view");
+    setError(null);
+    setConflict(false);
+    setNotice(null);
+  }, []);
+
   useEffect(() => {
     if (!active || !focusPath) return;
-    if (!configured && !isTodosPagePath(focusPath)) return;
     if (focusNonce !== undefined && lastFocusNonceRef.current === focusNonce) return;
     lastFocusNonceRef.current = focusNonce;
-    void openPage(focusPath);
-  }, [active, configured, focusPath, focusNonce, openPage]);
+    const t = window.setTimeout(() => {
+      if (focusPath === "__index__") {
+        clearSelectionToIndex();
+        return;
+      }
+      if (!configured && !isTodosPagePath(focusPath)) return;
+      void openPage(focusPath);
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [active, configured, focusPath, focusNonce, openPage, clearSelectionToIndex]);
+
+  useEffect(() => {
+    const showingTodos =
+      !configured || (mode !== "new" && isTodosPagePath(selected) && !todoRawMode);
+    onSelectedChange?.({ path: selected, showingTodos });
+  }, [configured, mode, selected, todoRawMode, onSelectedChange]);
 
   useEffect(() => {
     const q = query.trim();
@@ -412,7 +450,7 @@ export function WikiBrowser({
           <TodoListView
             wikiConfigured={false}
             refreshKey={refreshKey}
-            onTodosChanged={setTodoCounts}
+            onTodosChanged={updateTodoCounts}
           />
         </section>
       </div>
@@ -421,14 +459,19 @@ export function WikiBrowser({
 
   const showingInteractiveTodos =
     mode !== "new" && isTodosPagePath(selected) && !todoRawMode;
+  const hasMobileDetail = mode === "new" || Boolean(selected);
   const list: (WikiPageMeta & { snippet?: string })[] | null = results;
   const openLink = (href: string) => {
     if (page) void openPage(resolveWikiLink(page.path, href));
   };
 
   return (
-    <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 md:grid-cols-[20rem_minmax(0,1fr)] lg:grid-cols-[22rem_minmax(0,1fr)]">
-      <aside className="flex min-h-0 flex-col gap-3">
+    <div className="grid h-full min-h-0 flex-1 grid-cols-1 gap-3 md:grid-cols-[20rem_minmax(0,1fr)] md:gap-4 lg:grid-cols-[22rem_minmax(0,1fr)]">
+      <aside
+        className={`${
+          hasMobileDetail ? "hidden md:flex" : "flex"
+        } min-h-0 flex-col gap-3`}
+      >
         <div className="flex gap-2">
           <input
             className={inputClass}
@@ -476,7 +519,7 @@ export function WikiBrowser({
           ) : null}
         </button>
         <div
-          className="board-scrollbar max-h-64 min-h-0 flex-1 overflow-y-auto rounded-2xl border border-slate-800/80 bg-gradient-to-b from-slate-900/80 to-slate-950/40 p-2 md:max-h-none"
+          className="board-scrollbar min-h-0 flex-1 overflow-y-auto rounded-2xl border border-slate-800/80 bg-gradient-to-b from-slate-900/80 to-slate-950/40 p-2"
           aria-label="Wiki pages"
         >
           {!pages ? (
@@ -534,7 +577,11 @@ export function WikiBrowser({
         ) : null}
       </aside>
 
-      <section className="relative flex min-h-[20rem] min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-800/90 bg-[radial-gradient(120%_80%_at_10%_-10%,rgba(56,189,248,0.08),transparent_45%),linear-gradient(180deg,rgba(15,23,42,0.95),rgba(2,6,23,0.88))] shadow-[inset_0_1px_0_rgba(148,163,184,0.06)]">
+      <section
+        className={`${
+          hasMobileDetail ? "flex" : "hidden md:flex"
+        } relative min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-800/90 bg-[radial-gradient(120%_80%_at_10%_-10%,rgba(56,189,248,0.08),transparent_45%),linear-gradient(180deg,rgba(15,23,42,0.95),rgba(2,6,23,0.88))] shadow-[inset_0_1px_0_rgba(148,163,184,0.06)]`}
+      >
         {error ? (
           <div className="m-3 mb-0 flex items-center justify-between gap-2 rounded-xl border border-amber-800/60 bg-amber-950/40 px-3 py-2.5 text-base text-amber-100">
             <span>{error}</span>
@@ -559,7 +606,18 @@ export function WikiBrowser({
               void createPage();
             }}
           >
-            <h2 className="text-2xl font-semibold tracking-tight text-white">New page</h2>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 rounded-md border border-slate-700/80 bg-slate-900/80 px-2.5 py-1.5 text-sm font-medium text-slate-200 hover:bg-slate-800 md:hidden"
+                onClick={clearSelectionToIndex}
+              >
+                ← Wiki
+              </button>
+              <h2 className="text-xl font-semibold tracking-tight text-white sm:text-2xl">
+                New page
+              </h2>
+            </div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-[12rem_minmax(0,1fr)]">
               <label className="relative flex items-center gap-2">
                 <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2">
@@ -623,8 +681,9 @@ export function WikiBrowser({
             wikiConfigured={configured}
             refreshKey={refreshKey}
             ownerSuggestions={ownerSuggestions}
-            onTodosChanged={setTodoCounts}
+            onTodosChanged={updateTodoCounts}
             onOpenRawMarkdown={() => void openPage(TODOS_PAGE_PATH, { rawTodo: true })}
+            onBackToWiki={clearSelectionToIndex}
           />
         ) : !page ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-16 text-center">
@@ -650,13 +709,22 @@ export function WikiBrowser({
           <>
             <header className="sticky top-0 z-[1] flex flex-wrap items-start justify-between gap-3 border-b border-slate-800/80 bg-slate-950/70 px-4 py-3 backdrop-blur-md sm:px-5">
               <div className="min-w-0">
-                <p className="mb-0.5 flex items-center gap-1.5 truncate font-mono text-sm text-slate-500">
+                <div className="mb-1.5 flex items-center gap-2 md:hidden">
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-700/80 bg-slate-900/80 px-2.5 py-1 text-sm font-medium text-slate-200 hover:bg-slate-800"
+                    onClick={clearSelectionToIndex}
+                  >
+                    ← Wiki
+                  </button>
+                </div>
+                <p className="mb-0.5 flex items-center gap-1.5 truncate font-mono text-xs text-slate-500 sm:text-sm">
                   <WikiCategoryIcon id={page.category} className="h-4 w-4" />
                   <span className="truncate">{page.path}</span>
                 </p>
-                <h2 className="truncate text-3xl font-semibold tracking-tight text-white">{page.title}</h2>
+                <h2 className="truncate text-2xl font-semibold tracking-tight text-white sm:text-3xl">{page.title}</h2>
                 {page.summary ? (
-                  <p className="mt-1.5 max-w-2xl text-lg leading-relaxed text-slate-300">{page.summary}</p>
+                  <p className="mt-1.5 max-w-2xl text-base leading-relaxed text-slate-300 sm:text-lg">{page.summary}</p>
                 ) : null}
                 {page.tags.length ? (
                   <ul className="mt-2 flex flex-wrap gap-1.5">

@@ -1,7 +1,9 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { connection } from "next/server";
 import { Geist, Geist_Mono, Noto_Color_Emoji } from "next/font/google";
+import { PwaRegistrar } from "@/components/PwaManager";
 import { readBoardSettings } from "@/lib/board-settings-store";
+import { themeMetaColor } from "@/lib/mobile-nav";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -23,9 +25,42 @@ const notoEmoji = Noto_Color_Emoji({
 });
 
 export const metadata: Metadata = {
-  title: "Family board",
-  description: "Calendar, weather, and Hue lights for your home display.",
+  title: "FamilyBoard",
+  applicationName: "FamilyBoard",
+  description:
+    "Family calendar, smart home controls, shared todos, wiki, and assistant.",
+  manifest: "/manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "FamilyBoard",
+  },
+  formatDetection: {
+    telephone: false,
+  },
+  icons: {
+    icon: [
+      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: [
+      { url: "/icons/apple-touch-icon.png", sizes: "180x180", type: "image/png" },
+    ],
+  },
 };
+
+export async function generateViewport(): Promise<Viewport> {
+  await connection();
+  const { theme } = await readBoardSettings();
+  return {
+    width: "device-width",
+    initialScale: 1,
+    viewportFit: "cover",
+    interactiveWidget: "resizes-content",
+    colorScheme: "dark",
+    themeColor: themeMetaColor(theme),
+  };
+}
 
 export default async function RootLayout({
   children,
@@ -40,7 +75,10 @@ export default async function RootLayout({
       data-theme={theme}
       className={`${geistSans.variable} ${geistMono.variable} ${notoEmoji.variable} h-full antialiased`}
     >
-      <body className="flex min-h-dvh flex-col">{children}</body>
+      <body className="flex min-h-dvh flex-col bg-slate-950 text-slate-100">
+        <PwaRegistrar />
+        {children}
+      </body>
     </html>
   );
 }
