@@ -44,7 +44,7 @@ export function UnlockForm() {
   }
 
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-slate-950 p-4 text-slate-100">
+    <main className="pt-safe pb-safe flex min-h-dvh items-center justify-center bg-slate-950 p-4 text-slate-100">
       <form
         onSubmit={onSubmit}
         className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900/90 p-6 shadow-xl"
@@ -61,15 +61,16 @@ export function UnlockForm() {
             id="code"
             type={showCode ? "text" : "password"}
             autoComplete="current-password"
+            enterKeyHint="go"
             spellCheck={false}
-            className="min-w-0 flex-1 rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-slate-100 outline-none ring-cyan-500 transition focus:ring-2"
+            className="min-w-0 flex-1 rounded-lg border border-slate-600 bg-slate-950 px-3 py-2.5 text-base text-slate-100 outline-none ring-cyan-500 transition focus:ring-2"
             value={code}
             onChange={(event) => setCode(event.target.value)}
             required
           />
           <button
             type="button"
-            className="shrink-0 rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm font-medium text-slate-200 transition hover:bg-slate-700"
+            className="shrink-0 rounded-lg border border-slate-600 bg-slate-800 px-3.5 py-2.5 text-sm font-medium text-slate-200 transition hover:bg-slate-700"
             aria-pressed={showCode}
             aria-label={showCode ? "Hide access code" : "Show access code"}
             onClick={() => setShowCode((v) => !v)}
@@ -81,7 +82,7 @@ export function UnlockForm() {
         <button
           type="submit"
           disabled={isSubmitting}
-          className="mt-5 w-full rounded-lg bg-cyan-600 px-4 py-2 font-medium text-white transition hover:bg-cyan-500 disabled:cursor-not-allowed disabled:opacity-70"
+          className="mt-5 w-full rounded-lg bg-cyan-600 px-4 py-3 text-base font-medium text-white transition hover:bg-cyan-500 disabled:cursor-not-allowed disabled:opacity-70"
         >
           {isSubmitting ? "Unlocking..." : "Unlock"}
         </button>

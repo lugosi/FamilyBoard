@@ -5,6 +5,7 @@ import type {
   BoardSettings,
   BoardThemeId,
 } from "@/lib/board-settings";
+import { themeMetaColor } from "@/lib/mobile-nav";
 
 export type BoardSettingsSnapshot = {
   settings: BoardSettings;
@@ -51,7 +52,11 @@ export function useBoardSettings() {
 
   const theme = snapshot?.settings.theme;
   useEffect(() => {
-    if (theme) document.documentElement.dataset.theme = theme;
+    if (!theme) return;
+    document.documentElement.dataset.theme = theme;
+    const color = themeMetaColor(theme);
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (meta) meta.content = color;
   }, [theme]);
 
   const update = useCallback(
