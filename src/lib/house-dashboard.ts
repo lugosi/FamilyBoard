@@ -1,7 +1,12 @@
 import { fetchCatlinkSnapshot, getCatlinkConfig } from "./catlink";
 import { getDefaultTimeZone } from "./google";
 import type { HousePanel, HouseQuickAction } from "./house-dashboard-format";
-import { isHueConfigured, listHueAreas, type HueArea } from "./hue";
+import {
+  formatHueError,
+  isHueConfigured,
+  listHueAreas,
+  type HueArea,
+} from "./hue";
 import { fetchPetlibroSnapshot, getPetlibroConfig } from "./petlibro";
 import { readSpotifyTokens, requireSpotifyOAuthEnv, spotifyApiFetch } from "./spotify";
 import { fetchOpenMeteo } from "./weather";
@@ -41,7 +46,7 @@ async function loadHue(): Promise<{ linked: boolean; areas: HueArea[]; error?: s
   try {
     return { linked: true, areas: await listHueAreas() };
   } catch (e) {
-    return { linked: true, areas: [], error: e instanceof Error ? e.message : String(e) };
+    return { linked: true, areas: [], error: formatHueError(e) };
   }
 }
 

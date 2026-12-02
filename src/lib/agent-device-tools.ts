@@ -3,7 +3,12 @@ import { executeCatlinkAction, getCatlinkConfig, type CatlinkAction } from "./ca
 import { getBackgroundGoogleRedirectUri } from "./app-url";
 import { fetchHouseDashboard, formatHouseDashboardText } from "./house-dashboard";
 import { getNestProjectId, readGoogleTokens, requireGoogleOAuthEnv } from "./google";
-import { controlHueArea, isHueConfigured, listHueAreas } from "./hue";
+import {
+  controlHueArea,
+  formatHueError,
+  isHueConfigured,
+  listHueAreas,
+} from "./hue";
 import {
   changeNestThermostat,
   fetchNestSdmState,
@@ -106,18 +111,22 @@ export function buildDeviceTools(ready: {
           parameters: { type: "object", properties: {} },
         },
         async run() {
-          const areas = await listHueAreas();
-          return {
-            response: { areas },
-            label: `Listed ${areas.length} Hue room(s)`,
-          };
+          try {
+            const areas = await listHueAreas();
+            return {
+              response: { areas },
+              label: `Listed ${areas.length} Hue room(s)`,
+            };
+          } catch (e) {
+            throw new Error(formatHueError(e));
+          }
         },
       },
       {
         declaration: {
           name: "control_lights",
           description:
-            "Turn a Hue room/zone on or off, set its brightness as a percent (0-100; 0 turns it off), or set a theme (bright, relax, focus, nightlight). Match the room name from list_lights (e.g. Living room). For \"dim the living room to 40%\" pass brightness 40. If no level is given for \"dim\", ask which level.",
+            "Turn a Hue room/zone on or off, set its brightness as a percent (0-100; 0 turns it off), or set a theme (bright, relax, focus, nightlight). Match the room name from list_lights (e.g. Living room). For \"dim the living room to 40%\" pass brightness 40. If no level is given for \"dim\", ask which level. If the bridge is unreachable after a power outage, tell the family to tap Find bridge on the Hue widget (re-pair with the link button only if unauthorized).",
           parameters: {
             type: "object",
             properties: {
@@ -144,27 +153,31 @@ export function buildDeviceTools(ready: {
           },
         },
         async run(args) {
-          const result = await controlHueArea({
-            area: str(args.area) ?? "",
-            on: bool(args.on),
-            theme: str(args.theme),
-            brightness: args.brightness,
-          });
-          const bri = result.brightness;
-          const what = result.theme
-            ? `${result.theme}${bri !== undefined ? ` ${bri}%` : ""} in ${result.area.name}`
-            : bri !== undefined && bri > 0
-              ? `${bri}% · ${result.area.name}`
-              : `${result.on ? "On" : "Off"} · ${result.area.name}`;
-          return {
-            response: {
-              area: result.area.name,
-              on: result.on,
-              theme: result.theme ?? null,
-              brightnessPercent: result.brightness ?? null,
-            },
-            label: what,
-          };
+          try {
+            const result = await controlHueArea({
+              area: str(args.area) ?? "",
+              on: bool(args.on),
+              theme: str(args.theme),
+              brightness: args.brightness,
+            });
+            const bri = result.brightness;
+            const what = result.theme
+              ? `${result.theme}${bri !== undefined ? ` ${bri}%` : ""} in ${result.area.name}`
+              : bri !== undefined && bri > 0
+                ? `${bri}% · ${result.area.name}`
+                : `${result.on ? "On" : "Off"} · ${result.area.name}`;
+            return {
+              response: {
+                area: result.area.name,
+                on: result.on,
+                theme: result.theme ?? null,
+                brightnessPercent: result.brightness ?? null,
+              },
+              label: what,
+            };
+          } catch (e) {
+            throw new Error(formatHueError(e));
+          }
         },
       },
     );

@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import {
   controlHueArea,
-  getHueBridgeIp,
+  formatHueError,
+  HueError,
+  isHueConfigured,
   listHueAreas,
-  readHueUsername,
 } from "@/lib/hue";
 import { buildHueActionPlan } from "@/lib/hue-action";
 
@@ -12,9 +13,7 @@ export async function PATCH(
   ctx: { params: Promise<{ id: string }> },
 ) {
   const { id } = await ctx.params;
-  const bridgeIp = getHueBridgeIp();
-  const username = await readHueUsername();
-  if (!bridgeIp || !username) {
+  if (!(await isHueConfigured())) {
     return NextResponse.json({ error: "Hue not configured" }, { status: 501 });
   }
 
@@ -49,7 +48,15 @@ export async function PATCH(
     });
     return NextResponse.json({ ok: true, ...result });
   } catch (e) {
-    const message = e instanceof Error ? e.message : "hue_error";
+    const message = formatHueError(e);
+    if (e instanceof HueError) {
+      const status =
+        e.code === "not_configured" ? 501 : e.code === "unauthorized" ? 401 : 502;
+      return NextResponse.json(
+        { error: message, code: e.code, hint: e.hint },
+        { status },
+      );
+    }
     return NextResponse.json({ error: message }, { status: 502 });
   }
 }
