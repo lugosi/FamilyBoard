@@ -5,9 +5,15 @@ import {
 } from "@/lib/presence";
 
 export async function GET() {
-  const { people, wikiConfigured, awayAfterMs } =
+  const { people, wikiConfigured, membersPageFound, membersPath, awayAfterMs } =
     await getPresenceDeviceMappings();
-  return NextResponse.json({ people, wikiConfigured, awayAfterMs });
+  return NextResponse.json({
+    people,
+    wikiConfigured,
+    membersPageFound,
+    membersPath,
+    awayAfterMs,
+  });
 }
 
 export async function PUT(request: Request) {
@@ -21,9 +27,12 @@ export async function PUT(request: Request) {
   if (!result.ok) {
     return NextResponse.json({ error: result.error }, { status: result.status });
   }
+  const next = await getPresenceDeviceMappings();
   return NextResponse.json({
     people: result.people,
     awayAfterMs: result.awayAfterMs,
-    wikiConfigured: true,
+    wikiConfigured: next.wikiConfigured,
+    membersPageFound: next.membersPageFound,
+    membersPath: next.membersPath,
   });
 }

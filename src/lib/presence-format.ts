@@ -42,7 +42,7 @@ export function isValidIpv4(value: string): boolean {
   return IPV4.test(value.trim());
 }
 
-/** Freeform presence rows live under `local/<slug>` (not wiki pages). */
+/** Freeform / members.md rows live under `local/<slug>` or `members/<slug>`. */
 export function localPersonPathFromName(name: string): string | null {
   const slug = name
     .trim()
@@ -54,23 +54,26 @@ export function localPersonPathFromName(name: string): string | null {
   return `local/${slug}`;
 }
 
+function normalizeSlugPath(prefix: "local" | "members", path: string): string | null {
+  const rest = path
+    .slice(prefix.length + 1)
+    .replace(/\.md$/i, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (!rest || rest.includes("/")) return null;
+  return `${prefix}/${rest}`;
+}
+
 export function normalizePersonPath(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   let path = raw.trim().replace(/^\/+/, "").replace(/\\/g, "/");
   if (!path) return null;
   if (path.includes("..") || path.includes("//")) return null;
 
-  // Freeform Settings rows (not in the wiki).
-  if (path.toLowerCase().startsWith("local/")) {
-    const rest = path
-      .slice("local/".length)
-      .replace(/\.md$/i, "")
-      .toLowerCase()
-      .replace(/[^a-z0-9-]+/g, "-")
-      .replace(/^-+|-+$/g, "");
-    if (!rest || rest.includes("/")) return null;
-    return `local/${rest}`;
-  }
+  const lower = path.toLowerCase();
+  if (lower.startsWith("local/")) return normalizeSlugPath("local", path);
+  if (lower.startsWith("members/")) return normalizeSlugPath("members", path);
 
   if (!path.toLowerCase().endsWith(".md")) path = `${path}.md`;
   if (!path.toLowerCase().startsWith("people/")) {
@@ -95,6 +98,7 @@ export function displayNameFromPersonPath(personPath: string, fallback?: string)
   return personPath
     .replace(/^people\//i, "")
     .replace(/^local\//i, "")
+    .replace(/^members\//i, "")
     .replace(/\.md$/i, "")
     .replace(/[-_]+/g, " ")
     .replace(/\b\w/g, (c) => c.toUpperCase());
@@ -126,7 +130,15 @@ export function mergePresencePeople(
     if (!path) continue;
     const key = path.toLowerCase();
     seen.add(key);
-    const storedRow = storedByPath.get(key);
+    const slug = path.includes("/") ? path.slice(path.indexOf("/") + 1) : path;
+    const storedRow =
+      storedByPath.get(key) ||
+      storedByPath.get(`local/${slug}`) ||
+      storedByPath.get(`members/${slug}`);
+    if (storedRow) {
+      seen.add(`local/${slug}`);
+      seen.add(`members/${slug}`);
+    }
     out.push({
       personPath: path,
       name: p.name.trim() || storedRow?.name || displayNameFromPersonPath(path),
@@ -134,17 +146,9 @@ export function mergePresencePeople(
     });
   }
 
-  for (const [key, storedRow] of storedByPath) {
-    if (seen.has(key)) continue;
-    // Keep previously saved freeform / opted-in rows even if wiki filter dropped them.
-    const path = normalizePersonPath(key) ?? normalizePersonPath(`local/${key}`);
-    if (!path) continue;
-    out.push({
-      personPath: path,
-      name: storedRow.name || displayNameFromPersonPath(path),
-      ip: storedRow.ip,
-    });
-  }
+  // Do not keep orphan freeform rows once members.md is the source of truth.
+  // (IPs for current members are remapped above via local/members slug alias.)
+
 
   out.sort((a, b) => a.name.localeCompare(b.name));
   return out;
@@ -252,6 +256,14 @@ export function applyPresenceReport(args: {
   const priorByPath = new Map(
     args.priorPeople.map((p) => [p.personPath.toLowerCase(), p] as const),
   );
+  const priorBySlug = new Map(
+    args.priorPeople.map((p) => {
+      const path = p.personPath.toLowerCase();
+      const slash = path.lastIndexOf("/");
+      const slug = slash >= 0 ? path.slice(slash + 1).replace(/\.md$/, "") : path;
+      return [slug, p] as const;
+    }),
+  );
 
   const byIp = new Map<string, PresenceReportSighting>();
   const byPath = new Map<string, PresenceReportSighting>();
@@ -263,7 +275,13 @@ export function applyPresenceReport(args: {
   }
 
   const people: PresencePersonState[] = tracked.map((d) => {
-    const prior = priorByPath.get(d.personPath.toLowerCase());
+    const slash = d.personPath.lastIndexOf("/");
+    const slug =
+      slash >= 0
+        ? d.personPath.slice(slash + 1).replace(/\.md$/i, "").toLowerCase()
+        : d.personPath.toLowerCase();
+    const prior =
+      priorByPath.get(d.personPath.toLowerCase()) || priorBySlug.get(slug);
     const sighting = (d.ip && byIp.get(d.ip)) || byPath.get(d.personPath.toLowerCase());
     let lastSeenAt = prior?.lastSeenAt ?? null;
 

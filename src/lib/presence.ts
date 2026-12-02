@@ -15,8 +15,11 @@ import {
   writePresenceState,
   writeStoredPresenceDevices,
 } from "./presence-store";
-import { isPresenceEligibleWikiPerson } from "./presence-eligible";
-import { isWikilmGithubConfigured, loadWikiPages } from "./wikilm-github";
+import {
+  parsePresenceMembersMarkdown,
+  PRESENCE_MEMBERS_WIKI_PATH,
+} from "./presence-members-format";
+import { isWikilmGithubConfigured, readWikiPage } from "./wikilm-github";
 
 export {
   DEFAULT_AWAY_AFTER_MS,
@@ -24,7 +27,7 @@ export {
   type PresenceDeviceMapping,
   type PresenceSnapshot,
 };
-export { isPresenceEligibleWikiPerson } from "./presence-eligible";
+export { PRESENCE_MEMBERS_WIKI_PATH } from "./presence-members-format";
 
 export function getPresenceReportToken(): string | null {
   return process.env.PRESENCE_REPORT_TOKEN?.trim() || null;
@@ -41,37 +44,31 @@ export function presenceReportAuthorized(request: Request): boolean {
   return header === expected;
 }
 
-export async function listWikiPresencePeople(): Promise<
-  { path: string; name: string }[]
-> {
-  if (!isWikilmGithubConfigured()) return [];
+/** Family members from wiki `people/members.md` (not every people/* topic page). */
+export async function listWikiPresencePeople(): Promise<{
+  people: { path: string; name: string }[];
+  membersPageFound: boolean;
+}> {
+  if (!isWikilmGithubConfigured()) {
+    return { people: [], membersPageFound: false };
+  }
   try {
-    const pages = await loadWikiPages();
-    const out: { path: string; name: string }[] = [];
-    for (const page of pages) {
-      if (!page.path.toLowerCase().startsWith("people/")) continue;
-      if (!page.path.toLowerCase().endsWith(".md")) continue;
-      // Skip nested topic pages under people/ (only top-level person files).
-      const rest = page.path.slice("people/".length);
-      if (rest.includes("/")) continue;
-      if (!isPresenceEligibleWikiPerson(page.content)) continue;
-      out.push({
-        path: page.path,
-        name:
-          page.title ||
-          page.path.replace(/^people\//i, "").replace(/\.md$/i, ""),
-      });
-    }
-    out.sort((a, b) => a.name.localeCompare(b.name));
-    return out;
+    const page = await readWikiPage(PRESENCE_MEMBERS_WIKI_PATH);
+    const people = parsePresenceMembersMarkdown(page.content).map((m) => ({
+      path: m.personPath,
+      name: m.name,
+    }));
+    return { people, membersPageFound: true };
   } catch {
-    return [];
+    return { people: [], membersPageFound: false };
   }
 }
 
 export async function getPresenceDeviceMappings(): Promise<{
   people: PresenceDeviceMapping[];
   wikiConfigured: boolean;
+  membersPageFound: boolean;
+  membersPath: string;
   awayAfterMs: number;
 }> {
   const wikiConfigured = isWikilmGithubConfigured();
@@ -80,8 +77,10 @@ export async function getPresenceDeviceMappings(): Promise<{
     readStoredPresenceDevices(),
   ]);
   return {
-    people: mergePresencePeople(wiki, stored.devices),
+    people: mergePresencePeople(wiki.people, stored.devices),
     wikiConfigured,
+    membersPageFound: wiki.membersPageFound,
+    membersPath: PRESENCE_MEMBERS_WIKI_PATH,
     awayAfterMs: stored.awayAfterMs ?? DEFAULT_AWAY_AFTER_MS,
   };
 }

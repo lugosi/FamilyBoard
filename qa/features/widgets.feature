@@ -21,7 +21,7 @@ Feature: Right-column widgets
   Scenario: Settings widget configures model, night mode, theme, and who's-home IPs
     Then the "Settings" widget is present (collapsed by default)
     And GET "/api/settings" returns settings, geminiModels, and themes
-    And GET "/api/presence/devices" returns people mappings (wiki people → IP or null)
+    And GET "/api/presence/devices" returns people from people/members.md with IP or null
     And choosing a theme sets html[data-theme] and persists across reload
     And turning Night mode off removes the greyscale filter at night
 

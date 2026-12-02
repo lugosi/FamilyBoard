@@ -11,52 +11,14 @@ import {
   normalizePersonPath,
   normalizePresenceDevicesPut,
 } from "../src/lib/presence-format.ts";
-import {
-  extractSlackUserIdFromPage,
-  parseFrontmatter,
-} from "../src/lib/wiki-format.ts";
-
-/** Mirrors src/lib/presence-eligible.ts for node --test (no extensionless imports). */
-function isPresenceEligibleWikiPerson(content) {
-  if (extractSlackUserIdFromPage(content)) return true;
-  const parsed = parseFrontmatter(content);
-  const tags = parsed.meta.tags ?? [];
-  if (
-    tags.some((t) =>
-      ["person", "member", "family-member", "presence"].includes(t),
-    )
-  ) {
-    return true;
-  }
-  return /^---[\s\S]*?\npresence:\s*(?:true|yes|1|on)\s*(?:\n|$)/im.test(content);
-}
-
-test("normalizePersonPath accepts people and local paths", () => {
+test("normalizePersonPath accepts people, local, and members paths", () => {
   assert.equal(normalizePersonPath("people/caroline.md"), "people/caroline.md");
   assert.equal(normalizePersonPath("Caroline"), "people/Caroline.md");
   assert.equal(normalizePersonPath("local/caroline"), "local/caroline");
+  assert.equal(normalizePersonPath("members/hugo"), "members/hugo");
   assert.equal(localPersonPathFromName("Hugo"), "local/hugo");
   assert.equal(normalizePersonPath("../evil"), null);
   assert.equal(normalizePersonPath("people/a/b.md"), null);
-});
-
-test("isPresenceEligibleWikiPerson requires slack or presence opt-in", () => {
-  assert.equal(
-    isPresenceEligibleWikiPerson("---\ntitle: Bounty (Cat)\n---\n# Cat\n"),
-    false,
-  );
-  assert.equal(
-    isPresenceEligibleWikiPerson("---\ntitle: Family Members\n---\n"),
-    false,
-  );
-  assert.equal(
-    isPresenceEligibleWikiPerson("---\ntitle: Caroline\nslack: U012ABCDEF\n---\n"),
-    true,
-  );
-  assert.equal(
-    isPresenceEligibleWikiPerson("---\ntitle: Hugo\npresence: true\n---\n"),
-    true,
-  );
 });
 
 test("normalizeIp and isValidIpv4", () => {
@@ -87,20 +49,21 @@ test("normalizePresenceDevicesPut rejects duplicate IPs", () => {
   assert.equal(good.ok && good.devices.length, 2);
 });
 
-test("mergePresencePeople overlays stored IPs and keeps freeform rows", () => {
+test("mergePresencePeople overlays stored IPs and aliases local→members slugs", () => {
   const people = mergePresencePeople(
     [
-      { path: "people/maya.md", name: "Maya" },
-      { path: "people/caroline.md", name: "Caroline" },
+      { path: "members/caro", name: "Caro" },
+      { path: "members/hugo", name: "Hugo" },
     ],
     [
-      { personPath: "people/caroline.md", ip: "192.168.1.51", name: "Caroline" },
+      { personPath: "members/caro", ip: "192.168.1.51", name: "Caro" },
       { personPath: "local/hugo", ip: "192.168.1.52", name: "Hugo" },
     ],
   );
-  assert.equal(people.find((p) => p.name === "Caroline")?.ip, "192.168.1.51");
-  assert.equal(people.find((p) => p.name === "Maya")?.ip, null);
-  assert.equal(people.find((p) => p.name === "Hugo")?.personPath, "local/hugo");
+  assert.equal(people.find((p) => p.name === "Caro")?.ip, "192.168.1.51");
+  assert.equal(people.find((p) => p.name === "Hugo")?.ip, "192.168.1.52");
+  assert.equal(people.find((p) => p.name === "Hugo")?.personPath, "members/hugo");
+  assert.equal(people.length, 2);
 });
 
 test("applyPresenceReport uses away hysteresis", () => {
