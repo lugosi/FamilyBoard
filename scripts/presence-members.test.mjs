@@ -1,0 +1,59 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  memberPersonPathFromName,
+  parsePresenceMembersMarkdown,
+  PRESENCE_MEMBERS_WIKI_PATH,
+} from "../src/lib/presence-members-format.ts";
+
+const SAMPLE = `---
+updated: 2026-11-23
+---
+
+# Family Members
+
+## Template
+
+When adding a new family member, use this template:
+
+\`\`\`
+## [Name]
+- **Born**: [Date]
+- **Location**: [Current location]
+- **Notable Info**: [Brief description]
+\`\`\`
+
+---
+
+*Add family members below this line*
+
+## Hugo & Caro (Parents)
+
+- **Hugo**: Parent (Slack: @lugosi)
+- **Caro**: Parent (Slack: @Caro)
+
+## Elliott & Rose (Kids)
+
+- **Elliott**: Kid (Slack: @LstSalmonMan)
+- **Rose**: Kid (Slack: @Rose)
+
+## Bounty (Cat)
+
+- **Born**: August 15, 2024 (8/15/2024)
+- **Notable Info**: Family cat — see [Bounty (Cat)](people/bounty-cat.md) for care notes and devices.
+`;
+
+test("PRESENCE_MEMBERS_WIKI_PATH is people/members.md", () => {
+  assert.equal(PRESENCE_MEMBERS_WIKI_PATH, "people/members.md");
+  assert.equal(memberPersonPathFromName("Caro"), "members/caro");
+});
+
+test("parsePresenceMembersMarkdown reads people and skips cat fields", () => {
+  const people = parsePresenceMembersMarkdown(SAMPLE);
+  assert.deepEqual(
+    people.map((p) => p.name),
+    ["Hugo", "Caro", "Elliott", "Rose"],
+  );
+  assert.equal(people[0].personPath, "members/hugo");
+  assert.ok(!people.some((p) => /bounty|born|notable/i.test(p.name)));
+});
