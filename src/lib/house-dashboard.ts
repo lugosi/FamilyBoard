@@ -9,6 +9,11 @@ import {
 } from "./hue";
 import { fetchPetlibroSnapshot, getPetlibroConfig } from "./petlibro";
 import { readSpotifyTokens, requireSpotifyOAuthEnv, spotifyApiFetch } from "./spotify";
+import {
+  fetchPresenceSnapshot,
+  formatPresenceSummary,
+  presenceConfigured,
+} from "./presence";
 import { fetchOpenMeteo } from "./weather";
 
 export type { HousePanel, HouseQuickAction } from "./house-dashboard-format";
@@ -25,6 +30,7 @@ export type HouseDashboard = {
     catlink: boolean;
     petlibro: boolean;
     weather: boolean;
+    presence: boolean;
   };
 };
 
@@ -159,16 +165,48 @@ export async function fetchHouseDashboard(): Promise<HouseDashboard> {
     minute: "2-digit",
   }).format(new Date());
 
-  const [hue, catlink, petlibro, spotify, weather] = await Promise.all([
+  const [hue, catlink, petlibro, spotify, weather, presence] = await Promise.all([
     loadHue(),
     loadCatlink(),
     loadPetlibro(),
     loadSpotify(),
     loadWeather(),
+    (async () => {
+      const linked = await presenceConfigured();
+      if (!linked) return { linked: false as const };
+      try {
+        const snapshot = await fetchPresenceSnapshot();
+        return { linked: true as const, snapshot };
+      } catch (e) {
+        return {
+          linked: true as const,
+          error: e instanceof Error ? e.message : String(e),
+        };
+      }
+    })(),
   ]);
 
   const panels: HousePanel[] = [];
   const quickActions: HouseQuickAction[] = [];
+
+  if (presence.linked) {
+    if ("error" in presence && presence.error) {
+      panels.push({
+        id: "presence",
+        title: "Who's home",
+        status: `Unavailable · ${presence.error}`,
+      });
+    } else if ("snapshot" in presence && presence.snapshot) {
+      panels.push({
+        id: "presence",
+        title: "Who's home",
+        status: formatPresenceSummary(presence.snapshot),
+        detail: presence.snapshot.updatedAt
+          ? `Updated ${presence.snapshot.updatedAt}`
+          : undefined,
+      });
+    }
+  }
 
   if (weather.linked && weather.summary) {
     panels.push({ id: "weather", title: "Outside", status: weather.summary });
@@ -304,7 +342,7 @@ export async function fetchHouseDashboard(): Promise<HouseDashboard> {
       id: "empty",
       title: "House",
       status:
-        "No linked devices yet — connect Hue, CatLink, Petlibro, or Spotify on the Board.",
+        "No linked devices yet — connect Hue, CatLink, Petlibro, or Spotify, or map phones in Settings → Who's home.",
     });
   }
 
@@ -327,6 +365,7 @@ export async function fetchHouseDashboard(): Promise<HouseDashboard> {
       catlink: catlink.linked,
       petlibro: petlibro.linked,
       weather: weather.linked,
+      presence: presence.linked,
     },
   };
 }

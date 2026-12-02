@@ -12,6 +12,8 @@ function isPublicPath(pathname: string): boolean {
     pathname === "/api/auth/spotify/callback" ||
     pathname === "/api/auth/strava/callback" ||
     pathname === "/api/auth/nest/pcm/callback" ||
+    // TrueNAS presence sidecar posts here with PRESENCE_REPORT_TOKEN (validated in-route).
+    pathname === "/api/presence/report" ||
     pathname.startsWith("/_next/") ||
     isPwaPublicPath(pathname) ||
     pathname === "/favicon.ico" ||

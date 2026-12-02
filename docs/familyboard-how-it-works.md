@@ -30,12 +30,13 @@ An optional unlock code can protect it if it is reachable from the internet (PWA
 | **Calendar** | Main area. Google Calendar, weeks start Monday, shows 3 weeks by default and moves forward on its own. Shows daily weather icons. |
 | **Clock** | Time. The board turns greyscale on the night-mode schedule in Settings. The default is 10pm or sunset, whichever is later, until 7am or sunrise, whichever is earlier. |
 | **Weather** | Now, high/low, rain chance, and morning / afternoon / night summary. Free Open-Meteo data, no account. |
+| **Who's home** | Family members mapped to reserved phone IPs in Settings; a TrueNAS sidecar probes Wi‑Fi and posts presence. Shows Home / Away (with a short away delay so sleeping phones do not flicker). |
 | **Indoor (Nest)** | Thermostat readings with indoor temperature and humidity charts, and controls. Uses Google Nest. Needs a one-time Google Device Access setup. |
 | **Hue** | Philips Hue lights on the home network. Scenes: bright, relax, focus, nightlight. Remembers the bridge IP and rediscovers it after a power outage (Find bridge); press the bridge link button only when pairing is needed again. |
 | **Spotify** | Now playing, devices, play/pause/skip/volume, and a built-in web player. Needs Spotify Premium. |
 | **Catlink** | Litter box: Clean, Refill, Change bag, Reset; cat weight, pee and poop counts today; red blinking alert when the waste bin is full. |
 | **Petlibro** | Cat feeder and water fountain: portions eaten, water drunk, food and water level. Feeds long-term diet history. |
-| **Settings** | Pick the AI model, colour theme, night mode (on/off, plus when greyscale starts and ends), and install the app on your phone. Reorder or hide widgets from Arrange. |
+| **Settings** | Pick the AI model, colour theme, night mode (on/off, plus when greyscale starts and ends), map wiki people to phone IPs for Who's home (or None), and install the app on your phone. Reorder or hide widgets from Arrange. |
 
 Widgets can be collapsed, reordered, hidden, or expanded to full size.
 
@@ -70,7 +71,7 @@ Built-in rules: only state facts from tool results, attached files or wiki pages
 | To-dos | list (filter by owner), add, update, complete, delete — with **owner** and structured **due date** (`YYYY-MM-DD`). Only added or deleted when explicitly asked; shopping items can carry a link (suggests an Amazon search link if none given) | always; stored in the wiki at `todos/list.md` when the wiki is on (interactive checklist in the Wiki tab) |
 | Wiki | search, read, create page, edit a section, rewrite page, move, delete, save as a reusable skill | wiki configured |
 | Web | `search_web` (Google Search through Gemini) and `fetch_url` (read any public page, calendar feed or PDF, safely) | always |
-| House | "house dashboard" overview: lights, climate, litter, feeders, music, with tappable follow-up actions | devices linked |
+| House | "house dashboard" overview: who's home, lights, climate, litter, feeders, music, with tappable follow-up actions | devices linked / presence mapped |
 | Lights | list lights, control lights by room | Hue paired |
 | Music | Spotify: play/pause/next, play an album, play a mood (searches playlists) | Spotify linked, needs an active speaker |
 | Litter box | Catlink: clean, refill, change bag, reset | Catlink linked |
@@ -145,6 +146,7 @@ When you upload a photo, the assistant reads it once and stores only the **text 
 - **Slack-first scheduling**: Slack DMs need people to have messaged the bot (or have a Slack ID on a `people/` page).
 - **Reading chats**: web conversations are not searchable by the assistant, and are not in the wiki.
 - **One day of a repeating event**: the board and the assistant can create a series. Changing or deleting a single day does not change the rest of the series.
+- **Who's home needs a sidecar**: phone IPs are mapped in Settings, but a TrueNAS companion process must probe the LAN (`docs/presence-wifi.md`). Sleeping phones and Private Wi‑Fi Address can look "away" until the debounce window or the reservation is fixed. Not room-level presence.
 
 ## 4. Idea starters
 
@@ -175,7 +177,7 @@ Each line: the idea, then **Builds on** (what exists) and **Needs** (what to bui
 
 10. **Scenes by voice or message**: "movie night" dims lights, pauses the thermostat change, starts a playlist. **Builds on:** Hue, Spotify and Nest tools. **Needs:** an agent tool for Nest control (the board has it, the assistant does not yet) and a named-scene definition.
 11. **Maintenance reminders**: filter changes, smoke-alarm batteries, warranty expiry. **Builds on:** `house/` pages, scheduler, calendar. **Needs:** dates stored in a consistent page format and a monthly check.
-12. **Away and bedtime mode**: one request that turns off lights, lowers the thermostat, and reports anything open. **Builds on:** house dashboard, Hue. **Needs:** Nest control as a tool; a short checklist skill.
+12. **Away and bedtime mode**: one request that turns off lights, lowers the thermostat, and reports anything open. **Builds on:** house dashboard (including who's-home), Hue. **Needs:** Nest control as a tool; a short checklist skill; optional auto-trigger when the house goes empty.
 
 ### Travel
 
