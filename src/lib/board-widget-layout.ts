@@ -3,6 +3,7 @@
 export const BOARD_WIDGET_KEYS = [
   "clock",
   "weather",
+  "presence",
   "catlink",
   "petlibro",
   "spotify",
@@ -19,6 +20,7 @@ export const BOARD_WIDGET_META: Record<
 > = {
   clock: { title: "Clock", short: "Time" },
   weather: { title: "Weather", short: "Wx" },
+  presence: { title: "Who's home", short: "Home" },
   catlink: { title: "Catlink", short: "Litter" },
   petlibro: { title: "Petlibro", short: "Diet" },
   spotify: { title: "Spotify", short: "Music" },

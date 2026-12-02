@@ -18,11 +18,16 @@ Feature: Right-column widgets
     And expanding shows every widget in a multi-column scrolling layout
     And the same control collapses back to the board column
 
-  Scenario: Settings widget configures model, night mode, and theme
+  Scenario: Settings widget configures model, night mode, theme, and who's-home IPs
     Then the "Settings" widget is present (collapsed by default)
     And GET "/api/settings" returns settings, geminiModels, and themes
+    And GET "/api/presence/devices" returns people mappings (wiki people → IP or null)
     And choosing a theme sets html[data-theme] and persists across reload
     And turning Night mode off removes the greyscale filter at night
+
+  Scenario: Who's home widget renders
+    Then the "Who's home" widget section is present
+    And GET "/api/presence" returns configured, people, homeCount
 
   Scenario: Clock widget renders
     Then the "Clock" widget section is present

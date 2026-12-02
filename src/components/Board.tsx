@@ -95,6 +95,23 @@ type Status = {
   catlinkLinked?: boolean;
   petlibroConfigured?: boolean;
   petlibroLinked?: boolean;
+  presenceConfigured?: boolean;
+};
+
+type PresenceSnapshot = {
+  configured?: boolean;
+  updatedAt?: string | null;
+  source?: string | null;
+  people?: {
+    personPath: string;
+    name: string;
+    home: boolean;
+    lastSeenAt: string | null;
+    method: "wifi";
+  }[];
+  homeCount?: number;
+  awayCount?: number;
+  trackedCount?: number;
 };
 
 type CalendarOption = {
@@ -622,6 +639,7 @@ export function Board({
   const [petlibroLinkEmail, setPetlibroLinkEmail] = useState("");
   const [petlibroLinkPassword, setPetlibroLinkPassword] = useState("");
   const [indoorClimate, setIndoorClimate] = useState<IndoorClimate | null>(null);
+  const [presence, setPresence] = useState<PresenceSnapshot | null>(null);
   const [spotifyPlayback, setSpotifyPlayback] = useState<SpotifyPlayback | null>(
     null,
   );
@@ -761,6 +779,7 @@ export function Board({
   >({
     clock: false,
     weather: false,
+    presence: false,
     catlink: false,
     petlibro: false,
     nest: false,
@@ -1137,6 +1156,16 @@ export function Board({
         }
       } else {
         setIndoorClimate(null);
+      }
+
+      {
+        const pRes = await fetch("/api/presence", { signal });
+        if (signal?.aborted) return;
+        if (pRes.ok) {
+          setPresence((await pRes.json()) as PresenceSnapshot);
+        } else {
+          setPresence(null);
+        }
       }
     },
     [fetchIso.from, fetchIso.to, selectedCalendarId, fetchSpotifyDevices],
@@ -4367,6 +4396,106 @@ export function Board({
                     </div>
                   ) : (
                     <p className="mt-3 text-base text-slate-400 sm:text-lg">Loading indoor climate…</p>
+                  )}
+                </section>
+              ),
+              presence: (
+                <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 shadow-lg shadow-slate-950/40 sm:rounded-2xl sm:p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      {collapsedWidgets.presence ? (
+                        <span
+                          className={`${WIDGET_TITLE_ICON} flex items-center justify-center rounded-lg border border-slate-700 bg-slate-950/70 text-sm font-semibold tabular-nums text-emerald-300`}
+                          aria-hidden
+                        >
+                          {presence?.homeCount ?? "·"}
+                        </span>
+                      ) : null}
+                      <h2 className="truncate text-xl font-medium text-white sm:text-2xl">
+                        Who&apos;s home
+                      </h2>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800/70 hover:text-white"
+                        onClick={() => void fetchBoard()}
+                        aria-label="Refresh who's home"
+                        title="Refresh"
+                      >
+                        <svg
+                          aria-hidden
+                          viewBox="0 0 24 24"
+                          className="h-5 w-5"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.8"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        >
+                          <path d="M21 12a9 9 0 1 1-2.1-5.7" />
+                          <path d="M21 3v6h-6" />
+                        </svg>
+                      </button>
+                      <button
+                        type="button"
+                        className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800/70 hover:text-white"
+                        onClick={() => toggleWidgetCollapse("presence")}
+                        aria-label={
+                          collapsedWidgets.presence
+                            ? "Expand who's home"
+                            : "Collapse who's home"
+                        }
+                        title={
+                          collapsedWidgets.presence ? "Expand" : "Collapse"
+                        }
+                      >
+                        <svg
+                          aria-hidden
+                          viewBox="0 0 24 24"
+                          className="h-5 w-5"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.8"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        >
+                          {collapsedWidgets.presence ? (
+                            <path d="M6 15l6-6 6 6" />
+                          ) : (
+                            <path d="M6 9l6 6 6-6" />
+                          )}
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+                  {collapsedWidgets.presence ? null : !presence?.configured ? (
+                    <p className="mt-3 text-base text-slate-400 sm:text-lg">
+                      Map phones in Settings → Who&apos;s home (DHCP reservation
+                      + Private Wi‑Fi Address off on the home SSID).
+                    </p>
+                  ) : !(presence.people && presence.people.length) ? (
+                    <p className="mt-3 text-base text-slate-400 sm:text-lg">
+                      Waiting for the first LAN probe…
+                    </p>
+                  ) : (
+                    <ul className="mt-3 space-y-2">
+                      {presence.people.map((p) => (
+                        <li
+                          key={p.personPath}
+                          className="flex items-center justify-between gap-2 text-base sm:text-lg"
+                        >
+                          <span className="truncate text-slate-100">{p.name}</span>
+                          <span
+                            className={`shrink-0 tabular-nums ${
+                              p.home ? "text-emerald-300" : "text-slate-500"
+                            }`}
+                          >
+                            {p.home ? "Home" : "Away"}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
                   )}
                 </section>
               ),

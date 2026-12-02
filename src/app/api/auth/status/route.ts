@@ -16,6 +16,7 @@ import {
   shoppingListsSkillPresentInWiki,
   stravaTrainingSkillPresentInWiki,
 } from "@/lib/wiki-skill-seeds";
+import { presenceConfigured } from "@/lib/presence";
 
 export async function GET(request: Request) {
   const google = await readGoogleTokens();
@@ -69,6 +70,13 @@ export async function GET(request: Request) {
     dailyBrief = null;
   }
 
+  let presenceReady = false;
+  try {
+    presenceReady = await presenceConfigured();
+  } catch {
+    presenceReady = false;
+  }
+
   return NextResponse.json({
     googleLinked,
     googleConfigured: Boolean(
@@ -83,6 +91,7 @@ export async function GET(request: Request) {
     hueBridgeIp: hueIp,
     huePaired: Boolean(hueUser),
     weatherConfigured: Boolean(weather),
+    presenceConfigured: presenceReady,
     nestConfigured: Boolean(nestProjectId),
     catlinkLinked,
     catlinkConfigured: catlinkLinked || getCatlinkEnvReady(),

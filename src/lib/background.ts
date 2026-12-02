@@ -9,6 +9,12 @@ import { scanInboxToTodos } from "./gmail";
 import { readGoogleTokens } from "./google";
 import { getCatlinkConfig } from "./catlink";
 import { getPetlibroConfig } from "./petlibro";
+import {
+  getPresenceProbeIntervalMs,
+  isPresenceProbeEnabled,
+  tickPresenceProbe,
+} from "./presence-probe";
+import { presenceConfigured } from "./presence";
 import { startSlackBot } from "./slack-bot";
 
 const g = globalThis as typeof globalThis & { __familyboardBackground?: boolean };
@@ -88,6 +94,29 @@ function startAgentMonitorsTicker(): void {
   })();
 }
 
+function startPresenceProbeTicker(): void {
+  if (!isPresenceProbeEnabled()) {
+    console.log("[presence] in-app probe disabled (PRESENCE_PROBE_ENABLED=0)");
+    return;
+  }
+  const tickMs = getPresenceProbeIntervalMs();
+  const run = async () => {
+    try {
+      await tickPresenceProbe();
+    } catch (e) {
+      console.warn("[presence] probe failed:", e instanceof Error ? e.message : e);
+    }
+  };
+  setInterval(() => void run(), tickMs);
+  setTimeout(() => void run(), 18_000);
+  void presenceConfigured().then((ready) => {
+    console.log(
+      `[presence] in-app Wi‑Fi probe every ${Math.round(tickMs / 1000)}s` +
+        (ready ? " · mappings present" : " · waiting for Settings IP mappings"),
+    );
+  });
+}
+
 export function startBackgroundJobs(): void {
   if (g.__familyboardBackground) return;
   g.__familyboardBackground = true;
@@ -96,4 +125,5 @@ export function startBackgroundJobs(): void {
   startDailyBriefTicker();
   startAgentMonitorsTicker();
   startCatDietHistoryTicker();
+  startPresenceProbeTicker();
 }

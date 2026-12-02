@@ -7,6 +7,7 @@ import type {
   NightStartRule,
 } from "@/lib/board-settings";
 import { PwaInstallCard } from "@/components/PwaManager";
+import { PresenceSettingsSection } from "@/components/PresenceSettingsSection";
 import type { BoardSettingsSnapshot } from "@/components/useBoardSettings";
 
 const FIELD_LABEL =
@@ -252,6 +253,8 @@ export function BoardSettingsWidget({
               })}
             </div>
           </div>
+
+          <PresenceSettingsSection />
 
           <PwaInstallCard compact />
 
