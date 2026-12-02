@@ -61,6 +61,13 @@ import type { ThermostatState } from "@/lib/nest-thermostat";
 import { BoardSettingsWidget, GearIcon } from "@/components/BoardSettingsWidget";
 import { nightWindowFromSettings } from "@/lib/board-settings";
 import { useBoardSettings } from "@/components/useBoardSettings";
+import { useDisplayTimeZone } from "@/components/useDisplayTimeZone";
+import {
+  dateKeyInTimeZone,
+  formatDateInZone,
+  formatTimeInZone,
+  shortTimeZoneName,
+} from "@/lib/display-timezone";
 import type { ClimateHistorySample } from "@/lib/nest-climate-history";
 import {
   BOARD_WIDGET_META,
@@ -423,31 +430,31 @@ function formatDateKeyLong(key: string): string {
   });
 }
 
-function formatTimedRange(startIso: string, endIso: string): string {
+function formatTimedRange(
+  startIso: string,
+  endIso: string,
+  timeZone: string,
+): string {
   const s = new Date(startIso);
   const e = new Date(endIso);
   if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) return "Time unavailable";
-  const sameDay =
-    s.getFullYear() === e.getFullYear() &&
-    s.getMonth() === e.getMonth() &&
-    s.getDate() === e.getDate();
+  const sameDay = dateKeyInTimeZone(s, timeZone) === dateKeyInTimeZone(e, timeZone);
   const dayOpts: Intl.DateTimeFormatOptions = {
     weekday: "short",
     month: "short",
     day: "numeric",
     year: "numeric",
   };
-  const timeOpts: Intl.DateTimeFormatOptions = {
-    hour: "numeric",
-    minute: "2-digit",
-  };
   if (sameDay) {
-    return `${s.toLocaleDateString(undefined, dayOpts)} · ${s.toLocaleTimeString(undefined, timeOpts)} – ${e.toLocaleTimeString(undefined, timeOpts)}`;
+    return `${formatDateInZone(s, timeZone, dayOpts)} · ${formatTimeInZone(s, timeZone)} – ${formatTimeInZone(e, timeZone)}`;
   }
-  return `${s.toLocaleString(undefined, { ...dayOpts, ...timeOpts })} – ${e.toLocaleString(undefined, { ...dayOpts, ...timeOpts })}`;
+  return `${formatDateInZone(s, timeZone, dayOpts)} ${formatTimeInZone(s, timeZone)} – ${formatDateInZone(e, timeZone, dayOpts)} ${formatTimeInZone(e, timeZone)}`;
 }
 
-function eventWhenLabel(ev: CalendarEvent): { allDay: boolean; text: string } {
+function eventWhenLabel(
+  ev: CalendarEvent,
+  timeZone: string,
+): { allDay: boolean; text: string } {
   if (ev.start?.date) {
     const startKey = ev.start.date;
     const exclusiveEnd =
@@ -464,7 +471,7 @@ function eventWhenLabel(ev: CalendarEvent): { allDay: boolean; text: string } {
   const s = ev.start?.dateTime;
   const e = ev.end?.dateTime;
   if (!s || !e) return { allDay: false, text: "Time unavailable" };
-  return { allDay: false, text: formatTimedRange(s, e) };
+  return { allDay: false, text: formatTimedRange(s, e, timeZone) };
 }
 
 type EventDayWeatherRow = {
@@ -727,6 +734,9 @@ export function Board({
     Record<string, LocationWeatherCache>
   >({});
 
+  const boardSettings = useBoardSettings();
+  const displayTz = useDisplayTimeZone();
+
   const [rangeKeys, setRangeKeys] = useState<CalendarRangeKeys>(() =>
     defaultCalendarRangeKeys(DEFAULT_HOME_CALENDAR_WEEKS),
   );
@@ -742,7 +752,10 @@ export function Board({
     function syncCurrentWeekHomeRange() {
       setRangeKeys((prev) => {
         if (!isDefaultWeeksRange(prev, DEFAULT_HOME_CALENDAR_WEEKS)) return prev;
-        const next = defaultCalendarRangeKeys(DEFAULT_HOME_CALENDAR_WEEKS);
+        const next = defaultCalendarRangeKeys(
+          DEFAULT_HOME_CALENDAR_WEEKS,
+          displayTz.displayTimeZone,
+        );
         if (
           prev.fromKey === next.fromKey &&
           prev.toInclusiveKey === next.toInclusiveKey
@@ -762,7 +775,7 @@ export function Board({
       window.clearInterval(id);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, []);
+  }, [displayTz.displayTimeZone]);
 
   useEffect(() => {
     calendarScrollRef.current?.scrollTo({ top: 0 });
@@ -787,7 +800,6 @@ export function Board({
     spotify: false,
     settings: true,
   });
-  const boardSettings = useBoardSettings();
   const nightModeEnabled = boardSettings.settings?.nightMode ?? true;
   const nightWindow = useMemo(
     () =>
@@ -1789,7 +1801,7 @@ export function Board({
     [locationWeatherByQuery],
   );
 
-  const todayDateKey = dateKeyLocal(clockNow);
+  const todayDateKey = dateKeyInTimeZone(clockNow, displayTz.displayTimeZone);
 
   async function saveEdit() {
     if (!editOpen?.id) return;
@@ -2378,7 +2390,12 @@ export function Board({
   }
 
   function goCalendarTodayWeeks() {
-    setRangeKeys(defaultCalendarRangeKeys(DEFAULT_HOME_CALENDAR_WEEKS));
+    setRangeKeys(
+      defaultCalendarRangeKeys(
+        DEFAULT_HOME_CALENDAR_WEEKS,
+        displayTz.displayTimeZone,
+      ),
+    );
   }
 
   const current = weather?.current as
@@ -2501,21 +2518,14 @@ export function Board({
     0,
     Math.min(spotifyDurationMs || Number.MAX_SAFE_INTEGER, Number(spotifyProgressBaseMs)),
   );
-  const clockDate = clockNow.toLocaleDateString(undefined, {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
-  const clockTime = clockNow.toLocaleTimeString(undefined, {
-    hour: "numeric",
-    minute: "2-digit",
-  });
+  const clockDate = formatDateInZone(clockNow, displayTz.displayTimeZone);
+  const clockTime = formatTimeInZone(clockNow, displayTz.displayTimeZone);
+  const clockZoneLabel = shortTimeZoneName(clockNow, displayTz.displayTimeZone);
   const formatSunClock = (iso?: string) => {
     if (!iso) return "—";
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return "—";
-    return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    return formatTimeInZone(d, displayTz.displayTimeZone);
   };
   const clockSunrise = formatSunClock(sunriseToday);
   const clockSunset = formatSunClock(sunsetToday);
@@ -2545,11 +2555,11 @@ export function Board({
 
   const todayTimedStrip = useMemo(() => {
     const today = new Date();
-    const fmt = (d: Date) =>
-      d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    const tz = displayTz.displayTimeZone;
+    const fmt = (d: Date) => formatTimeInZone(d, tz);
     return todayEvents
       .map((ev) => {
-        const bounds = todaySnapshotTimedBounds(ev, today);
+        const bounds = todaySnapshotTimedBounds(ev, today, tz);
         if (!bounds) return null;
         return {
           kind: "timed" as const,
@@ -2574,7 +2584,7 @@ export function Board({
       )
       .sort((a, b) => a.startMs - b.startMs)
       .slice(0, 20);
-  }, [todayEvents]);
+  }, [todayEvents, displayTz.displayTimeZone]);
   const todayAllDayGlance = todayAllDayStrip.slice(0, 3);
   const todayTimedGlance = todayTimedStrip;
   const todayHiddenCount = Math.max(
@@ -2790,6 +2800,7 @@ export function Board({
                             eventDayWeather={lookupEventDayWeather}
                             showCalendarSource={selectedCalendarId === "__all__"}
                             canCreateEvent={selectedCalendarId !== "__all__"}
+                            timeZone={displayTz.displayTimeZone}
                             onSelectEvent={(ev) => openEventDetail(ev)}
                             onCreateOnDay={(day) => openNewEventModal(day)}
                           />
@@ -2814,6 +2825,7 @@ export function Board({
                           eventDayWeather={lookupEventDayWeather}
                           showCalendarSource={selectedCalendarId === "__all__"}
                           comfortable={calendarComfortable}
+                          timeZone={displayTz.displayTimeZone}
                           onSelectEvent={(ev) => openEventDetail(ev)}
                           onDoubleClickDay={(day) => openNewEventModal(day)}
                         />
@@ -2995,6 +3007,9 @@ export function Board({
                     <div className="mt-3 flex min-h-[2.75rem] items-center justify-between gap-4 sm:min-h-[3rem]">
                       <p className="shrink-0 text-3xl font-semibold leading-none tabular-nums text-white sm:text-4xl">
                         {clockTime}
+                        <span className="ml-2 align-baseline text-base font-medium text-slate-400 sm:text-lg">
+                          {clockZoneLabel}
+                        </span>
                       </p>
                       <div className="flex min-w-0 flex-col items-end justify-center gap-1 text-right leading-tight">
                         <p className="truncate text-sm uppercase tracking-wide text-slate-300 sm:text-base">
@@ -4514,6 +4529,10 @@ export function Board({
                     nightWindow,
                     nightModeEnabled,
                   )}
+                  showPacificToggle={displayTz.showPacificToggle}
+                  preferPacific={displayTz.preferFamily}
+                  onPreferPacificChange={displayTz.setPreferFamily}
+                  displayTimeZoneLabel={clockZoneLabel}
                 />
               ),
               };
@@ -4740,7 +4759,10 @@ export function Board({
                 </div>
                 <div className="board-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
                   {(() => {
-                    const when = eventWhenLabel(editOpen);
+                    const when = eventWhenLabel(
+                      editOpen,
+                      displayTz.displayTimeZone,
+                    );
                     const meet = eventMeetUrl(editOpen);
                     const attendees = (editOpen.attendees ?? []).filter(
                       (a) => a.email || a.displayName,

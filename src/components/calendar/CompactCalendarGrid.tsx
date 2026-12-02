@@ -13,6 +13,7 @@ import {
   timedEventsForCompactDay,
   type GEvent,
 } from "@/lib/calendar-layout";
+import { dateKeyInTimeZone } from "@/lib/display-timezone";
 import type { DailyForecast } from "@/lib/weather";
 
 const WEEKDAY = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
@@ -35,6 +36,8 @@ type Props = {
   showCalendarSource?: boolean;
   /** Larger type and day cells when the layout has extra vertical room (e.g. alert dismissed). */
   comfortable?: boolean;
+  /** IANA zone for "today" + timed event placement/labels (browser or Pacific). */
+  timeZone?: string;
   onSelectEvent: (ev: GEvent) => void;
   onDoubleClickDay?: (day: Date) => void;
 };
@@ -51,6 +54,7 @@ export function CompactCalendarGrid({
   eventDayWeather,
   showCalendarSource = false,
   comfortable = false,
+  timeZone,
   onSelectEvent,
   onDoubleClickDay,
 }: Props) {
@@ -108,6 +112,7 @@ export function CompactCalendarGrid({
               visibleAllDayLimit={visibleAllDayLimit}
               showCalendarSource={showCalendarSource}
               comfortable={comfortable}
+              timeZone={timeZone}
               onSelectEvent={onSelectEvent}
               onDoubleClickDay={onDoubleClickDay}
             />
@@ -126,6 +131,7 @@ function CompactWeekBlock({
   visibleAllDayLimit,
   showCalendarSource,
   comfortable,
+  timeZone,
   onSelectEvent,
   onDoubleClickDay,
 }: {
@@ -136,6 +142,7 @@ function CompactWeekBlock({
   visibleAllDayLimit: number;
   showCalendarSource: boolean;
   comfortable: boolean;
+  timeZone?: string;
   onSelectEvent: (ev: GEvent) => void;
   onDoubleClickDay?: (day: Date) => void;
 }) {
@@ -146,11 +153,14 @@ function CompactWeekBlock({
           const weekend = dayIndex >= 5;
           const d = addDays(weekStartMonday, dayIndex);
           const key = dateKeyLocal(d);
-          const today = key === dateKeyLocal(new Date());
-          const allDayList = allDayEventsForCompactDay(events, d);
+          const todayKey = timeZone
+            ? dateKeyInTimeZone(new Date(), timeZone)
+            : dateKeyLocal(new Date());
+          const today = key === todayKey;
+          const allDayList = allDayEventsForCompactDay(events, d, timeZone);
           const visibleAllDay = allDayList.slice(0, visibleAllDayLimit);
           const allDayMore = allDayList.length - visibleAllDay.length;
-          const list = timedEventsForCompactDay(events, d);
+          const list = timedEventsForCompactDay(events, d, timeZone);
           const visible = list.slice(0, VISIBLE_TIMED);
           const more = list.length - visible.length;
 
@@ -281,7 +291,7 @@ function CompactWeekBlock({
                   </span>
                 ) : null}
                 {visible.map((ev) => {
-                  const t = displayInstantForTimedOnDay(ev, d);
+                  const t = displayInstantForTimedOnDay(ev, d, timeZone);
                   const wx = eventDayWeather?.(ev, key) ?? null;
                   return (
                     <button
@@ -314,7 +324,7 @@ function CompactWeekBlock({
                         }`}
                       >
                         <span className="text-slate-500">
-                          {formatCompactTime(t)}{" "}
+                          {formatCompactTime(t, timeZone)}{" "}
                         </span>
                         {showCalendarSource ? (
                           <span className="text-slate-400">

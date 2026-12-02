@@ -14,6 +14,7 @@ import {
   timedEventsForCompactDay,
   type GEvent,
 } from "@/lib/calendar-layout";
+import { dateKeyInTimeZone } from "@/lib/display-timezone";
 import type { DailyForecast } from "@/lib/weather";
 
 type SourceEvent = GEvent & {
@@ -28,6 +29,8 @@ type Props = {
   eventDayWeather?: (ev: GEvent, dateKey: string) => EventDayWeather | null;
   showCalendarSource?: boolean;
   canCreateEvent?: boolean;
+  /** IANA zone for today + timed labels (browser or Pacific). */
+  timeZone?: string;
   onSelectEvent: (ev: GEvent) => void;
   onCreateOnDay?: (day: Date) => void;
 };
@@ -47,17 +50,19 @@ const DAY_HEADER_FMT = new Intl.DateTimeFormat(undefined, {
   day: "numeric",
 });
 
-function formatEventTimeRange(ev: GEvent, day: Date): string {
-  const start = displayInstantForTimedOnDay(ev, day);
+function formatEventTimeRange(ev: GEvent, day: Date, timeZone?: string): string {
+  const start = displayInstantForTimedOnDay(ev, day, timeZone);
   if (!start) return "";
-  const startLabel = formatCompactTime(start);
+  const startLabel = formatCompactTime(start, timeZone);
   if (!ev.end?.dateTime) return startLabel;
   const end = new Date(ev.end.dateTime);
   if (Number.isNaN(end.getTime())) return startLabel;
-  if (dateKeyLocal(end) !== dateKeyLocal(day)) {
+  const endKey = timeZone ? dateKeyInTimeZone(end, timeZone) : dateKeyLocal(end);
+  const dayKey = timeZone ? dateKeyInTimeZone(day, timeZone) : dateKeyLocal(day);
+  if (endKey !== dayKey) {
     return `${startLabel} →`;
   }
-  return `${startLabel} – ${formatCompactTime(end)}`;
+  return `${startLabel} – ${formatCompactTime(end, timeZone)}`;
 }
 
 export function MobileCalendarAgenda({
@@ -67,11 +72,16 @@ export function MobileCalendarAgenda({
   eventDayWeather,
   showCalendarSource = false,
   canCreateEvent = false,
+  timeZone,
   onSelectEvent,
   onCreateOnDay,
 }: Props) {
-  const todayKey = dateKeyLocal(new Date());
-  const tomorrowKey = dateKeyLocal(addDays(new Date(), 1));
+  const todayKey = timeZone
+    ? dateKeyInTimeZone(new Date(), timeZone)
+    : dateKeyLocal(new Date());
+  const tomorrowKey = timeZone
+    ? dateKeyInTimeZone(addDays(new Date(), 1), timeZone)
+    : dateKeyLocal(addDays(new Date(), 1));
 
   const days = useMemo<DayBucket[]>(() => {
     const out: DayBucket[] = [];
@@ -82,8 +92,8 @@ export function MobileCalendarAgenda({
         const key = dateKeyLocal(date);
         if (seen.has(key)) continue;
         seen.add(key);
-        const allDay = allDayEventsForCompactDay(events, date);
-        const timed = timedEventsForCompactDay(events, date);
+        const allDay = allDayEventsForCompactDay(events, date, timeZone);
+        const timed = timedEventsForCompactDay(events, date, timeZone);
         out.push({
           date,
           key,
@@ -94,7 +104,7 @@ export function MobileCalendarAgenda({
       }
     }
     return out;
-  }, [weekStarts, events]);
+  }, [weekStarts, events, timeZone]);
 
   const defaultSelectedKey = useMemo(() => {
     if (days.some((d) => d.key === todayKey)) return todayKey;
@@ -326,7 +336,7 @@ export function MobileCalendarAgenda({
                     const src = ev as SourceEvent;
                     const wx = eventDayWeather?.(ev, d.key) ?? null;
                     const summary = ev.summary?.trim() || "(no title)";
-                    const timeRange = formatEventTimeRange(ev, d.date);
+                    const timeRange = formatEventTimeRange(ev, d.date, timeZone);
                     return (
                       <li key={ev.id ?? `timed-${d.key}-${idx}`}>
                         <button

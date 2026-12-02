@@ -1,4 +1,10 @@
 import type { calendar_v3 } from "googleapis";
+import {
+  dateKeyInTimeZone,
+  formatTimeInZone,
+  zonedDateTime,
+  zonedMidnight,
+} from "./display-timezone";
 
 export type GEvent = calendar_v3.Schema$Event;
 
@@ -75,8 +81,13 @@ export type CalendarRangeKeys = { fromKey: string; toInclusiveKey: string };
 /** Default span for “this week” home view: N full weeks starting Monday of the current week. */
 export const DEFAULT_HOME_CALENDAR_WEEKS = 3;
 
-export function defaultCalendarRangeKeys(weeksAhead = 4): CalendarRangeKeys {
-  const ws = startOfWeekMonday(new Date());
+export function defaultCalendarRangeKeys(
+  weeksAhead = 4,
+  timeZone?: string,
+): CalendarRangeKeys {
+  const now = new Date();
+  const todayKey = timeZone ? dateKeyInTimeZone(now, timeZone) : dateKeyLocal(now);
+  const ws = startOfWeekMonday(parseLocalDateKey(todayKey));
   ws.setHours(0, 0, 0, 0);
   return {
     fromKey: dateKeyLocal(ws),
@@ -139,15 +150,25 @@ export function rangeFromPicker(fromYmd: string, toYmd: string): { from: string;
   return { from: a.toISOString(), to: addDays(b, 1).toISOString() };
 }
 
-export function eventOverlapsLocalDay(ev: GEvent, day: Date): boolean {
+export function eventOverlapsLocalDay(
+  ev: GEvent,
+  day: Date,
+  timeZone?: string,
+): boolean {
   const b = getEventBounds(ev);
   if (!b) return false;
-  const day0 = startOfDay(day);
-  const day1 = addDays(day0, 1);
+  const key = timeZone ? dateKeyInTimeZone(day, timeZone) : dateKeyLocal(day);
   if (b.kind === "allday") {
-    const key = dateKeyLocal(day0);
     return b.startKey <= key && key < b.endExclusiveKey;
   }
+  if (timeZone) {
+    const day0 = zonedMidnight(key, timeZone);
+    const nextKey = dateKeyLocal(addDays(parseLocalDateKey(key), 1));
+    const day1 = zonedMidnight(nextKey, timeZone);
+    return b.start < day1 && b.end > day0;
+  }
+  const day0 = startOfDay(day);
+  const day1 = addDays(day0, 1);
   return b.start < day1 && b.end > day0;
 }
 
@@ -193,24 +214,37 @@ export const TODAY_SNAPSHOT_END_HOUR = 21;
 export function todaySnapshotTimedBounds(
   ev: GEvent,
   day: Date,
+  timeZone?: string,
 ): { start: Date; end: Date } | null {
   const b = getEventBounds(ev);
   if (!b || b.kind !== "timed") return null;
-  const windowStart = startOfDay(day);
-  windowStart.setHours(TODAY_SNAPSHOT_START_HOUR, 0, 0, 0);
-  const windowEnd = startOfDay(day);
-  windowEnd.setHours(TODAY_SNAPSHOT_END_HOUR, 0, 0, 0);
+  let windowStart: Date;
+  let windowEnd: Date;
+  if (timeZone) {
+    const key = dateKeyInTimeZone(day, timeZone);
+    windowStart = zonedDateTime(key, timeZone, TODAY_SNAPSHOT_START_HOUR, 0, 0);
+    windowEnd = zonedDateTime(key, timeZone, TODAY_SNAPSHOT_END_HOUR, 0, 0);
+  } else {
+    windowStart = startOfDay(day);
+    windowStart.setHours(TODAY_SNAPSHOT_START_HOUR, 0, 0, 0);
+    windowEnd = startOfDay(day);
+    windowEnd.setHours(TODAY_SNAPSHOT_END_HOUR, 0, 0, 0);
+  }
   if (b.end <= windowStart || b.start >= windowEnd) return null;
   return { start: b.start, end: b.end };
 }
 
 /** Timed events on this calendar day, sorted by start time. */
-export function timedEventsForCompactDay(events: GEvent[], day: Date): GEvent[] {
+export function timedEventsForCompactDay(
+  events: GEvent[],
+  day: Date,
+  timeZone?: string,
+): GEvent[] {
   const out: GEvent[] = [];
   for (const ev of events) {
     const b = getEventBounds(ev);
     if (!b || b.kind !== "timed") continue;
-    if (eventOverlapsLocalDay(ev, day)) out.push(ev);
+    if (eventOverlapsLocalDay(ev, day, timeZone)) out.push(ev);
   }
   out.sort(
     (a, b) =>
@@ -221,12 +255,16 @@ export function timedEventsForCompactDay(events: GEvent[], day: Date): GEvent[] 
 }
 
 /** All-day events on this calendar day, sorted by start date then title. */
-export function allDayEventsForCompactDay(events: GEvent[], day: Date): GEvent[] {
+export function allDayEventsForCompactDay(
+  events: GEvent[],
+  day: Date,
+  timeZone?: string,
+): GEvent[] {
   const out: Array<{ ev: GEvent; startKey: string; summary: string }> = [];
   for (const ev of events) {
     const b = getEventBounds(ev);
     if (!b || b.kind !== "allday") continue;
-    if (!eventOverlapsLocalDay(ev, day)) continue;
+    if (!eventOverlapsLocalDay(ev, day, timeZone)) continue;
     out.push({
       ev,
       startKey: b.startKey,
@@ -321,14 +359,39 @@ export function layoutAllDayBarsForWeek(
   return assignBarLanes(raw);
 }
 
-export function displayInstantForTimedOnDay(ev: GEvent, day: Date): Date {
+export function displayInstantForTimedOnDay(
+  ev: GEvent,
+  day: Date,
+  timeZone?: string,
+): Date {
   const b = getEventBounds(ev);
   if (!b || b.kind !== "timed") return startOfDay(day);
+  if (timeZone) {
+    const key = dateKeyInTimeZone(day, timeZone);
+    const day0 = zonedMidnight(key, timeZone);
+    return new Date(Math.max(b.start.getTime(), day0.getTime()));
+  }
   const day0 = startOfDay(day);
   return new Date(Math.max(b.start.getTime(), day0.getTime()));
 }
 
-export function formatCompactTime(d: Date): string {
+export function formatCompactTime(d: Date, timeZone?: string): string {
+  if (timeZone) {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+    }).formatToParts(d);
+    const hour = parts.find((p) => p.type === "hour")?.value ?? "";
+    const minute = parts.find((p) => p.type === "minute")?.value ?? "00";
+    const dayPeriod = (
+      parts.find((p) => p.type === "dayPeriod")?.value ?? ""
+    ).toLowerCase();
+    if (!hour) return formatTimeInZone(d, timeZone);
+    if (minute === "00") return `${hour}${dayPeriod}`;
+    return `${hour}:${minute}${dayPeriod}`;
+  }
   const mins = d.getHours() * 60 + d.getMinutes();
   const h24 = Math.floor(mins / 60);
   const m = mins % 60;

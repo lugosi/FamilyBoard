@@ -28,7 +28,7 @@ An optional unlock code can protect it if it is reachable from the internet (PWA
 | Widget | What it does |
 |---|---|
 | **Calendar** | Main area. Google Calendar, weeks start Monday, shows 3 weeks by default and moves forward on its own. Shows daily weather icons. |
-| **Clock** | Time. The board turns greyscale on the night-mode schedule in Settings. The default is 10pm or sunset, whichever is later, until 7am or sunrise, whichever is earlier. |
+| **Clock** | Time (with a short zone label like PST or CET). At home it follows Pacific; away from Pacific it follows the device zone, unless Settings forces Pacific for family planning. The board turns greyscale on the night-mode schedule in Settings. The default is 10pm or sunset, whichever is later, until 7am or sunrise, whichever is earlier. |
 | **Weather** | Now, high/low, rain chance, and morning / afternoon / night summary. Free Open-Meteo data, no account. |
 | **Who's home** | Family members mapped to reserved phone IPs in Settings; FamilyBoard probes those IPs on the home LAN (same path as Hue). Shows Home / Away (with a short away delay so sleeping phones do not flicker). |
 | **Indoor (Nest)** | Thermostat readings with indoor temperature and humidity charts, and controls. Uses Google Nest. Needs a one-time Google Device Access setup. |
@@ -36,7 +36,7 @@ An optional unlock code can protect it if it is reachable from the internet (PWA
 | **Spotify** | Now playing, devices, play/pause/skip/volume, and a built-in web player. Needs Spotify Premium. |
 | **Catlink** | Litter box: Clean, Refill, Change bag, Reset; cat weight, pee and poop counts today; red blinking alert when the waste bin is full. |
 | **Petlibro** | Cat feeder and water fountain: portions eaten, water drunk, food and water level. Feeds long-term diet history. |
-| **Settings** | Pick the AI model, colour theme, night mode (on/off, plus when greyscale starts and ends), map phone IPs for Who's home from wiki `people/members.md`, and install the app on your phone. Reorder or hide widgets from Arrange. |
+| **Settings** | Pick the AI model, colour theme, night mode (on/off, plus when greyscale starts and ends), optionally stick the clock and calendar to Pacific when browsing away from home, map phone IPs for Who's home from wiki `people/members.md`, and install the app on your phone. Reorder or hide widgets from Arrange. |
 
 Widgets can be collapsed, reordered, hidden, or expanded to full size.
 
@@ -147,6 +147,7 @@ When you upload a photo, the assistant reads it once and stores only the **text 
 - **Reading chats**: web conversations are not searchable by the assistant, and are not in the wiki.
 - **One day of a repeating event**: the board and the assistant can create a series. Changing or deleting a single day does not change the rest of the series.
 - **Who's home is LAN Wi‑Fi, not room sensors**: phone IPs are mapped in Settings and probed by the board itself (`docs/presence-wifi.md`). Sleeping phones and Private Wi‑Fi Address can look "away" until the debounce window or the reservation is fixed. Not room-level presence.
+- **Display timezone is per browser**: the Pacific stick-toggle lives in that device’s local storage. New calendar events still save in Pacific wall-clock for the family calendar.
 
 ## 4. Idea starters
 
