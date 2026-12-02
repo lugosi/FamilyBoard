@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 /**
- * TrueNAS / LAN Wi‑Fi presence sidecar for FamilyBoard.
+ * OPTIONAL external Wi‑Fi presence reporter for FamilyBoard.
  *
- * Reads phone IP mappings from DATA_DIR/presence-devices.json (same volume as
- * the FamilyBoard container), probes each IP (TCP connect, then ICMP ping),
- * and POSTs results to FamilyBoard.
+ * Prefer the in-app probe (default). Use this only if the FamilyBoard
+ * container cannot reach phone IPs on the LAN. See docs/presence-wifi.md.
  *
  * Env:
  *   PRESENCE_API_URL          FamilyBoard base URL (default http://127.0.0.1:3000)
@@ -12,14 +11,6 @@
  *   PRESENCE_DEVICES_FILE     Path to presence-devices.json (default ./data/presence-devices.json)
  *   PRESENCE_INTERVAL_MS      Probe interval (default 60000)
  *   PRESENCE_CONNECT_TIMEOUT_MS  TCP probe timeout (default 1500)
- *
- * Example (compose companion with host networking):
- *   network_mode: host
- *   volumes: [ "/mnt/.../familyboard-data:/data:ro" ]
- *   environment:
- *     PRESENCE_API_URL: http://127.0.0.1:3000
- *     PRESENCE_DEVICES_FILE: /data/presence-devices.json
- *     PRESENCE_REPORT_TOKEN: ...
  *
  * Run: node scripts/presence-sidecar.mjs
  */

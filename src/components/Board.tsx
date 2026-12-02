@@ -4471,12 +4471,12 @@ export function Board({
                   </div>
                   {collapsedWidgets.presence ? null : !presence?.configured ? (
                     <p className="mt-3 text-base text-slate-400 sm:text-lg">
-                      Map phones in Settings → Who&apos;s home, then run the
-                      TrueNAS presence sidecar.
+                      Map phones in Settings → Who&apos;s home (DHCP reservation
+                      + Private Wi‑Fi Address off on the home SSID).
                     </p>
                   ) : !(presence.people && presence.people.length) ? (
                     <p className="mt-3 text-base text-slate-400 sm:text-lg">
-                      Waiting for the first sidecar report…
+                      Waiting for the first LAN probe…
                     </p>
                   ) : (
                     <ul className="mt-3 space-y-2">

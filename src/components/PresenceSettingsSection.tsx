@@ -110,8 +110,8 @@ export function PresenceSettingsSection() {
           <p className={FIELD_LABEL}>Who&apos;s home</p>
           <p className="text-xs text-slate-400 sm:text-sm">
             Map each wiki person to a reserved phone IP, or leave blank for None.
-            Turn off Private Wi‑Fi Address on the home SSID. A TrueNAS sidecar
-            probes these IPs.
+            Turn off Private Wi‑Fi Address on the home SSID. FamilyBoard probes
+            these IPs on the LAN (same path as Hue).
           </p>
         </div>
         <button

@@ -1,51 +1,26 @@
-# Wi‑Fi who’s-home (TrueNAS sidecar)
+# Wi‑Fi who’s-home
 
-FamilyBoard can show which family members are home by probing reserved phone IPs on the LAN. The Next.js app stores mappings and state; a small **sidecar** on TrueNAS does the network probes.
+FamilyBoard shows which family members are home by probing reserved phone IPs on the LAN. **Probing runs inside FamilyBoard** (same background tick as other jobs). No separate TrueNAS process is required.
 
 ## Setup
 
 1. **DHCP reservations** on your router for each phone.
 2. On each phone, for the **home SSID only**, turn **Private Wi‑Fi Address** off.
-3. In FamilyBoard **Settings → Who’s home**, assign each wiki `people/` page an IP (or leave blank for None). Mappings are stored in `DATA_DIR/presence-devices.json` (not the wiki).
-4. Optional: set `PRESENCE_REPORT_TOKEN` on FamilyBoard and the same value on the sidecar (required if the board unlock gate is on — `/api/presence/report` is public but token-checked).
-5. Run the sidecar with the FamilyBoard data volume mounted read-only:
+3. In FamilyBoard **Settings → Who’s home**, assign each wiki `people/` page an IP (or leave blank for None). Mappings live in `DATA_DIR/presence-devices.json` (not the wiki).
+4. Wait about a minute — the in-app probe updates `DATA_DIR/presence-state.json` and the **Who’s home** widget.
 
-```bash
-PRESENCE_API_URL=http://127.0.0.1:3000 \
-PRESENCE_DEVICES_FILE=/data/presence-devices.json \
-PRESENCE_REPORT_TOKEN=your-token \
-node scripts/presence-sidecar.mjs
-```
-
-Prefer **host networking** (or equivalent LAN access) so ICMP/TCP probes reach phones. Compose sketch:
-
-```yaml
-services:
-  familyboard:
-    # … existing app …
-    volumes:
-      - familyboard-data:/data
-  presence:
-    image: node:22-alpine
-    network_mode: host
-    working_dir: /app
-    volumes:
-      - familyboard-data:/data:ro
-      - ./scripts/presence-sidecar.mjs:/app/presence-sidecar.mjs:ro
-    environment:
-      PRESENCE_API_URL: http://127.0.0.1:3000
-      PRESENCE_DEVICES_FILE: /data/presence-devices.json
-      PRESENCE_REPORT_TOKEN: ${PRESENCE_REPORT_TOKEN:-}
-    command: ["node", "presence-sidecar.mjs"]
-    restart: unless-stopped
-```
+FamilyBoard must be able to reach those IPs on the LAN (same requirement as Hue). If Hue already works from the TrueNAS app, presence probing should too.
 
 ## Behaviour
 
-- Sidecar probes each mapped IP (TCP to common ports, then `ping`).
-- `POST /api/presence/report` updates `DATA_DIR/presence-state.json`.
+- Every ~60s (override with `PRESENCE_PROBE_INTERVAL_MS`), FamilyBoard TCP-probes mapped IPs (then `ping` if available).
 - A phone stays **Home** for ~12 minutes after last success (phones sleep Wi‑Fi).
-- Board widget **Who’s home** and the house dashboard / assistant use `GET /api/presence`.
+- Board widget, house dashboard, and the assistant use `GET /api/presence`.
+- Disable in-app probing with `PRESENCE_PROBE_ENABLED=0`.
+
+## Optional external reporter
+
+`POST /api/presence/report` still accepts sightings (optional `PRESENCE_REPORT_TOKEN`) if you prefer a host-network companion or a router integration later. The bundled `scripts/presence-sidecar.mjs` is **optional**, not required.
 
 ## APIs
 
@@ -53,4 +28,4 @@ services:
 |---|---|---|
 | GET | `/api/presence` | Snapshot for Board / agent |
 | GET/PUT | `/api/presence/devices` | Settings mappings |
-| POST | `/api/presence/report` | Sidecar ingest (`x-presence-token` or Bearer) |
+| POST | `/api/presence/report` | Optional external ingest |

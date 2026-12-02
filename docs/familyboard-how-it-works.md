@@ -30,7 +30,7 @@ An optional unlock code can protect it if it is reachable from the internet (PWA
 | **Calendar** | Main area. Google Calendar, weeks start Monday, shows 3 weeks by default and moves forward on its own. Shows daily weather icons. |
 | **Clock** | Time. The board turns greyscale on the night-mode schedule in Settings. The default is 10pm or sunset, whichever is later, until 7am or sunrise, whichever is earlier. |
 | **Weather** | Now, high/low, rain chance, and morning / afternoon / night summary. Free Open-Meteo data, no account. |
-| **Who's home** | Family members mapped to reserved phone IPs in Settings; a TrueNAS sidecar probes Wi‑Fi and posts presence. Shows Home / Away (with a short away delay so sleeping phones do not flicker). |
+| **Who's home** | Family members mapped to reserved phone IPs in Settings; FamilyBoard probes those IPs on the home LAN (same path as Hue). Shows Home / Away (with a short away delay so sleeping phones do not flicker). |
 | **Indoor (Nest)** | Thermostat readings with indoor temperature and humidity charts, and controls. Uses Google Nest. Needs a one-time Google Device Access setup. |
 | **Hue** | Philips Hue lights on the home network. Scenes: bright, relax, focus, nightlight. Remembers the bridge IP and rediscovers it after a power outage (Find bridge); press the bridge link button only when pairing is needed again. |
 | **Spotify** | Now playing, devices, play/pause/skip/volume, and a built-in web player. Needs Spotify Premium. |
@@ -146,7 +146,7 @@ When you upload a photo, the assistant reads it once and stores only the **text 
 - **Slack-first scheduling**: Slack DMs need people to have messaged the bot (or have a Slack ID on a `people/` page).
 - **Reading chats**: web conversations are not searchable by the assistant, and are not in the wiki.
 - **One day of a repeating event**: the board and the assistant can create a series. Changing or deleting a single day does not change the rest of the series.
-- **Who's home needs a sidecar**: phone IPs are mapped in Settings, but a TrueNAS companion process must probe the LAN (`docs/presence-wifi.md`). Sleeping phones and Private Wi‑Fi Address can look "away" until the debounce window or the reservation is fixed. Not room-level presence.
+- **Who's home is LAN Wi‑Fi, not room sensors**: phone IPs are mapped in Settings and probed by the board itself (`docs/presence-wifi.md`). Sleeping phones and Private Wi‑Fi Address can look "away" until the debounce window or the reservation is fixed. Not room-level presence.
 
 ## 4. Idea starters
 
