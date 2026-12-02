@@ -42,16 +42,40 @@ export function isValidIpv4(value: string): boolean {
   return IPV4.test(value.trim());
 }
 
+/** Freeform presence rows live under `local/<slug>` (not wiki pages). */
+export function localPersonPathFromName(name: string): string | null {
+  const slug = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+  if (!slug) return null;
+  return `local/${slug}`;
+}
+
 export function normalizePersonPath(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   let path = raw.trim().replace(/^\/+/, "").replace(/\\/g, "/");
   if (!path) return null;
+  if (path.includes("..") || path.includes("//")) return null;
+
+  // Freeform Settings rows (not in the wiki).
+  if (path.toLowerCase().startsWith("local/")) {
+    const rest = path
+      .slice("local/".length)
+      .replace(/\.md$/i, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    if (!rest || rest.includes("/")) return null;
+    return `local/${rest}`;
+  }
+
   if (!path.toLowerCase().endsWith(".md")) path = `${path}.md`;
   if (!path.toLowerCase().startsWith("people/")) {
     path = `people/${path.replace(/^people\//i, "")}`;
   }
-  // Reject traversal / odd paths.
-  if (path.includes("..") || path.includes("//")) return null;
   const rest = path.slice("people/".length);
   if (!rest || rest.includes("/")) return null;
   return `people/${rest}`;
@@ -70,34 +94,57 @@ export function displayNameFromPersonPath(personPath: string, fallback?: string)
   if (fallback?.trim()) return fallback.trim();
   return personPath
     .replace(/^people\//i, "")
+    .replace(/^local\//i, "")
     .replace(/\.md$/i, "")
     .replace(/[-_]+/g, " ")
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-/** Merge stored IP mappings onto the current wiki people list. */
+/** Merge eligible wiki people with stored mappings (keeps freeform / stored-only rows). */
 export function mergePresencePeople(
   wikiPeople: { path: string; name: string }[],
-  stored: { personPath: string; ip: string | null }[],
+  stored: { personPath: string; ip: string | null; name?: string | null }[],
 ): PresenceDeviceMapping[] {
-  const byPath = new Map<string, string | null>();
+  const storedByPath = new Map<
+    string,
+    { ip: string | null; name: string | null }
+  >();
   for (const row of stored) {
     const path = normalizePersonPath(row.personPath);
     if (!path) continue;
-    byPath.set(path.toLowerCase(), normalizeIp(row.ip));
+    storedByPath.set(path.toLowerCase(), {
+      ip: normalizeIp(row.ip),
+      name: typeof row.name === "string" && row.name.trim() ? row.name.trim() : null,
+    });
   }
 
-  const out: PresenceDeviceMapping[] = wikiPeople
-    .map((p) => {
-      const path = normalizePersonPath(p.path);
-      if (!path) return null;
-      return {
-        personPath: path,
-        name: p.name.trim() || displayNameFromPersonPath(path),
-        ip: byPath.has(path.toLowerCase()) ? byPath.get(path.toLowerCase())! : null,
-      };
-    })
-    .filter((p): p is PresenceDeviceMapping => p != null);
+  const out: PresenceDeviceMapping[] = [];
+  const seen = new Set<string>();
+
+  for (const p of wikiPeople) {
+    const path = normalizePersonPath(p.path);
+    if (!path) continue;
+    const key = path.toLowerCase();
+    seen.add(key);
+    const storedRow = storedByPath.get(key);
+    out.push({
+      personPath: path,
+      name: p.name.trim() || storedRow?.name || displayNameFromPersonPath(path),
+      ip: storedRow ? storedRow.ip : null,
+    });
+  }
+
+  for (const [key, storedRow] of storedByPath) {
+    if (seen.has(key)) continue;
+    // Keep previously saved freeform / opted-in rows even if wiki filter dropped them.
+    const path = normalizePersonPath(key) ?? normalizePersonPath(`local/${key}`);
+    if (!path) continue;
+    out.push({
+      personPath: path,
+      name: storedRow.name || displayNameFromPersonPath(path),
+      ip: storedRow.ip,
+    });
+  }
 
   out.sort((a, b) => a.name.localeCompare(b.name));
   return out;
@@ -105,7 +152,7 @@ export function mergePresencePeople(
 
 export type PresenceDevicesPutResult =
   | { ok: false; error: string; status: 400 }
-  | { ok: true; devices: { personPath: string; ip: string | null }[] };
+  | { ok: true; devices: { personPath: string; ip: string | null; name: string | null }[] };
 
 /** Validate Settings PUT body. Rejects duplicate IPs and bad addresses. */
 export function normalizePresenceDevicesPut(body: unknown): PresenceDevicesPutResult {
@@ -117,7 +164,8 @@ export function normalizePresenceDevicesPut(body: unknown): PresenceDevicesPutRe
     return { ok: false, error: "Expected devices array", status: 400 };
   }
 
-  const devices: { personPath: string; ip: string | null }[] = [];
+  const devices: { personPath: string; ip: string | null; name: string | null }[] =
+    [];
   const seenPath = new Set<string>();
   const seenIp = new Map<string, string>();
 
@@ -125,8 +173,13 @@ export function normalizePresenceDevicesPut(body: unknown): PresenceDevicesPutRe
     if (!row || typeof row !== "object") {
       return { ok: false, error: "Each device must be an object", status: 400 };
     }
-    const r = row as { personPath?: unknown; ip?: unknown };
-    const personPath = normalizePersonPath(r.personPath);
+    const r = row as { personPath?: unknown; ip?: unknown; name?: unknown };
+    let personPath = normalizePersonPath(r.personPath);
+    const name =
+      typeof r.name === "string" && r.name.trim() ? r.name.trim() : null;
+    if (!personPath && name) {
+      personPath = localPersonPathFromName(name);
+    }
     if (!personPath) {
       return { ok: false, error: "Invalid personPath", status: 400 };
     }
@@ -157,7 +210,11 @@ export function normalizePresenceDevicesPut(body: unknown): PresenceDevicesPutRe
       }
       seenIp.set(ip, personPath);
     }
-    devices.push({ personPath, ip });
+    devices.push({
+      personPath,
+      ip,
+      name: name || displayNameFromPersonPath(personPath),
+    });
   }
 
   return { ok: true, devices };

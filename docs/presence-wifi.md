@@ -6,7 +6,7 @@ FamilyBoard shows which family members are home by probing reserved phone IPs on
 
 1. **DHCP reservations** on your router for each phone.
 2. On each phone, for the **home SSID only**, turn **Private Wi‑Fi Address** off.
-3. In FamilyBoard **Settings → Who’s home**, assign each wiki `people/` page an IP (or leave blank for None). Mappings live in `DATA_DIR/presence-devices.json` (not the wiki).
+3. In FamilyBoard **Settings → Who’s home**, **Add person** (name + reserved phone IP). Topic pages under `people/` (pets, relationship notes, bike fit, …) are **not** listed. Person wiki pages only appear if they have `slack: U…` or `presence: true` in frontmatter. Mappings live in `DATA_DIR/presence-devices.json` (not the wiki).
 4. Wait about a minute — the in-app probe updates `DATA_DIR/presence-state.json` and the **Who’s home** widget.
 
 FamilyBoard must be able to reach those IPs on the LAN (same requirement as Hue). If Hue already works from the TrueNAS app, presence probing should too.

@@ -15,6 +15,7 @@ import {
   writePresenceState,
   writeStoredPresenceDevices,
 } from "./presence-store";
+import { isPresenceEligibleWikiPerson } from "./presence-eligible";
 import { isWikilmGithubConfigured, loadWikiPages } from "./wikilm-github";
 
 export {
@@ -23,6 +24,7 @@ export {
   type PresenceDeviceMapping,
   type PresenceSnapshot,
 };
+export { isPresenceEligibleWikiPerson } from "./presence-eligible";
 
 export function getPresenceReportToken(): string | null {
   return process.env.PRESENCE_REPORT_TOKEN?.trim() || null;
@@ -49,6 +51,10 @@ export async function listWikiPresencePeople(): Promise<
     for (const page of pages) {
       if (!page.path.toLowerCase().startsWith("people/")) continue;
       if (!page.path.toLowerCase().endsWith(".md")) continue;
+      // Skip nested topic pages under people/ (only top-level person files).
+      const rest = page.path.slice("people/".length);
+      if (rest.includes("/")) continue;
+      if (!isPresenceEligibleWikiPerson(page.content)) continue;
       out.push({
         path: page.path,
         name:

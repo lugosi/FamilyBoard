@@ -14,7 +14,7 @@ const DEVICES_FILE = "presence-devices.json";
 const STATE_FILE = "presence-state.json";
 
 export type StoredPresenceDevices = {
-  devices: { personPath: string; ip: string | null }[];
+  devices: { personPath: string; ip: string | null; name: string | null }[];
   awayAfterMs?: number;
 };
 
@@ -24,14 +24,20 @@ export async function readStoredPresenceDevices(): Promise<StoredPresenceDevices
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== "object") return { devices: [] };
     const o = parsed as { devices?: unknown; awayAfterMs?: unknown };
-    const devices: { personPath: string; ip: string | null }[] = [];
+    const devices: { personPath: string; ip: string | null; name: string | null }[] =
+      [];
     if (Array.isArray(o.devices)) {
       for (const row of o.devices) {
         if (!row || typeof row !== "object") continue;
-        const r = row as { personPath?: unknown; ip?: unknown };
+        const r = row as { personPath?: unknown; ip?: unknown; name?: unknown };
         const personPath = normalizePersonPath(r.personPath);
         if (!personPath) continue;
-        devices.push({ personPath, ip: normalizeIp(r.ip) });
+        devices.push({
+          personPath,
+          ip: normalizeIp(r.ip),
+          name:
+            typeof r.name === "string" && r.name.trim() ? r.name.trim() : null,
+        });
       }
     }
     const awayAfterMs =
@@ -47,13 +53,14 @@ export async function readStoredPresenceDevices(): Promise<StoredPresenceDevices
 }
 
 export async function writeStoredPresenceDevices(
-  devices: { personPath: string; ip: string | null }[],
+  devices: { personPath: string; ip: string | null; name?: string | null }[],
   awayAfterMs?: number,
 ): Promise<StoredPresenceDevices> {
   const next: StoredPresenceDevices = {
     devices: devices.map((d) => ({
       personPath: d.personPath,
       ip: d.ip,
+      name: d.name?.trim() || null,
     })),
   };
   if (awayAfterMs != null) next.awayAfterMs = awayAfterMs;
