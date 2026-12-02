@@ -3,7 +3,7 @@
 // - Caches immutable Next static chunks & icons for fast phone launches.
 // - Provides a clean offline screen with a Retry button when the home server is unreachable.
 
-const CACHE_NAME = "familyboard-static-v1";
+const CACHE_NAME = "familyboard-static-v2";
 
 const OFFLINE_HTML = `<!doctype html>
 <html lang="en">
