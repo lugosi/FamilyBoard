@@ -1,13 +1,20 @@
 import { NextResponse } from "next/server";
-import { listHueAreas } from "@/lib/hue";
+import { formatHueError, HueError, listHueAreas } from "@/lib/hue";
 
 export async function GET() {
   try {
     const areas = await listHueAreas();
     return NextResponse.json({ areas });
   } catch (e) {
-    const message = e instanceof Error ? e.message : "hue_error";
-    const status = /not set up|not configured/i.test(message) ? 501 : 502;
-    return NextResponse.json({ error: message }, { status });
+    const message = formatHueError(e);
+    if (e instanceof HueError) {
+      const status =
+        e.code === "not_configured" ? 501 : e.code === "unauthorized" ? 401 : 502;
+      return NextResponse.json(
+        { error: message, code: e.code, hint: e.hint },
+        { status },
+      );
+    }
+    return NextResponse.json({ error: message }, { status: 502 });
   }
 }

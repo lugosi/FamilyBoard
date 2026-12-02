@@ -612,6 +612,8 @@ export function Board({
   const [todayEvents, setTodayEvents] = useState<CalendarEvent[]>([]);
   const [areas, setAreas] = useState<HueArea[]>([]);
   const [hueAnyLightOn, setHueAnyLightOn] = useState(false);
+  const [hueError, setHueError] = useState<string | null>(null);
+  const [hueNeedsPair, setHueNeedsPair] = useState(false);
   const [weather, setWeather] = useState<Record<string, unknown> | null>(null);
   const [catlink, setCatlink] = useState<CatlinkSnapshot | null>(null);
   const [catlinkLinkPhone, setCatlinkLinkPhone] = useState("");
@@ -1021,9 +1023,22 @@ export function Board({
         if (signal?.aborted) return;
         if (hRes.status === 501) {
           setAreas([]);
+          setHueError(null);
+          setHueNeedsPair(false);
         } else if (hRes.ok) {
           const data = (await hRes.json()) as { areas: HueArea[] };
           setAreas(data.areas ?? []);
+          setHueError(null);
+          setHueNeedsPair(false);
+        } else {
+          setAreas([]);
+          const j = (await hRes.json().catch(() => ({}))) as {
+            error?: string;
+            hint?: string;
+            code?: string;
+          };
+          setHueError([j.error, j.hint].filter(Boolean).join(" — ") || "Hue bridge unreachable");
+          setHueNeedsPair(hRes.status === 401 || j.code === "unauthorized");
         }
         if (lRes.ok) {
           const lightData = (await lRes.json()) as {
@@ -1038,6 +1053,8 @@ export function Board({
       } else {
         setAreas([]);
         setHueAnyLightOn(false);
+        setHueError(null);
+        setHueNeedsPair(false);
       }
 
       if (s.spotifyConfigured && s.spotifyLinked) {
@@ -1889,12 +1906,41 @@ export function Board({
       ok?: boolean;
       error?: string;
       hint?: string;
+      bridgeIp?: string;
     };
     if (!res.ok) {
       setMessage([j.error, j.hint].filter(Boolean).join(" — "));
       return;
     }
-    setMessage("Hue bridge paired. Lights should appear shortly.");
+    setMessage(
+      j.bridgeIp
+        ? `Hue bridge paired at ${j.bridgeIp}. Lights should appear shortly.`
+        : "Hue bridge paired. Lights should appear shortly.",
+    );
+    await fetchBoard();
+  }
+
+  async function rediscoverHue() {
+    setBusy("hue-rediscover");
+    setMessage(null);
+    const res = await fetch("/api/hue/rediscover", { method: "POST" });
+    setBusy(null);
+    const j = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      bridgeIp?: string;
+      error?: string;
+      hint?: string;
+    };
+    if (!res.ok) {
+      setMessage([j.error, j.hint].filter(Boolean).join(" — "));
+      setHueError([j.error, j.hint].filter(Boolean).join(" — ") || "Could not find the Hue bridge");
+      return;
+    }
+    setMessage(
+      j.bridgeIp
+        ? `Found Hue bridge at ${j.bridgeIp}.`
+        : "Found Hue bridge.",
+    );
     await fetchBoard();
   }
 
@@ -3981,34 +4027,80 @@ export function Board({
                       </button>
                     </div>
                   </div>
-                  {collapsedWidgets.hue ? null : !status?.hueBridgeIp ? (
-                    <p className="mt-3 text-base text-slate-400 sm:text-lg">
-                      Set{" "}
-                      <code className="rounded bg-slate-800 px-1 py-0.5 text-slate-200">
-                        HUE_BRIDGE_IP
-                      </code>{" "}
-                      on the server.
-                    </p>
-                  ) : !status.huePaired ? (
+                  {collapsedWidgets.hue ? null : !status?.huePaired ? (
                     <div className="mt-3 space-y-3 text-base text-slate-300 sm:text-lg">
                       <p>
+                        {status?.hueBridgeIp
+                          ? `Bridge address on file: ${status.hueBridgeIp}. `
+                          : "No bridge address yet — Find bridge looks it up on the LAN (or set HUE_BRIDGE_IP). "}
                         Press the{" "}
                         <span className="font-medium text-white">link</span> button on
                         the bridge, then pair within about 30 seconds.
                       </p>
-                      <button
-                        type="button"
-                        disabled={busy === "pair"}
-                        onClick={() => void pairHue()}
-                        className="w-full rounded-md bg-amber-500 px-4 py-2.5 text-base font-medium text-slate-950 hover:bg-amber-400 disabled:opacity-50 sm:text-lg"
-                      >
-                        {busy === "pair" ? "Pairing…" : "Pair bridge"}
-                      </button>
+                      <div className="flex flex-col gap-2 sm:flex-row">
+                        <button
+                          type="button"
+                          disabled={busy === "hue-rediscover"}
+                          onClick={() => void rediscoverHue()}
+                          className="w-full rounded-md border border-slate-600 bg-slate-800 px-4 py-2.5 text-base font-medium text-slate-100 hover:bg-slate-700 disabled:opacity-50 sm:text-lg"
+                        >
+                          {busy === "hue-rediscover" ? "Finding…" : "Find bridge"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy === "pair"}
+                          onClick={() => void pairHue()}
+                          className="w-full rounded-md bg-amber-500 px-4 py-2.5 text-base font-medium text-slate-950 hover:bg-amber-400 disabled:opacity-50 sm:text-lg"
+                        >
+                          {busy === "pair" ? "Pairing…" : "Pair bridge"}
+                        </button>
+                      </div>
+                    </div>
+                  ) : hueError ? (
+                    <div className="mt-3 space-y-3 text-base text-slate-300 sm:text-lg">
+                      <p className="text-amber-200/90">{hueError}</p>
+                      <p>
+                        After a blackout the bridge often gets a new IP. Tap{" "}
+                        <span className="font-medium text-white">Find bridge</span> to
+                        rediscover it
+                        {hueNeedsPair
+                          ? "; if that still fails, press the link button and Pair again"
+                          : " (you usually do not need to press the link button)"}
+                        .
+                      </p>
+                      <div className="flex flex-col gap-2 sm:flex-row">
+                        <button
+                          type="button"
+                          disabled={busy === "hue-rediscover"}
+                          onClick={() => void rediscoverHue()}
+                          className="w-full rounded-md bg-amber-500 px-4 py-2.5 text-base font-medium text-slate-950 hover:bg-amber-400 disabled:opacity-50 sm:text-lg"
+                        >
+                          {busy === "hue-rediscover" ? "Finding…" : "Find bridge"}
+                        </button>
+                        {hueNeedsPair ? (
+                          <button
+                            type="button"
+                            disabled={busy === "pair"}
+                            onClick={() => void pairHue()}
+                            className="w-full rounded-md border border-amber-500/70 bg-amber-500/15 px-4 py-2.5 text-base font-medium text-amber-100 hover:bg-amber-500/25 disabled:opacity-50 sm:text-lg"
+                          >
+                            {busy === "pair" ? "Pairing…" : "Pair bridge"}
+                          </button>
+                        ) : null}
+                      </div>
                     </div>
                   ) : areas.length === 0 ? (
-                    <p className="mt-3 text-base text-slate-400 sm:text-lg">
-                      No rooms or zones found.
-                    </p>
+                    <div className="mt-3 space-y-3 text-base text-slate-400 sm:text-lg">
+                      <p>No rooms or zones found.</p>
+                      <button
+                        type="button"
+                        disabled={busy === "hue-rediscover"}
+                        onClick={() => void rediscoverHue()}
+                        className="w-full rounded-md border border-slate-600 bg-slate-800 px-4 py-2.5 text-base font-medium text-slate-100 hover:bg-slate-700 disabled:opacity-50 sm:text-lg"
+                      >
+                        {busy === "hue-rediscover" ? "Finding…" : "Find bridge"}
+                      </button>
+                    </div>
                   ) : (
                     <div className="mt-2.5 space-y-2.5">
                       <ul className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">

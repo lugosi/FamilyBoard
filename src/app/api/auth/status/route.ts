@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getNestProjectId, readGoogleTokens } from "@/lib/google";
-import { getHueBridgeIp, readHueUsername } from "@/lib/hue";
+import { getKnownHueBridgeIp, readHueUsername } from "@/lib/hue";
 import { readSpotifyTokens } from "@/lib/spotify";
 import { getWeatherCoordinates } from "@/lib/weather";
 import { getCatlinkEnvReady, isCatlinkLinked } from "@/lib/catlink";
@@ -20,7 +20,7 @@ import {
 export async function GET(request: Request) {
   const google = await readGoogleTokens();
   const spotify = await readSpotifyTokens();
-  const hueIp = getHueBridgeIp();
+  const hueIp = await getKnownHueBridgeIp();
   const hueUser = await readHueUsername();
   const weather = getWeatherCoordinates();
   const nestProjectId = getNestProjectId();
@@ -78,7 +78,8 @@ export async function GET(request: Request) {
     spotifyConfigured: Boolean(
       process.env.SPOTIFY_CLIENT_ID && process.env.SPOTIFY_CLIENT_SECRET,
     ),
-    hueReady: Boolean(hueIp && hueUser),
+    // Username is enough: bridge IP is cached and rediscovered after DHCP changes.
+    hueReady: Boolean(hueUser),
     hueBridgeIp: hueIp,
     huePaired: Boolean(hueUser),
     weatherConfigured: Boolean(weather),

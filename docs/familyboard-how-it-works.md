@@ -2,13 +2,13 @@
 title: How FamilyBoard and its assistant work
 summary: Plain-language tour of the FamilyBoard dashboard and the AI assistant (tools, approvals, memory, scheduler), its current limits, and a list of idea starters.
 tags: [familyboard, assistant, overview, ideas]
-updated: 2026-12-01
-last_reviewed: 2026-12-01
+updated: 2026-12-02
+last_reviewed: 2026-12-02
 ---
 
 # How FamilyBoard and its assistant work
 
-**Last reviewed: 2026-12-01** (against the code at that date). Source of truth is `docs/familyboard-how-it-works.md` in the FamilyBoard repo; the wiki copy at `familyboard/how-it-works.md` is published from it, so edit the repo file, not the wiki page.
+**Last reviewed: 2026-12-02** (against the code at that date). Source of truth is `docs/familyboard-how-it-works.md` in the FamilyBoard repo; the wiki copy at `familyboard/how-it-works.md` is published from it, so edit the repo file, not the wiki page.
 
 Written so Caroline can skim it and brainstorm what to build next. Snapshot of the code as of early December 2026. If something here disagrees with the app, the app wins.
 
@@ -31,7 +31,7 @@ An optional unlock code can protect it if it is reachable from the internet (PWA
 | **Clock** | Time. The board turns greyscale on the night-mode schedule in Settings. The default is 10pm or sunset, whichever is later, until 7am or sunrise, whichever is earlier. |
 | **Weather** | Now, high/low, rain chance, and morning / afternoon / night summary. Free Open-Meteo data, no account. |
 | **Indoor (Nest)** | Thermostat readings with indoor temperature and humidity charts, and controls. Uses Google Nest. Needs a one-time Google Device Access setup. |
-| **Hue** | Philips Hue lights on the home network. Scenes: bright, relax, focus, nightlight. |
+| **Hue** | Philips Hue lights on the home network. Scenes: bright, relax, focus, nightlight. Remembers the bridge IP and rediscovers it after a power outage (Find bridge); press the bridge link button only when pairing is needed again. |
 | **Spotify** | Now playing, devices, play/pause/skip/volume, and a built-in web player. Needs Spotify Premium. |
 | **Catlink** | Litter box: Clean, Refill, Change bag, Reset; cat weight, pee and poop counts today; red blinking alert when the waste bin is full. |
 | **Petlibro** | Cat feeder and water fountain: portions eaten, water drunk, food and water level. Feeds long-term diet history. |

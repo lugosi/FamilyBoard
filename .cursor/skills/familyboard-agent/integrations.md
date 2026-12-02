@@ -10,7 +10,7 @@ Read this when editing CatLink, Spotify, Hue, Nest, Google Calendar, Weather, or
 |------|-------------|
 | `google-tokens.json` | Google Calendar + Nest + Gmail OAuth |
 | `spotify-tokens.json` | Spotify OAuth |
-| `hue.json` | Hue bridge username |
+| `hue.json` | Hue bridge username + last-known `bridgeIp` / `bridgeId` |
 | `catlink-session.json` | CatLink token, phone, phoneIac, apiBase |
 | `petlibro-session.json` | Petlibro email, password, token, region, apiBase |
 | `cat-diet-history.json` | Rolling ~180 local days of cat weight + food + water |
@@ -114,11 +114,12 @@ Env: `PETLIBRO_EMAIL`, `PETLIBRO_PASSWORD`, optional `PETLIBRO_REGION`, `PETLIBR
 
 ## Hue (`src/lib/hue.ts`)
 
-- LAN to bridge; pair via `/api/hue/pair` (press bridge button).
+- LAN to bridge; pair via `/api/hue/pair` (press bridge button). Manual rediscovery: `POST /api/hue/rediscover` (Board **Find bridge**).
 - Themes: `bright | relax | focus | nightlight`.
 - Brightness: percent 0-100 (`brightness` on `controlHueArea`, `control_lights`, and `PATCH /api/hue/areas/:id`) mapped to Hue `bri` 1-254; 0 = off. Logic and validation live in `src/lib/hue-action.ts` (unit-tested in `scripts/hue-brightness.test.mjs`). Brightness + theme overrides the theme's `bri`; `on:false` + brightness > 0 is rejected. `listHueAreas` returns the group's last-set `brightness` percent (not live bulb state). Not yet verified against a live bridge.
-- Persist username in `hue.json`; needs `HUE_BRIDGE_IP`.
-- Agent tools (when paired): `list_lights`, `control_lights` (room name match via `squashHueAreaName`). Also Spotify `spotify_control` and CatLink `catlink_control` when those integrations are ready (`src/lib/agent-device-tools.ts`).
+- Persist username + last working `bridgeIp` / `bridgeId` in `hue.json`. `HUE_BRIDGE_IP` is an optional bootstrap hint only.
+- **After a blackout / DHCP change:** cached IP is preferred; if it fails, clear it, call `discovery.meethue.com`, probe candidates, and replace the cache. Username usually still works — link button only when unauthorized / unpaired. Tests: `scripts/hue-rediscover.test.mjs`.
+- Agent tools (when paired): `list_lights`, `control_lights` (room name match via `squashHueAreaName`); errors include Find-bridge / re-pair hints. Also Spotify `spotify_control` and CatLink `catlink_control` when those integrations are ready (`src/lib/agent-device-tools.ts`).
 
 ## Nest (`src/lib/nest-sdm.ts`, `nest-climate-history.ts`)
 
