@@ -68,6 +68,7 @@ Never conflate these.
 - Default home view: `DEFAULT_HOME_CALENDAR_WEEKS = 3` via `defaultCalendarRangeKeys`
 - Auto-advance current week when still on default weeks range (60s + visibility)
 - Range keys are local `YYYY-MM-DD`; API `to` is exclusive via `rangeKeysToIso`
+- **Display timezone** (`display-timezone.ts` + `useDisplayTimeZone`): clock/calendar labels use browser zone when away from Pacific; Settings can force Pacific (`localStorage`). Calendar **writes** stay Pacific via `calendar-time.ts` / `DEFAULT_TIMEZONE`.
 
 ## Weather
 

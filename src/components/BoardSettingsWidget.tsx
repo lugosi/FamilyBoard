@@ -39,6 +39,10 @@ export function BoardSettingsWidget({
   saving,
   onChange,
   nightStatus,
+  showPacificToggle,
+  preferPacific,
+  onPreferPacificChange,
+  displayTimeZoneLabel,
 }: {
   collapsed: boolean;
   onToggleCollapse: () => void;
@@ -47,6 +51,11 @@ export function BoardSettingsWidget({
   saving: boolean;
   onChange: (patch: Partial<BoardSettings>) => void;
   nightStatus?: string;
+  /** When the browser is away from Pacific (or Pacific is forced), show the stick-to-Pacific toggle. */
+  showPacificToggle?: boolean;
+  preferPacific?: boolean;
+  onPreferPacificChange?: (value: boolean) => void;
+  displayTimeZoneLabel?: string;
 }) {
   const settings = snapshot?.settings;
   const defaultLabel =
@@ -125,6 +134,37 @@ export function BoardSettingsWidget({
               {snapshot.geminiConfigured ? "" : " Set GEMINI_API_KEY to enable it."}
             </p>
           </div>
+
+          {showPacificToggle && onPreferPacificChange ? (
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className={FIELD_LABEL} id="board-pacific-tz-label">
+                  Show Pacific time
+                </p>
+                <p className="text-xs text-slate-400 sm:text-sm">
+                  {preferPacific
+                    ? `Clock and calendar use Pacific (${displayTimeZoneLabel ?? "PT"}) for family planning.`
+                    : `Using this device’s zone (${displayTimeZoneLabel ?? "local"}). Turn on to match home (Pacific).`}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={Boolean(preferPacific)}
+                aria-labelledby="board-pacific-tz-label"
+                className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${
+                  preferPacific ? "bg-sky-500" : "bg-slate-700"
+                }`}
+                onClick={() => onPreferPacificChange(!preferPacific)}
+              >
+                <span
+                  className={`absolute left-0.5 top-0.5 h-6 w-6 rounded-full bg-white shadow transition-transform ${
+                    preferPacific ? "translate-x-5" : "translate-x-0"
+                  }`}
+                />
+              </button>
+            </div>
+          ) : null}
 
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-3">
