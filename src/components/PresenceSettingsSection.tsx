@@ -16,12 +16,23 @@ const INPUT =
 
 export function PresenceSettingsSection() {
   const [people, setPeople] = useState<PresencePersonRow[]>([]);
-  const [wikiConfigured, setWikiConfigured] = useState(true);
   const [draftIps, setDraftIps] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newIp, setNewIp] = useState("");
+
+  const applyRows = useCallback((rows: PresencePersonRow[]) => {
+    setPeople(rows);
+    const drafts: Record<string, string> = {};
+    for (const p of rows) {
+      drafts[p.personPath] = p.ip ?? "";
+    }
+    setDraftIps(drafts);
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -30,27 +41,19 @@ export function PresenceSettingsSection() {
       const res = await fetch("/api/presence/devices");
       const data = (await res.json()) as {
         people?: PresencePersonRow[];
-        wikiConfigured?: boolean;
         error?: string;
       };
       if (!res.ok) {
         setError(data.error || "Could not load presence mappings");
         return;
       }
-      const rows = data.people ?? [];
-      setPeople(rows);
-      setWikiConfigured(data.wikiConfigured !== false);
-      const drafts: Record<string, string> = {};
-      for (const p of rows) {
-        drafts[p.personPath] = p.ip ?? "";
-      }
-      setDraftIps(drafts);
+      applyRows(data.people ?? []);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [applyRows]);
 
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -59,15 +62,16 @@ export function PresenceSettingsSection() {
     return () => window.clearTimeout(t);
   }, [load]);
 
-  async function save() {
+  async function save(rows: PresencePersonRow[], ips: Record<string, string>) {
     setSaving(true);
     setError(null);
     setNotice(null);
     try {
-      const devices = people.map((p) => {
-        const raw = (draftIps[p.personPath] ?? "").trim();
+      const devices = rows.map((p) => {
+        const raw = (ips[p.personPath] ?? "").trim();
         return {
           personPath: p.personPath,
+          name: p.name,
           ip: raw === "" || /^none$/i.test(raw) ? null : raw,
         };
       });
@@ -82,20 +86,52 @@ export function PresenceSettingsSection() {
       };
       if (!res.ok) {
         setError(data.error || "Save failed");
-        return;
+        return false;
       }
-      const rows = data.people ?? [];
-      setPeople(rows);
-      const drafts: Record<string, string> = {};
-      for (const p of rows) {
-        drafts[p.personPath] = p.ip ?? "";
-      }
-      setDraftIps(drafts);
+      applyRows(data.people ?? []);
       setNotice("Saved");
+      return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      return false;
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function addPerson() {
+    const name = newName.trim();
+    if (!name) {
+      setError("Enter a name");
+      return;
+    }
+    const ipRaw = newIp.trim();
+    const nextRows = [
+      ...people,
+      {
+        personPath: `local/${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+        name,
+        ip: ipRaw || null,
+      },
+    ];
+    const nextIps = {
+      ...draftIps,
+      [`local/${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`]: ipRaw,
+    };
+    // Prefer server-normalized path from save response.
+    const ok = await save(
+      nextRows.map((p) => ({
+        ...p,
+        personPath: p.personPath.startsWith("local/")
+          ? p.personPath
+          : p.personPath,
+      })),
+      nextIps,
+    );
+    if (ok) {
+      setNewName("");
+      setNewIp("");
+      setAdding(false);
     }
   }
 
@@ -109,9 +145,10 @@ export function PresenceSettingsSection() {
         <div className="min-w-0">
           <p className={FIELD_LABEL}>Who&apos;s home</p>
           <p className="text-xs text-slate-400 sm:text-sm">
-            Map each wiki person to a reserved phone IP, or leave blank for None.
-            Turn off Private Wi‑Fi Address on the home SSID. FamilyBoard probes
-            these IPs on the LAN (same path as Hue).
+            Assign a reserved phone IP (or leave blank for None). Add people by
+            name here — wiki topic pages (cats, relationships, bike fit) are not
+            listed. Person wiki pages with <code className="text-slate-300">slack:</code>{" "}
+            or <code className="text-slate-300">presence: true</code> also appear.
           </p>
         </div>
         <button
@@ -125,22 +162,18 @@ export function PresenceSettingsSection() {
       </div>
 
       {loading ? (
-        <p className="text-sm text-slate-400">Loading people…</p>
-      ) : !wikiConfigured ? (
-        <p className="rounded-lg border border-slate-700 bg-slate-950/50 px-3 py-2 text-sm text-slate-400">
-          Wiki is not configured, so there are no people pages to map. Set{" "}
-          <code className="text-slate-300">WIKILM_GITHUB_TOKEN</code> first.
-        </p>
+        <p className="text-sm text-slate-400">Loading…</p>
       ) : people.length === 0 ? (
         <p className="rounded-lg border border-slate-700 bg-slate-950/50 px-3 py-2 text-sm text-slate-400">
-          No <code className="text-slate-300">people/</code> wiki pages yet.
+          Nobody mapped yet. Use <span className="text-slate-200">Add person</span>{" "}
+          for each family phone.
         </p>
       ) : (
         <ul className="space-y-2">
           {people.map((p) => (
             <li
               key={p.personPath}
-              className="grid grid-cols-[minmax(0,1fr)_minmax(8rem,10rem)] items-center gap-2"
+              className="grid grid-cols-[minmax(0,1fr)_minmax(8rem,10rem)_auto] items-center gap-2"
             >
               <label
                 className="truncate text-base text-slate-100"
@@ -165,18 +198,79 @@ export function PresenceSettingsSection() {
                 }
                 aria-label={`IP for ${p.name}`}
               />
+              <button
+                type="button"
+                className="rounded-md px-2 py-1 text-xs text-slate-400 hover:bg-slate-800 hover:text-rose-300"
+                title={`Remove ${p.name}`}
+                onClick={() => {
+                  const next = people.filter((x) => x.personPath !== p.personPath);
+                  const nextIps = { ...draftIps };
+                  delete nextIps[p.personPath];
+                  void save(next, nextIps);
+                }}
+              >
+                Remove
+              </button>
             </li>
           ))}
         </ul>
       )}
 
-      {people.length > 0 && wikiConfigured ? (
+      {adding ? (
+        <div className="grid gap-2 rounded-lg border border-slate-700 bg-slate-950/40 p-2 sm:grid-cols-[minmax(0,1fr)_minmax(8rem,10rem)_auto_auto]">
+          <input
+            className={INPUT}
+            placeholder="Name"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            aria-label="Person name"
+          />
+          <input
+            className={INPUT}
+            inputMode="decimal"
+            placeholder="IP (optional)"
+            value={newIp}
+            onChange={(e) => setNewIp(e.target.value)}
+            aria-label="Phone IP"
+          />
+          <button
+            type="button"
+            className="rounded-md bg-sky-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+            disabled={saving || !newName.trim()}
+            onClick={() => void addPerson()}
+          >
+            Add
+          </button>
+          <button
+            type="button"
+            className="rounded-md border border-slate-700 px-3 py-1.5 text-sm text-slate-300"
+            onClick={() => {
+              setAdding(false);
+              setNewName("");
+              setNewIp("");
+            }}
+          >
+            Cancel
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="rounded-md border border-slate-700 px-3 py-1.5 text-sm text-slate-200 hover:border-slate-500"
+          onClick={() => setAdding(true)}
+          disabled={loading || saving}
+        >
+          Add person
+        </button>
+      )}
+
+      {people.length > 0 ? (
         <div className="flex flex-wrap items-center gap-2 pt-1">
           <button
             type="button"
             className="rounded-md bg-sky-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-sky-500 disabled:opacity-50"
             disabled={!dirty || saving}
-            onClick={() => void save()}
+            onClick={() => void save(people, draftIps)}
           >
             {saving ? "Saving…" : "Save mappings"}
           </button>
