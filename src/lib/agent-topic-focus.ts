@@ -10,10 +10,16 @@ import type { GeminiMessage } from "./gemini";
  * words, the model used to revive an older open-loop / calendar item (brunch
  * after a Kinstretch answer). `acknowledgmentToolError` blocks tools on those
  * turns; the prompt tells the model to stay with the last subject briefly.
+ *
+ * Self-knowledge asks (“what do you know about me”) are another: the model
+ * treated open-loops / calendar leftovers as “things I know about you” and
+ * tacked on brunch / screenshot hedges. `isSelfKnowledgeAsk` + index filtering
+ * keep those turns on durable personal facts only.
  */
 export const TOPIC_FOCUS_RULES = [
   "The latest user message is the only task. Earlier messages are background: use them only when the latest message clearly continues that subject (a short follow-up, or “that” / “it” / “save that”). When the latest message is a new subject, answer only that subject. Do not recap, continue, or write about the earlier one.",
   "When the latest message is only an acknowledgment (Cool, Thanks, Nice, Got it, 👍, and similar — not Yes / OK / Sure confirming an offer you just made), reply briefly about the last subject only. Do not call tools. Do not bring back an earlier open loop, calendar item, shopping thread, or personal-context note.",
+  "When they ask what you know / remember about them (their profile, prefs, or personal context summary), answer with durable personal facts only. Do not mention open loops, pending tasks, upcoming calendar items, or hedge about older screenshots or attachments unless they asked about those. Open loops and plans belong only when they ask about tasks, plans, or what’s coming up.",
   "Wiki writes — family wiki and `.context/` — must record the latest message, or, when it is a vague follow-up (“update wiki”, “save that”), what the recent conversation was about. A longer note that stays on that subject is allowed. The server rejects a write that is about a different topic. If a write is blocked or fails, never say it was saved: retry with a correct write or state plainly what was not saved.",
 ] as const;
 
@@ -46,6 +52,28 @@ const RECENT_TURNS = 8;
 const ACK_TOOL_ERROR =
   "Blocked: the latest message is only an acknowledgment (like “Cool” or “Thanks”). Reply briefly about the last subject — do not call tools, and do not revive an earlier open loop or calendar item.";
 
+const SELF_KNOWLEDGE_CALENDAR_ERROR =
+  "Blocked: this is a self-knowledge / profile question. Summarize durable personal facts only — do not look up the calendar or revive open loops / brunch-style leftovers.";
+
+const SELF_KNOWLEDGE_OPEN_LOOPS_ERROR =
+  "Blocked: this is a self-knowledge / profile question. Do not read or edit open-loops; answer from profile / prefs / durable topic pages only.";
+
+/** Calendar tools that pull upcoming events into a “about me” answer. */
+const SELF_KNOWLEDGE_BLOCKED_CALENDAR = new Set([
+  "find_events",
+  "create_event",
+  "update_event",
+  "delete_event",
+  "list_calendars",
+]);
+
+/**
+ * “What do you know about me” / profile summary — not “what’s on my plate”
+ * or a topic-specific question that happens to say “about me”.
+ */
+const SELF_KNOWLEDGE_ASK =
+  /\b(?:what\s+do\s+you\s+(?:know|remember|have)\s+about\s+me\b|what\s+have\s+you\s+(?:learned|got|gotten|stored|saved|written)\s+(?:down\s+)?about\s+me\b|tell\s+me\s+what\s+you\s+(?:know|remember)\s+about\s+(?:me|myself)\b|what\s+do\s+you\s+remember\s+about\s+me\b|do\s+you\s+know\s+anything\s+about\s+me\b|who\s+am\s+i\s+to\s+you\b|what(?:'s|\s+is)\s+my\s+(?:profile|personal\s+context)\b|summarize\s+(?:my\s+)?(?:personal\s+)?(?:context|profile|prefs|preferences)\b|what\s+have\s+you\s+got\s+on\s+me\b)/i;
+
 /**
  * True when the latest user message is only a soft acknowledgment (Cool /
  * Thanks / …), not a Yes/OK confirmation of an offer.
@@ -59,6 +87,18 @@ export function isPureAcknowledgment(
 }
 
 /**
+ * True when they asked for a personal-facts / profile summary, not tasks or
+ * upcoming plans.
+ */
+export function isSelfKnowledgeAsk(
+  messages: Pick<GeminiMessage, "role" | "content">[],
+): boolean {
+  const latest = latestUserText(messages);
+  if (!latest.trim()) return false;
+  return isSelfKnowledgeText(latest);
+}
+
+/**
  * Block every tool on a pure-acknowledgment turn so brunch/open-loops cannot
  * win over the last subject (e.g. Kinstretch) after “Cool”.
  */
@@ -68,6 +108,29 @@ export function acknowledgmentToolError(
 ): string | undefined {
   if (!isPureAcknowledgment(messages)) return undefined;
   return ACK_TOOL_ERROR;
+}
+
+/**
+ * On “what do you know about me”, block calendar lookups and open-loops
+ * reads/writes so pending brunch / screenshot leftovers cannot pad the answer.
+ */
+export function selfKnowledgeToolError(
+  messages: Pick<GeminiMessage, "role" | "content">[],
+  tool: string,
+  args: Record<string, unknown> = {},
+): string | undefined {
+  if (!isSelfKnowledgeAsk(messages)) return undefined;
+  if (SELF_KNOWLEDGE_BLOCKED_CALENDAR.has(tool)) return SELF_KNOWLEDGE_CALENDAR_ERROR;
+  if (
+    (tool === "read_wiki_page" ||
+      tool === "edit_wiki_section" ||
+      tool === "rewrite_wiki_page" ||
+      tool === "search_wiki") &&
+    targetsOpenLoops(args)
+  ) {
+    return SELF_KNOWLEDGE_OPEN_LOOPS_ERROR;
+  }
+  return undefined;
 }
 
 export function offTopicWikiWriteError(
@@ -152,6 +215,25 @@ function isAcknowledgmentText(latest: string): boolean {
   // Confirmations of offers stay on the follow-up path, not this one.
   if (FOLLOW_UP.test(withoutEmoji) || FOLLOW_UP_REF.test(withoutEmoji)) return false;
   return PURE_ACK_PHRASE.test(withoutEmoji);
+}
+
+function isSelfKnowledgeText(latest: string): boolean {
+  const body = messageBody(latest).trim();
+  if (!body) return false;
+  return SELF_KNOWLEDGE_ASK.test(body);
+}
+
+function targetsOpenLoops(args: Record<string, unknown>): boolean {
+  for (const key of ["path", "newPath", "query", "q", "text"] as const) {
+    const value = args[key];
+    if (typeof value === "string" && /open-loops\.md\b|\/open-loops\b/i.test(value)) {
+      return true;
+    }
+  }
+  if (typeof args.category === "string" && /open-loops/i.test(args.category)) {
+    return true;
+  }
+  return false;
 }
 
 /** Words that name the save action or the destination, not the subject. */

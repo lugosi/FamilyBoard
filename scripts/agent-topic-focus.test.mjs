@@ -5,7 +5,9 @@ import { test } from "node:test";
 import {
   acknowledgmentToolError,
   isPureAcknowledgment,
+  isSelfKnowledgeAsk,
   offTopicWikiWriteError,
+  selfKnowledgeToolError,
   TOPIC_FOCUS_RULES,
   unsavedWikiWriteNotice,
 } from "../src/lib/agent-topic-focus.ts";
@@ -29,6 +31,9 @@ test("rules say the latest message is the only task and the server rejects off-t
   assert.match(blob, /server rejects a write/);
   assert.match(blob, /acknowledgment/i);
   assert.match(blob, /Cool/);
+  assert.match(blob, /know \/ remember about them/);
+  assert.match(blob, /open loops/);
+  assert.match(blob, /screenshots/);
 });
 
 const kinstretchThread = (latest) => [
@@ -70,6 +75,82 @@ test("Cool blocks calendar and wiki tools so brunch cannot revive", () => {
 test("a real question still allows calendar tools", () => {
   assert.equal(
     acknowledgmentToolError(kinstretchThread("Is there kinstretch tonight?"), "find_events"),
+    undefined,
+  );
+});
+
+const aboutMeThread = (latest) => [
+  {
+    role: "user",
+    content: "Caroline: here's a screenshot of brunch Sunday Dec 13",
+  },
+  {
+    role: "model",
+    content: "Got it — brunch with Benji and Mitsuka on Sunday the 13th.",
+  },
+  { role: "user", content: latest },
+];
+
+test("What do you know about me is a self-knowledge ask", () => {
+  for (const latest of [
+    "What do you know about me?",
+    "Caroline: what do you know about me",
+    "what have you learned about me",
+    "tell me what you remember about me",
+    "do you know anything about me?",
+    "what's my profile",
+    "summarize my personal context",
+  ]) {
+    assert.equal(isSelfKnowledgeAsk(aboutMeThread(latest)), true, latest);
+  }
+});
+
+test("task / plan questions are not self-knowledge asks", () => {
+  for (const latest of [
+    "What's on my plate?",
+    "Any open loops?",
+    "What's coming up this weekend?",
+    "What do you know about my brunch plans?",
+    "Cool",
+  ]) {
+    assert.equal(isSelfKnowledgeAsk(aboutMeThread(latest)), false, latest);
+  }
+});
+
+test("self-knowledge blocks calendar and open-loops tools so brunch cannot pad the answer", () => {
+  const messages = aboutMeThread("What do you know about me?");
+  assert.match(selfKnowledgeToolError(messages, "find_events") ?? "", /self-knowledge/i);
+  assert.match(selfKnowledgeToolError(messages, "list_calendars") ?? "", /self-knowledge/i);
+  assert.match(
+    selfKnowledgeToolError(messages, "read_wiki_page", {
+      path: ".context/U123/open-loops.md",
+    }) ?? "",
+    /open-loops/i,
+  );
+  assert.match(
+    selfKnowledgeToolError(messages, "edit_wiki_section", {
+      path: ".context/U123/open-loops.md",
+      section: "Active",
+      text: "- brunch",
+    }) ?? "",
+    /open-loops/i,
+  );
+  assert.equal(
+    selfKnowledgeToolError(messages, "read_wiki_page", {
+      path: ".context/U123/profile.md",
+    }),
+    undefined,
+  );
+  assert.equal(selfKnowledgeToolError(messages, "search_web"), undefined);
+});
+
+test("non-profile questions still allow calendar and open-loops", () => {
+  const messages = aboutMeThread("What's on my plate this week?");
+  assert.equal(selfKnowledgeToolError(messages, "find_events"), undefined);
+  assert.equal(
+    selfKnowledgeToolError(messages, "read_wiki_page", {
+      path: ".context/U123/open-loops.md",
+    }),
     undefined,
   );
 });
@@ -221,6 +302,9 @@ test("agent.ts wires topic focus, acknowledgment blocking, and drops the always-
   assert.match(agent, /acknowledgmentToolError/);
   assert.match(agent, /isPureAcknowledgment/);
   assert.match(agent, /acknowledgmentTurn/);
+  assert.match(agent, /isSelfKnowledgeAsk/);
+  assert.match(agent, /selfKnowledgeToolError/);
+  assert.match(agent, /omitOpenLoopsFromPersonalIndex/);
   assert.doesNotMatch(agent, /Skipping write-back is a bug/);
   assert.doesNotMatch(agent, /MUST have called a silent/);
 });

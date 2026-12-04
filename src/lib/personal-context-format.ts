@@ -35,6 +35,9 @@ export {
   formatContextFact,
   isFactStale,
   newContextFact,
+  omitOpenLoopsFromPersonalIndex,
+  omitPersonalContextBasenames,
+  OPEN_LOOPS_BASENAME,
   parseContextFactLine,
   type ContextFact,
   type ContextPageForIndex,
@@ -109,11 +112,12 @@ export function wikiWriteTargetsContext(args: Record<string, unknown>): boolean 
 export function buildPersonalContextIndex(
   pages: readonly ContextPageForIndex[],
   slackUserId: string,
-  opts?: { budget?: number; today?: string },
+  opts?: { budget?: number; today?: string; omitBasenames?: readonly string[] },
 ): string {
   return buildPersonalContextFactIndex(pages, personalFolder(slackUserId), {
     budget: opts?.budget ?? PERSONAL_INDEX_BUDGET,
     today: opts?.today,
+    omitBasenames: opts?.omitBasenames,
   });
 }
 
