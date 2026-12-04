@@ -130,6 +130,7 @@ test("slack bot and agent wire silent .context facts with TTL", () => {
   assert.match(bot, /preparePersonalContextForSlack/);
   assert.match(bot, /personalContext/);
   assert.match(bot, /ensurePets:\s*true/);
+  assert.match(bot, /recordPraisedAnswerOnAck/);
   const agent = readFileSync(new URL("../src/lib/agent.ts", import.meta.url), "utf8");
   assert.match(agent, /PERSONAL CONTEXT/);
   assert.match(agent, /latest user message/);
@@ -139,6 +140,7 @@ test("slack bot and agent wire silent .context facts with TTL", () => {
   assert.match(agent, /30×weight/);
   assert.match(agent, /STALE/);
   assert.match(agent, /open-loops\.md/);
+  assert.match(agent, /Worked well:/);
   assert.match(agent, /Topic-agnostic/);
   assert.match(agent, /create_wiki_page with category/);
   assert.match(agent, /apply immediately with NO Approve/);
@@ -155,6 +157,8 @@ test("slack bot and agent wire silent .context facts with TTL", () => {
   );
   assert.match(format, /personalPetsTemplate/);
   assert.match(format, /pets\.md/);
+  assert.match(format, /praised-answers\.md/);
+  assert.match(format, /personalPraisedAnswersTemplate/);
 });
 
 test("create_wiki_page on an existing .context page appends silently", () => {

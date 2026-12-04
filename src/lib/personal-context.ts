@@ -11,15 +11,26 @@ import {
 } from "./wiki-format";
 import {
   buildPersonalContextIndex,
+  bumpFactOnRecurrence,
+  extractContextFacts,
+  formatContextFact,
+  newContextFact,
   personalContextPaths,
   personalIndexTemplate,
   personalOpenLoopsTemplate,
   personalPetsTemplate,
+  personalPraisedAnswersTemplate,
   personalProfileTemplate,
   personalStravaTemplate,
   type PersonalContextDepth,
 } from "./personal-context-format";
 import {
+  buildWorkedWellGist,
+  findPraisedExchange,
+  mergeWorkedWellFact,
+} from "./praised-answer-format";
+import {
+  editWikiSection,
   ensureWikiSkillIfMissing,
   isWikilmGithubConfigured,
   loadWikiPages,
@@ -167,5 +178,91 @@ export async function preparePersonalContextForSlack(input: {
       e instanceof Error ? e.message : e,
     );
     return null;
+  }
+}
+
+export type PraisedAnswerRecordResult =
+  | { status: "skipped"; reason: string }
+  | { status: "recorded"; action: "added" | "bumped" | "unchanged"; path: string; gist: string };
+
+/**
+ * On Cool/Thanks: server-write a short “Worked well: …” fact under
+ * `.context/<U>/praised-answers.md`. Does not use agent tools (ack turns block them).
+ * Best-effort — never throws to the Slack reply path.
+ */
+export async function recordPraisedAnswerOnAck(input: {
+  slackUserId: string;
+  displayName?: string | null;
+  messages: { role: string; content: string }[];
+  /** True when the latest user text is only a soft acknowledgment. */
+  isAckText: (latest: string) => boolean;
+}): Promise<PraisedAnswerRecordResult> {
+  try {
+    if (!isWikilmGithubConfigured()) {
+      return { status: "skipped", reason: "wiki_unconfigured" };
+    }
+    const slackUserId = normalizeSlackUserId(input.slackUserId);
+    if (!slackUserId) return { status: "skipped", reason: "no_slack_user" };
+
+    const exchange = findPraisedExchange(input.messages, input.isAckText);
+    if (!exchange) return { status: "skipped", reason: "no_exchange" };
+
+    const gist = buildWorkedWellGist(exchange.ask, exchange.reply);
+    if (!gist.replace(/^Worked well:\s*/i, "").trim()) {
+      return { status: "skipped", reason: "empty_gist" };
+    }
+
+    const today = todayInFamilyZone();
+    const paths = personalContextPaths(slackUserId);
+    const displayName = input.displayName?.trim() || slackUserId;
+    await ensurePage(
+      paths.praisedAnswers,
+      personalPraisedAnswersTemplate(slackUserId, displayName, today),
+      `context: seed ${paths.folder}/praised-answers`,
+    );
+
+    const pages = await loadWikiPages({ bypassCache: true });
+    const page = pages.find((p) => p.path === paths.praisedAnswers);
+    const existing = page ? extractContextFacts(page.body ?? page.content ?? "") : [];
+    const merged = mergeWorkedWellFact({
+      existing,
+      gistText: gist,
+      today,
+      bump: bumpFactOnRecurrence,
+      create: newContextFact,
+      format: formatContextFact,
+    });
+
+    if (merged.action === "unchanged") {
+      return {
+        status: "recorded",
+        action: "unchanged",
+        path: paths.praisedAnswers,
+        gist: merged.fact.text,
+      };
+    }
+
+    await editWikiSection({
+      path: paths.praisedAnswers,
+      section: "Facts",
+      text: merged.factLines,
+      mode: "replace",
+    });
+
+    return {
+      status: "recorded",
+      action: merged.action,
+      path: paths.praisedAnswers,
+      gist: merged.fact.text,
+    };
+  } catch (e) {
+    console.warn(
+      "[personal-context] praised-answer write failed:",
+      e instanceof Error ? e.message : e,
+    );
+    return {
+      status: "skipped",
+      reason: e instanceof Error ? e.message : "write_failed",
+    };
   }
 }

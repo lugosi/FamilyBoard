@@ -24,6 +24,7 @@ import {
 } from "./image-extraction-format";
 import { cacheImageReadings, listReadings } from "./image-extractions";
 import { clearChatHistory, getChatHistory, saveChatHistory } from "./chat-memory";
+import { isPureAcknowledgment } from "./agent-topic-focus";
 import {
   clipSlackText,
   downloadSlackFile,
@@ -415,6 +416,30 @@ async function handle(msg: Incoming): Promise<void> {
         "[personal-context] skipped:",
         e instanceof Error ? e.message : e,
       );
+    }
+    // Cool/Thanks: reinforce the previous reply into personal praised-answers (server-side;
+    // ack turns still skip tools + personal-context injection in runFamilyAgent).
+    if (personalContext && isPureAcknowledgment(turns)) {
+      try {
+        const { recordPraisedAnswerOnAck } = await import("./personal-context");
+        const recorded = await recordPraisedAnswerOnAck({
+          slackUserId: personalContext.slackUserId,
+          displayName: name,
+          messages: turns,
+          isAckText: (latest) =>
+            isPureAcknowledgment([{ role: "user", content: latest }]),
+        });
+        if (recorded.status === "recorded" && recorded.action !== "unchanged") {
+          console.log(
+            `[personal-context] praised-answer ${recorded.action} for ${personalContext.slackUserId}: ${recorded.gist}`,
+          );
+        }
+      } catch (e) {
+        console.warn(
+          "[personal-context] praised-answer skipped:",
+          e instanceof Error ? e.message : e,
+        );
+      }
     }
     // Cached photo readings stand in for image bytes from earlier turns; never saved to history.
     const readingBlock = readingsPrompt(await listReadings(imageReadingScope("slack", key)));
