@@ -2,13 +2,13 @@
 title: How FamilyBoard and its assistant work
 summary: Plain-language tour of the FamilyBoard dashboard and the AI assistant (tools, approvals, memory, scheduler), its current limits, and a list of idea starters.
 tags: [familyboard, assistant, overview, ideas]
-updated: 2026-12-03
-last_reviewed: 2026-12-03
+updated: 2026-12-04
+last_reviewed: 2026-12-04
 ---
 
 # How FamilyBoard and its assistant work
 
-**Last reviewed: 2026-12-03** (against the code at that date). Source of truth is `docs/familyboard-how-it-works.md` in the FamilyBoard repo; the wiki copy at `familyboard/how-it-works.md` is published from it, so edit the repo file, not the wiki page.
+**Last reviewed: 2026-12-04** (against the code at that date). Source of truth is `docs/familyboard-how-it-works.md` in the FamilyBoard repo; the wiki copy at `familyboard/how-it-works.md` is published from it, so edit the repo file, not the wiki page.
 
 Written so Caroline can skim it and brainstorm what to build next. Snapshot of the code as of early December 2026. If something here disagrees with the app, the app wins.
 
@@ -59,7 +59,7 @@ Same brain, same tools, same wiki in both places.
 
 Google **Gemini**, via an API key. Default is the cheapest, **Gemini 3.5 Flash-Lite**. The Settings widget can switch to 3.6 Flash, 3.8 Flash, Gemini 4 Hydrogen (most capable, most expensive) or the legacy 2.5 Flash. The Settings choice beats the environment variable, which beats the default. The assistant works by "function calling": the model decides which tool to call, the server runs it, and the result goes back to the model, repeating until it can answer.
 
-Built-in rules: only state facts from tool results, attached files or wiki pages it actually read; say "I couldn't find it" instead of guessing; the latest message is the task, and earlier messages are only background. A soft acknowledgment like “Cool” or “Thanks” stays on the last subject with a brief reply — the server blocks tools for that turn and does not inject personal open-loops, so an older calendar item cannot jump back in. The server rejects a wiki write that is about a different topic than the latest message. For a vague follow-up like “update wiki” or “save that”, it checks the write against the recent conversation instead. If a wiki write is blocked or fails, the reply ends with a plain “Not saved” note.
+Built-in rules: only state facts from tool results, attached files or wiki pages it actually read; say "I couldn't find it" instead of guessing; the latest message is the task, and earlier messages are only background. A soft acknowledgment like “Cool” or “Thanks” stays on the last subject with a brief reply — the server blocks tools for that turn and does not inject personal open-loops, so an older calendar item cannot jump back in. The same Cool/Thanks also records a short personal “worked well” gist for **future** turns (below). The server rejects a wiki write that is about a different topic than the latest message. For a vague follow-up like “update wiki” or “save that”, it checks the write against the recent conversation instead. If a wiki write is blocked or fails, the reply ends with a plain “Not saved” note.
 
 ### Tools it has
 
@@ -107,7 +107,7 @@ There are four layers:
 
 1. **Web chat history**: saved conversations on the server. Not put in the wiki.
 2. **Slack short-term memory**: roughly the last 12 turns, forgotten after about 30 minutes of quiet, per DM or channel thread.
-3. **Personal context (Slack)**: durable notes in the hidden wiki folder `.context/<SlackUserId>/`. When someone first DMs the bot, it creates a profile, an `open-loops.md` (things still pending), and `pets.md` / `strava.md` when relevant. Each Slack turn, the assistant sees an index of that person's pages, reads the relevant ones, and quietly writes back new durable facts (a trip, a hike, a preference, tires, a work item) without being told to "remember". A longer note about what you just said is kept. A note about an older subject is skipped. Facts look like `- Prefers miles · created: 2026-01-15 · updated: 2026-03-01 · weight: 3`. Each fact stays fresh for **30 days times its weight** (weight 1 to 5, bumped when it comes up again). Stale facts are still listed, but the assistant must confirm or drop them before using them. Silent writes only apply to the speaker's own folder, and fall back to Approve if the message had a photo or file, or used the web, inbox or sheets that turn. Updating that person's own `open-loops.md` Active list does not: that page saves immediately even then.
+3. **Personal context (Slack)**: durable notes in the hidden wiki folder `.context/<SlackUserId>/`. When someone first DMs the bot, it creates a profile, an `open-loops.md` (things still pending), and `pets.md` / `strava.md` when relevant. Each Slack turn, the assistant sees an index of that person's pages, reads the relevant ones, and quietly writes back new durable facts (a trip, a hike, a preference, tires, a work item) without being told to "remember". A longer note about what you just said is kept. A note about an older subject is skipped. Facts look like `- Prefers miles · created: 2026-01-15 · updated: 2026-03-01 · weight: 3`. Each fact stays fresh for **30 days times its weight** (weight 1 to 5, bumped when it comes up again). Stale facts are still listed, but the assistant must confirm or drop them before using them. Silent writes only apply to the speaker's own folder, and fall back to Approve if the message had a photo or file, or used the web, inbox or sheets that turn. Updating that person's own `open-loops.md` Active list does not: that page saves immediately even then. Separately, when someone says **Cool** / **Thanks** / **Got it** after a real answer, the **server** (not the model) appends a short personal fact on `praised-answers.md` like `- Worked well: <ask gist> → <reply gist> · created: … · updated: … · weight: 1`, using the same weight/TTL. That write does not use tools and does not inject open-loops on the Cool turn itself — learning is for later similar questions for that same Slack person only (not family-wide).
 4. **The family wiki as shared memory**: a folder of markdown pages in a private GitHub repo (`people/`, `house/`, `recipes/`, `school/`, `health/`, `travel/`, `notes/`, `todos/`, `skills/`). Pages have a short front-matter header (title, summary, tags, last updated). The assistant is given an index (title and summary of every page), not the page text, and reads pages when needed. Every save is a GitHub commit, so history and undo are in GitHub. Edits that clash with someone else's change are refused instead of overwriting.
 
 ### Scheduler and morning brief
@@ -134,6 +134,7 @@ When you upload a photo, the assistant reads it once and stores only the **text 
 - **Approve step is shared**: anyone in the chat or Slack can approve a calendar or wiki change. There is no "only Caroline can approve".
 - **No true private memory** yet (Layer B above). Personal notes are shared-repo storage.
 - **Personal memory exists only in Slack.** The web AI tab does not read or write `.context` folders.
+- **Cool/Thanks learning is personal and polite-noise tolerant:** a soft closer can still store a “worked well” gist even when it was only politeness; it never teaches the whole family from one person’s Cool.
 - **One snapshot, not a live watcher**: scheduled checks run at set times; there is no "tell me the moment X changes".
 - **Limited alerting**: the board shows the full waste-bin alert, but the assistant does not proactively message about devices (low food, bin full, thermostat out of range) unless a scheduled check asks it to.
 - **Gmail is read-only**: it can extract events and suggested tasks from forwarded mail, but cannot reply or send. No Gmail inbox widget.

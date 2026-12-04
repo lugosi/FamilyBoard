@@ -61,6 +61,7 @@ export function personalContextPaths(slackUserId: string): {
   strava: string;
   pets: string;
   openLoops: string;
+  praisedAnswers: string;
 } {
   const folder = personalFolder(slackUserId);
   return {
@@ -70,6 +71,7 @@ export function personalContextPaths(slackUserId: string): {
     strava: `${folder}/strava.md`,
     pets: `${folder}/pets.md`,
     openLoops: `${folder}/open-loops.md`,
+    praisedAnswers: `${folder}/praised-answers.md`,
   };
 }
 
@@ -143,6 +145,7 @@ Private-ish continuity files for Slack (path \`${folder}/\`). Not listed in the 
 - [open-loops.md](./open-loops.md) — default bucket for any in-flight topic
 - [pets.md](./pets.md) — pet health (seeded; create other topic pages as needed)
 - [strava.md](./strava.md) — training (when Strava is linked)
+- [praised-answers.md](./praised-answers.md) — short “worked well” gists from Cool/Thanks
 
 Create more topic pages under this folder when useful (\`hike\`, \`travel\`, \`work\`, …) — silent, no Approve.
 
@@ -267,6 +270,29 @@ ${frontmatterDates(today)}
 ## Notes
 
 - (Last recap highlights the assistant should remember.)
+`;
+}
+
+export function personalPraisedAnswersTemplate(
+  slackUserId: string,
+  displayName: string,
+  today: string,
+): string {
+  const name = displayName.trim() || slackUserId;
+  return `---
+title: ${name} · praised answers
+summary: Short “worked well” gists when ${name} said Cool/Thanks
+tags: [context, praised-answers]
+${frontmatterDates(today)}
+---
+
+# ${name} · praised answers
+
+Server-written when they soft-ack a reply (Cool / Thanks / Got it). Same fact TTL as other context (30 × weight days). Not a full transcript.
+
+## Facts
+
+- (Cool/Thanks gists appear here as weighted lines.)
 `;
 }
 
