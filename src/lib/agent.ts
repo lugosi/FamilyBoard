@@ -89,6 +89,7 @@ import {
   buildWikiIndex,
   CONTEXT_ROOT,
   isSkillPath,
+  isWikiCatalogPath,
   SKILLS_FOLDER,
   WIKI_CATEGORIES,
 } from "./wiki-format";
@@ -99,8 +100,8 @@ import {
 } from "./wikilm-github";
 
 const MAX_TOOL_ROUNDS = 10;
-const WIKI_INDEX_BUDGET = 12_000;
-const SKILLS_INDEX_BUDGET = 4_000;
+const WIKI_INDEX_BUDGET = 20_000;
+const SKILLS_INDEX_BUDGET = 6_000;
 
 export type AgentChannel = "board" | "slack";
 
@@ -1089,12 +1090,14 @@ async function collectAgentTools(): Promise<{
     }
     try {
       const pages = await listWikiPages({ bypassCache: true });
-      const skills = pages.filter((p) => isSkillPath(p.path));
-      // Hide `.context/` from the shared family index (Slack gets a personal index separately).
+      const skills = pages.filter((p) => isSkillPath(p.path) && !isWikiCatalogPath(p.path));
+      // Hide `.context/` and INDEX.md from the shared family index (Slack gets a personal
+      // index separately; INDEX.md is for humans browsing the repo).
       wikiIndex = buildWikiIndex(
         pages.filter(
           (p) =>
             !isSkillPath(p.path) &&
+            !isWikiCatalogPath(p.path) &&
             p.category !== CONTEXT_ROOT &&
             !p.path.startsWith(`${CONTEXT_ROOT}/`),
         ),

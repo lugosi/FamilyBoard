@@ -4,8 +4,10 @@ import { test } from "node:test";
 import {
   buildWikiIndex,
   composeNewPage,
+  discoveryTags,
   editSection,
   existingWikiPath,
+  isWikiCatalogPath,
   newWikiPath,
   parseFrontmatter,
   pathForNewPage,
@@ -173,7 +175,41 @@ test("search ranks title/tag hits, matches body text, and returns snippets", () 
   assert.deepEqual(searchPages(pages, "the and"), []);
 });
 
-test("index lists pages and truncates with a pointer to search", () => {
+test("search uses whole tokens and soft path tags; skips INDEX.md", () => {
+  const pages = [
+    toWikiPage(
+      "people/members.md",
+      "---\nupdated: 2026-11-23\n---\n\n# Family Members\n\n- **Caro**: Parent\n- **Hugo**: Parent\n",
+      "s1",
+    ),
+    toWikiPage(
+      "recipes/the-best-macaroni-and-cheese.md",
+      "---\ntitle: The Best Macaroni and Cheese\nsummary: Macaroni recipe\ntags: [pasta]\n---\n\n# Macaroni\n\nCheese.\n",
+      "s2",
+    ),
+    toWikiPage(
+      "familyboard/how-it-works.md",
+      "---\ntitle: How FamilyBoard works\nsummary: Tour of the assistant\n---\n\n# How FamilyBoard works\n\nFamily wiki overview.\n",
+      "s3",
+    ),
+    toWikiPage("INDEX.md", "# Index\n\n- [Family Members](people/members.md)\n", "s4"),
+    toWikiPage("notes/thin.md", "# Thin Note\n\nOnly a path and title help discovery.\n", "s5"),
+  ];
+  assert.equal(searchPages(pages, "caro")[0]?.path, "people/members.md");
+  assert.ok(!searchPages(pages, "caro").some((x) => x.path.includes("macaroni")));
+  assert.equal(searchPages(pages, "family members")[0]?.path, "people/members.md");
+  assert.ok(!searchPages(pages, "family members").some((x) => x.path === "INDEX.md"));
+  assert.equal(searchPages(pages, "thin note")[0]?.path, "notes/thin.md");
+  assert.deepEqual(discoveryTags({ path: "notes/thin.md", title: "Thin Note", tags: [] }), [
+    "notes",
+    "thin",
+    "note",
+  ]);
+  assert.equal(isWikiCatalogPath("INDEX.md"), true);
+  assert.equal(isWikiCatalogPath("people/members.md"), false);
+});
+
+test("index lists pages, prioritizes folders, and truncates with a pointer to search", () => {
   const metas = Array.from({ length: 50 }, (_, i) => ({
     path: `notes/page-${String(i).padStart(2, "0")}.md`,
     title: `Page ${i}`,
@@ -186,7 +222,40 @@ test("index lists pages and truncates with a pointer to search", () => {
   assert.equal(full.split("\n").length, 2);
   assert.match(full, /^- notes\/page-00\.md — Page 0: x+ \[a\]$/m);
   const cut = buildWikiIndex(metas, 500);
-  assert.ok(cut.length < 600);
+  assert.ok(cut.length <= 500);
   assert.match(cut, /more page\(s\); use search_wiki/);
+  assert.ok(cut.split("\n").length < metas.length);
   assert.equal(buildWikiIndex([]), "(the wiki has no pages yet)");
+
+  const mixed = [
+    {
+      path: "recipes/long.md",
+      title: "Long Recipe",
+      summary: "y".repeat(80),
+      tags: ["food"],
+      category: "recipes",
+      size: 10,
+    },
+    {
+      path: "people/members.md",
+      title: "Family Members",
+      summary: "Directory of people",
+      tags: ["people"],
+      category: "people",
+      size: 10,
+    },
+    {
+      path: "INDEX.md",
+      title: "Index",
+      summary: "Catalog",
+      tags: [],
+      category: "",
+      size: 10,
+    },
+  ];
+  const packed = buildWikiIndex(mixed, 120);
+  assert.match(packed, /people\/members\.md/);
+  assert.doesNotMatch(packed, /INDEX\.md/);
+  // Tight budget still keeps the higher-priority people page before dropping recipes.
+  assert.ok(packed.indexOf("people/members.md") < packed.indexOf("recipes/long.md") || !packed.includes("recipes/long.md"));
 });
