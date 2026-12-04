@@ -45,7 +45,9 @@ import { TODO_POLICY_RULES, unrequestedTodoMutationError } from "./agent-todo-gu
 import {
   acknowledgmentToolError,
   isPureAcknowledgment,
+  isSelfKnowledgeAsk,
   offTopicWikiWriteError,
+  selfKnowledgeToolError,
   TOPIC_FOCUS_RULES,
   unsavedWikiWriteNotice,
   writeTarget,
@@ -79,6 +81,7 @@ import { readGoogleSheet } from "./sheets";
 import {
   isSilentContextWrite,
   messageHasUntrustedInput,
+  omitOpenLoopsFromPersonalIndex,
   UNTRUSTED_INPUT_TOOLS,
 } from "./personal-context-format";
 import { imageReadingScope } from "./image-extraction-format";
@@ -870,6 +873,8 @@ function buildSystemPrompt(input: {
   } | null;
   /** Latest user message is only Cool/Thanks/… — stay on last subject, no tools. */
   acknowledgmentTurn?: boolean;
+  /** Latest message asks what you know about them — durable facts only, no open-loops. */
+  selfKnowledgeTurn?: boolean;
 }): string {
   const lines = [
     "You are the FamilyBoard home assistant for one family. Be brief, warm, and practical.",
@@ -892,6 +897,11 @@ function buildSystemPrompt(input: {
   if (input.acknowledgmentTurn) {
     lines.push(
       "ACKNOWLEDGMENT TURN: the latest message is only a soft closer (Cool / Thanks / Nice / Got it / 👍). Reply in one short line about the last subject in this chat. Do not call any tools. Do not mention earlier open loops, other calendar events, shopping, or personal notes.",
+    );
+  }
+  if (input.selfKnowledgeTurn) {
+    lines.push(
+      "SELF-KNOWLEDGE TURN: they asked what you know / remember about them. Summarize durable personal facts (profile, standing prefs, training, pets, lasting topic pages, “Worked well” gists). Do not mention open loops, pending tasks, upcoming calendar items, or add a hedge like “if you meant the screenshot / brunch …”. Open-loops are omitted from the personal index this turn; do not read open-loops.md. Only bring up plans or calendar when they ask about tasks or what’s coming up.",
     );
   }
   lines.push(
@@ -956,6 +966,7 @@ function buildSystemPrompt(input: {
   if (input.personalContext?.index) {
     const pc = input.personalContext;
     const dm = pc.depth === "dm";
+    const selfKnowledge = Boolean(input.selfKnowledgeTurn);
     lines.push(
       "=== PERSONAL CONTEXT (this Slack person) ===",
       `Hidden continuity folder: \`${pc.folder}/\` (survives Slack chat memory expiry). Index only below — no bodies.`,
@@ -964,9 +975,19 @@ function buildSystemPrompt(input: {
         : "This is a shared channel: prefer open-loops / thin profile for write-back; avoid dumping private detail into the channel reply.",
       "Only read a context page (read_wiki_page) when the latest message matches it; do not open a page for another topic.",
       "SILENT WRITES (no Approve): edit_wiki_section / create_wiki_page under this folder apply immediately (unless the message has an attachment or you used web/file/mail tools this turn; then it is proposed for Approve, so tell them in a few words), only for new durable facts the latest message just stated (when it is a vague “update wiki” / “save that”, the durable facts from the recent conversation) — do not wait for “remember” / “save”. Topic-agnostic: pets, hikes, trips, work, house, training, shopping — anything they may follow up on after chat memory dies.",
-      "ACTIVE LOOPS never need Approve: edit_wiki_section or rewrite_wiki_page on this person's open-loops.md (## Active) applies immediately, even if this turn used the web or had an attachment. Do not ask them to approve an active-loop update.",
-      "Where to put it:",
-      `- Default: open-loops.md ## Active — one short bullet for any in-flight topic (hike prep, trip planning, work project, pet illness, house issue, “still deciding …”). Clear when resolved. This write is silent.`,
+    );
+    if (selfKnowledge) {
+      lines.push(
+        "This turn is a self-knowledge / profile summary: open-loops.md is omitted from the index below. Read profile.md and other durable topic pages (pets, strava, …) as needed. Do not read or mention open-loops, and do not call calendar tools.",
+      );
+    } else {
+      lines.push(
+        "ACTIVE LOOPS never need Approve: edit_wiki_section or rewrite_wiki_page on this person's open-loops.md (## Active) applies immediately, even if this turn used the web or had an attachment. Do not ask them to approve an active-loop update.",
+        "Where to put it:",
+        `- Default: open-loops.md ## Active — one short bullet for any in-flight topic (hike prep, trip planning, work project, pet illness, house issue, “still deciding …”). Clear when resolved. This write is silent.`,
+      );
+    }
+    lines.push(
       `- Topic page: if a theme has lasting detail (gear list, itinerary, work prefs, pet health), use an existing page (pets.md, strava.md, …) or create_wiki_page with category \`${pc.folder}\` and a short title (e.g. hike, travel, work) — silent. Put durable lines under ## Facts.`,
       `- profile.md ## Facts — how they like to be addressed, standing prefs that aren’t topic-specific.`,
       `Fact line exactly: \`- <text> · created: YYYY-MM-DD · updated: YYYY-MM-DD · weight: N\`. New → created=updated=today, weight 1 (prefs) or 2 (episodes). Same fact again → bump weight (max 5) + refresh updated. Fresh for 30×weight days — do NOT trust STALE facts.`,
@@ -1134,7 +1155,19 @@ export async function runFamilyAgent(input: {
   const { tools, byName, timeZone } = packed;
   // “Cool” / “Thanks” turns: drop the personal-context index so an older open
   // loop (brunch) cannot lure the reply away from the last subject (Kinstretch).
+  // “What do you know about me”: keep durable facts, but strip open-loops so
+  // pending tasks / calendar leftovers / screenshot hedges do not pad the answer.
   const acknowledgmentTurn = isPureAcknowledgment(input.messages);
+  const selfKnowledgeTurn =
+    !acknowledgmentTurn && isSelfKnowledgeAsk(input.messages);
+  const personalContext = acknowledgmentTurn
+    ? null
+    : selfKnowledgeTurn && input.personalContext?.index
+      ? {
+          ...input.personalContext,
+          index: omitOpenLoopsFromPersonalIndex(input.personalContext.index),
+        }
+      : input.personalContext;
   const system = buildSystemPrompt({
     channel,
     timeZone,
@@ -1147,8 +1180,9 @@ export async function runFamilyAgent(input: {
     stravaConfigured: packed.stravaConfigured,
     actor: input.actor,
     senderName: input.senderName,
-    personalContext: acknowledgmentTurn ? null : input.personalContext,
+    personalContext,
     acknowledgmentTurn,
+    selfKnowledgeTurn,
   });
   const ctx: ToolContext = {
     redirectUri: input.redirectUri,
@@ -1216,6 +1250,9 @@ export async function runFamilyAgent(input: {
       const tool = byName.get(call.name);
       let response: Record<string, unknown>;
       const ackBlocked = tool ? acknowledgmentToolError(input.messages, call.name) : undefined;
+      const selfKnowledgeBlocked = tool
+        ? selfKnowledgeToolError(input.messages, call.name, call.args ?? {})
+        : undefined;
       const offTopic = tool ? offTopicWikiWriteError(input.messages, call.name, call.args ?? {}) : undefined;
       const unrequestedTodo = tool ? unrequestedTodoMutationError(input.messages, call.name) : undefined;
       if (!tool) {
@@ -1230,6 +1267,15 @@ export async function runFamilyAgent(input: {
           tool: call.name,
           ok: false,
           label: `${call.name} blocked: acknowledgment only — stay on the last subject`,
+          target: writeTarget(call.args ?? {}),
+        });
+      } else if (selfKnowledgeBlocked) {
+        console.warn(`[agent] blocked self-knowledge-turn ${call.name}`);
+        response = { error: selfKnowledgeBlocked };
+        actions.push({
+          tool: call.name,
+          ok: false,
+          label: `${call.name} blocked: self-knowledge — durable facts only`,
           target: writeTarget(call.args ?? {}),
         });
       } else if (offTopic) {

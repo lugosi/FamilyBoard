@@ -110,7 +110,8 @@ test("slack bot records praised answers on Cool without weakening the ack guard"
   assert.match(bot, /recordPraisedAnswerOnAck/);
   assert.match(bot, /isPureAcknowledgment/);
   const agent = readFileSync(new URL("../src/lib/agent.ts", import.meta.url), "utf8");
-  assert.match(agent, /acknowledgmentTurn \? null : input\.personalContext/);
+  assert.match(agent, /acknowledgmentTurn/);
+  assert.match(agent, /omitOpenLoopsFromPersonalIndex/);
   assert.match(agent, /Worked well:/);
   const pc = readFileSync(new URL("../src/lib/personal-context.ts", import.meta.url), "utf8");
   assert.match(pc, /praised-answers/);

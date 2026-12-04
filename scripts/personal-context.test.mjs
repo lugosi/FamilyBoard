@@ -22,6 +22,8 @@ import {
   formatContextFact,
   isFactStale,
   newContextFact,
+  omitOpenLoopsFromPersonalIndex,
+  OPEN_LOOPS_BASENAME,
   parseContextFactLine,
 } from "../src/lib/personal-context-facts.ts";
 
@@ -111,6 +113,45 @@ test("index lists fresh facts and marks stale ones", () => {
   assert.doesNotMatch(index, /U999ZZZ|Secret/);
 });
 
+test("self-knowledge index omits open-loops pages and facts", () => {
+  const pages = [
+    {
+      path: ".context/U012ABCDEF/profile.md",
+      title: "Maya · profile",
+      summary: "prefs",
+      body: `## Facts
+
+- Prefers miles · created: 2026-03-01 · updated: 2026-03-01 · weight: 3
+`,
+    },
+    {
+      path: ".context/U012ABCDEF/open-loops.md",
+      title: "Maya · open loops",
+      summary: "pending",
+      body: `## Facts
+
+- Brunch with Benji Sunday Dec 13 · created: 2026-03-01 · updated: 2026-03-01 · weight: 2
+`,
+    },
+  ];
+  const full = buildPersonalContextFactIndex(pages, ".context/U012ABCDEF", {
+    today: "2026-03-15",
+  });
+  assert.match(full, /open-loops\.md/);
+  assert.match(full, /Brunch with Benji/);
+
+  const omitted = buildPersonalContextFactIndex(pages, ".context/U012ABCDEF", {
+    today: "2026-03-15",
+    omitBasenames: [OPEN_LOOPS_BASENAME],
+  });
+  assert.match(omitted, /Prefers miles/);
+  assert.doesNotMatch(omitted, /open-loops\.md|Brunch with Benji/);
+
+  const fromString = omitOpenLoopsFromPersonalIndex(full);
+  assert.match(fromString, /Prefers miles/);
+  assert.doesNotMatch(fromString, /open-loops\.md|Brunch with Benji/);
+});
+
 test("frontmatter keeps created alongside updated", () => {
   const raw = `---
 title: Test
@@ -145,6 +186,10 @@ test("slack bot and agent wire silent .context facts with TTL", () => {
   assert.match(agent, /create_wiki_page with category/);
   assert.match(agent, /apply immediately with NO Approve/);
   assert.match(agent, /hikes, trips, work/);
+  assert.match(agent, /isSelfKnowledgeAsk/);
+  assert.match(agent, /omitOpenLoopsFromPersonalIndex/);
+  assert.match(agent, /SELF-KNOWLEDGE TURN/);
+  assert.match(agent, /selfKnowledgeToolError/);
   const facts = readFileSync(
     new URL("../src/lib/personal-context-facts.ts", import.meta.url),
     "utf8",

@@ -125,19 +125,59 @@ export type ContextPageForIndex = {
   body?: string;
 };
 
+/** Basename of the rolling open-loops page under `.context/<U>/`. */
+export const OPEN_LOOPS_BASENAME = "open-loops.md";
+
+/**
+ * Drop open-loops (and any listed basenames) from an already-built personal
+ * index string so self-knowledge answers cannot see pending tasks / brunch.
+ */
+export function omitPersonalContextBasenames(
+  index: string,
+  basenames: readonly string[],
+): string {
+  if (!index.trim() || !basenames.length) return index;
+  const needles = basenames
+    .map((b) => b.trim().toLowerCase())
+    .filter(Boolean)
+    .map((b) => (b.endsWith(".md") ? b : `${b}.md`));
+  if (!needles.length) return index;
+  const kept = index.split("\n").filter((line) => {
+    const lower = line.toLowerCase();
+    return !needles.some((n) => lower.includes(`/${n}`) || lower.endsWith(n) || lower.includes(`[${n}`));
+  });
+  return kept.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd();
+}
+
+/** Self-knowledge turns: keep profile / prefs facts, hide open-loops. */
+export function omitOpenLoopsFromPersonalIndex(index: string): string {
+  return omitPersonalContextBasenames(index, [OPEN_LOOPS_BASENAME]);
+}
+
 /**
  * Compact index: pages + fresh facts (by weight) + stale warnings.
  */
 export function buildPersonalContextFactIndex(
   pages: readonly ContextPageForIndex[],
   folderPrefix: string,
-  opts?: { budget?: number; today?: string },
+  opts?: { budget?: number; today?: string; omitBasenames?: readonly string[] },
 ): string {
   const budget = opts?.budget ?? 2_500;
   const today = opts?.today ?? new Date().toISOString().slice(0, 10);
   const folder = folderPrefix.endsWith("/") ? folderPrefix : `${folderPrefix}/`;
   const root = folder.slice(0, -1);
-  const mine = pages.filter((p) => p.path.startsWith(folder) || p.path === root);
+  const omit = new Set(
+    (opts?.omitBasenames ?? [])
+      .map((b) => b.trim().toLowerCase())
+      .filter(Boolean)
+      .map((b) => (b.endsWith(".md") ? b : `${b}.md`)),
+  );
+  const mine = pages.filter((p) => {
+    if (!(p.path.startsWith(folder) || p.path === root)) return false;
+    if (!omit.size) return true;
+    const base = p.path.split("/").pop()?.toLowerCase() ?? "";
+    return !omit.has(base);
+  });
   if (!mine.length) {
     return `(no personal pages yet under ${root}/)`;
   }
