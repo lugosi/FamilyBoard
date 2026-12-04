@@ -43,6 +43,8 @@ const SHOPPING_LISTS_SKILL = `skills/shopping-lists.md — Shopping lists (Black
 import { AGENT_GROUNDING_RULES } from "./agent-grounding";
 import { TODO_POLICY_RULES, unrequestedTodoMutationError } from "./agent-todo-guard";
 import {
+  acknowledgmentToolError,
+  isPureAcknowledgment,
   offTopicWikiWriteError,
   TOPIC_FOCUS_RULES,
   unsavedWikiWriteNotice,
@@ -866,6 +868,8 @@ function buildSystemPrompt(input: {
     depth: "dm" | "channel";
     index: string;
   } | null;
+  /** Latest user message is only Cool/Thanks/… — stay on last subject, no tools. */
+  acknowledgmentTurn?: boolean;
 }): string {
   const lines = [
     "You are the FamilyBoard home assistant for one family. Be brief, warm, and practical.",
@@ -885,6 +889,11 @@ function buildSystemPrompt(input: {
     "When a skill or message gives a concrete public URL (gym schedule page, PDF, ICS feed, class timetable, CSV), call fetch_url on that URL. Do not use search_web to \"browse\" a known link. If fetch_url fails or returns empty/truncated text, say so — do not invent the page contents. Chat uploads may include PDFs — use the attached text the same as other files.",
     "Charts: when tools like strava_training_summary return chartable series, FamilyBoard attaches ```chart fences automatically (same on AI tab and Slack). Do NOT invent or emit ```chart JSON yourself — the server replaces any chart fences with the tool charts (combo: bars + line, both axis titles). Never say you cannot show charts. Prefer a short prose recap.",
   ];
+  if (input.acknowledgmentTurn) {
+    lines.push(
+      "ACKNOWLEDGMENT TURN: the latest message is only a soft closer (Cool / Thanks / Nice / Got it / 👍). Reply in one short line about the last subject in this chat. Do not call any tools. Do not mention earlier open loops, other calendar events, shopping, or personal notes.",
+    );
+  }
   lines.push(
     "=== HOUSE DASHBOARD SKILL ===",
     HOUSE_DASHBOARD_SKILL.replace(/^skills\/house-dashboard\.md — /, ""),
@@ -1122,6 +1131,9 @@ export async function runFamilyAgent(input: {
   const channel = input.channel ?? "board";
   const packed = await collectAgentTools();
   const { tools, byName, timeZone } = packed;
+  // “Cool” / “Thanks” turns: drop the personal-context index so an older open
+  // loop (brunch) cannot lure the reply away from the last subject (Kinstretch).
+  const acknowledgmentTurn = isPureAcknowledgment(input.messages);
   const system = buildSystemPrompt({
     channel,
     timeZone,
@@ -1134,7 +1146,8 @@ export async function runFamilyAgent(input: {
     stravaConfigured: packed.stravaConfigured,
     actor: input.actor,
     senderName: input.senderName,
-    personalContext: input.personalContext,
+    personalContext: acknowledgmentTurn ? null : input.personalContext,
+    acknowledgmentTurn,
   });
   const ctx: ToolContext = {
     redirectUri: input.redirectUri,
@@ -1201,6 +1214,7 @@ export async function runFamilyAgent(input: {
       const call = part.functionCall!;
       const tool = byName.get(call.name);
       let response: Record<string, unknown>;
+      const ackBlocked = tool ? acknowledgmentToolError(input.messages, call.name) : undefined;
       const offTopic = tool ? offTopicWikiWriteError(input.messages, call.name, call.args ?? {}) : undefined;
       const unrequestedTodo = tool ? unrequestedTodoMutationError(input.messages, call.name) : undefined;
       if (!tool) {
@@ -1208,6 +1222,15 @@ export async function runFamilyAgent(input: {
       } else if (unrequestedTodo) {
         console.warn(`[agent] blocked unrequested ${call.name}`);
         response = { error: unrequestedTodo };
+      } else if (ackBlocked) {
+        console.warn(`[agent] blocked acknowledgment-turn ${call.name}`);
+        response = { error: ackBlocked };
+        actions.push({
+          tool: call.name,
+          ok: false,
+          label: `${call.name} blocked: acknowledgment only — stay on the last subject`,
+          target: writeTarget(call.args ?? {}),
+        });
       } else if (offTopic) {
         response = { error: offTopic };
         actions.push({
