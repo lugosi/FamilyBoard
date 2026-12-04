@@ -2,13 +2,13 @@
 title: How FamilyBoard and its assistant work
 summary: Plain-language tour of the FamilyBoard dashboard and the AI assistant (tools, approvals, memory, scheduler), its current limits, and a list of idea starters.
 tags: [familyboard, assistant, overview, ideas]
-updated: 2026-12-02
-last_reviewed: 2026-12-02
+updated: 2026-12-03
+last_reviewed: 2026-12-03
 ---
 
 # How FamilyBoard and its assistant work
 
-**Last reviewed: 2026-12-02** (against the code at that date). Source of truth is `docs/familyboard-how-it-works.md` in the FamilyBoard repo; the wiki copy at `familyboard/how-it-works.md` is published from it, so edit the repo file, not the wiki page.
+**Last reviewed: 2026-12-03** (against the code at that date). Source of truth is `docs/familyboard-how-it-works.md` in the FamilyBoard repo; the wiki copy at `familyboard/how-it-works.md` is published from it, so edit the repo file, not the wiki page.
 
 Written so Caroline can skim it and brainstorm what to build next. Snapshot of the code as of early December 2026. If something here disagrees with the app, the app wins.
 
@@ -59,7 +59,7 @@ Same brain, same tools, same wiki in both places.
 
 Google **Gemini**, via an API key. Default is the cheapest, **Gemini 3.5 Flash-Lite**. The Settings widget can switch to 3.6 Flash, 3.8 Flash, Gemini 4 Hydrogen (most capable, most expensive) or the legacy 2.5 Flash. The Settings choice beats the environment variable, which beats the default. The assistant works by "function calling": the model decides which tool to call, the server runs it, and the result goes back to the model, repeating until it can answer.
 
-Built-in rules: only state facts from tool results, attached files or wiki pages it actually read; say "I couldn't find it" instead of guessing; the latest message is the task, and earlier messages are only background. The server rejects a wiki write that is about a different topic than the latest message. For a vague follow-up like “update wiki” or “save that”, it checks the write against the recent conversation instead. If a wiki write is blocked or fails, the reply ends with a plain “Not saved” note.
+Built-in rules: only state facts from tool results, attached files or wiki pages it actually read; say "I couldn't find it" instead of guessing; the latest message is the task, and earlier messages are only background. A soft acknowledgment like “Cool” or “Thanks” stays on the last subject with a brief reply — the server blocks tools for that turn and does not inject personal open-loops, so an older calendar item cannot jump back in. The server rejects a wiki write that is about a different topic than the latest message. For a vague follow-up like “update wiki” or “save that”, it checks the write against the recent conversation instead. If a wiki write is blocked or fails, the reply ends with a plain “Not saved” note.
 
 ### Tools it has
 

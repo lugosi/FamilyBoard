@@ -5,9 +5,15 @@ import type { GeminiMessage } from "./gemini";
  * a write was a bug. A new subject (GTA) then kept updating notes from an
  * earlier one (K1). These rules, plus `offTopicWikiWriteError`, keep a turn
  * on the latest message.
+ *
+ * Pure acknowledgments (“Cool”, “Thanks”) are a separate trap: with no topic
+ * words, the model used to revive an older open-loop / calendar item (brunch
+ * after a Kinstretch answer). `acknowledgmentToolError` blocks tools on those
+ * turns; the prompt tells the model to stay with the last subject briefly.
  */
 export const TOPIC_FOCUS_RULES = [
   "The latest user message is the only task. Earlier messages are background: use them only when the latest message clearly continues that subject (a short follow-up, or “that” / “it” / “save that”). When the latest message is a new subject, answer only that subject. Do not recap, continue, or write about the earlier one.",
+  "When the latest message is only an acknowledgment (Cool, Thanks, Nice, Got it, 👍, and similar — not Yes / OK / Sure confirming an offer you just made), reply briefly about the last subject only. Do not call tools. Do not bring back an earlier open loop, calendar item, shopping thread, or personal-context note.",
   "Wiki writes — family wiki and `.context/` — must record the latest message, or, when it is a vague follow-up (“update wiki”, “save that”), what the recent conversation was about. A longer note that stays on that subject is allowed. The server rejects a write that is about a different topic. If a write is blocked or fails, never say it was saved: retry with a correct write or state plainly what was not saved.",
 ] as const;
 
@@ -27,8 +33,42 @@ const FOLLOW_UP =
 const FOLLOW_UP_REF =
   /\b(save|remember|note|log|add|put|update|write)\b[\s\S]{0,40}\b(that|this|it|them|those|same)\b/i;
 
+/**
+ * Soft closers — not confirmations. “Cool” after a factual answer must not be
+ * treated like “yes, add that brunch” or as a cue to work an older open loop.
+ */
+const PURE_ACK_PHRASE =
+  /^(?:(?:oh|ah|well|ok\s+then|alright)\s+)?(?:cool|thanks|thank\s*you|thx|ty|nice|great|awesome|perfect|got\s*it|good\s*to\s*know|noted|copy|cheers|lovely|sweet|neat|amazing|wonderful|fantastic|excellent|rad|solid|appreciate\s*it|thank\s*you\s*so\s*much)(?:\s+(?:cool|thanks|thank\s*you|thx|ty|nice|great|awesome|perfect))*$/i;
+
 /** Turns of the thread (both roles) that count as the topic of a vague follow-up. */
 const RECENT_TURNS = 8;
+
+const ACK_TOOL_ERROR =
+  "Blocked: the latest message is only an acknowledgment (like “Cool” or “Thanks”). Reply briefly about the last subject — do not call tools, and do not revive an earlier open loop or calendar item.";
+
+/**
+ * True when the latest user message is only a soft acknowledgment (Cool /
+ * Thanks / …), not a Yes/OK confirmation of an offer.
+ */
+export function isPureAcknowledgment(
+  messages: Pick<GeminiMessage, "role" | "content">[],
+): boolean {
+  const latest = latestUserText(messages);
+  if (!latest.trim()) return false;
+  return isAcknowledgmentText(latest);
+}
+
+/**
+ * Block every tool on a pure-acknowledgment turn so brunch/open-loops cannot
+ * win over the last subject (e.g. Kinstretch) after “Cool”.
+ */
+export function acknowledgmentToolError(
+  messages: Pick<GeminiMessage, "role" | "content">[],
+  _tool: string,
+): string | undefined {
+  if (!isPureAcknowledgment(messages)) return undefined;
+  return ACK_TOOL_ERROR;
+}
 
 export function offTopicWikiWriteError(
   messages: Pick<GeminiMessage, "role" | "content">[],
@@ -38,6 +78,8 @@ export function offTopicWikiWriteError(
   if (!WIKI_WRITE_TOOLS.has(tool)) return undefined;
   const latest = latestUserText(messages);
   if (!latest.trim()) return undefined;
+  // Acknowledgments are handled by acknowledgmentToolError (no writes at all).
+  if (isAcknowledgmentText(latest)) return ACK_TOOL_ERROR;
   const written = writtenText(args);
   if (!written.trim()) return undefined;
   if (isFollowUp(latest) || isVague(latest)) {
@@ -93,6 +135,23 @@ function isFollowUp(latest: string): boolean {
   const words = body.split(/\s+/).filter(Boolean);
   if (words.length > 14) return false;
   return FOLLOW_UP.test(body) || FOLLOW_UP_REF.test(body);
+}
+
+function isAcknowledgmentText(latest: string): boolean {
+  const body = messageBody(latest).trim();
+  if (!body) return false;
+  // Emoji / punctuation-only soft closer.
+  const withoutEmoji = body
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, " ")
+    .replace(/[.!,?…:;~*"'`]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!withoutEmoji) return true;
+  const words = withoutEmoji.split(/\s+/).filter(Boolean);
+  if (words.length > 6 || withoutEmoji.length > 48) return false;
+  // Confirmations of offers stay on the follow-up path, not this one.
+  if (FOLLOW_UP.test(withoutEmoji) || FOLLOW_UP_REF.test(withoutEmoji)) return false;
+  return PURE_ACK_PHRASE.test(withoutEmoji);
 }
 
 /** Words that name the save action or the destination, not the subject. */

@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
+  acknowledgmentToolError,
+  isPureAcknowledgment,
   offTopicWikiWriteError,
   TOPIC_FOCUS_RULES,
   unsavedWikiWriteNotice,
@@ -25,6 +27,51 @@ test("rules say the latest message is the only task and the server rejects off-t
   assert.match(blob, /latest user message is the only task/);
   assert.match(blob, /new subject/);
   assert.match(blob, /server rejects a write/);
+  assert.match(blob, /acknowledgment/i);
+  assert.match(blob, /Cool/);
+});
+
+const kinstretchThread = (latest) => [
+  { role: "user", content: "Is there kinstretch tonight?" },
+  {
+    role: "model",
+    content: "Yes, Kinstretch at TRIFIT LA 5:30–6:15 pm Yoga Studio, Jimmy Guerrero",
+  },
+  { role: "user", content: latest },
+];
+
+test("Cool / Thanks after Kinstretch are pure acknowledgments", () => {
+  for (const latest of ["Cool", "Cool!", "Thanks", "thanks!", "Got it", "Nice 👍", "👍"]) {
+    assert.equal(isPureAcknowledgment(kinstretchThread(latest)), true, latest);
+  }
+});
+
+test("Yes / OK stay confirmations, not pure acknowledgments", () => {
+  for (const latest of ["yes", "ok", "okay", "sure", "sounds good", "go ahead"]) {
+    assert.equal(isPureAcknowledgment(kinstretchThread(latest)), false, latest);
+  }
+});
+
+test("Cool blocks calendar and wiki tools so brunch cannot revive", () => {
+  const messages = kinstretchThread("Cool");
+  assert.match(acknowledgmentToolError(messages, "find_events") ?? "", /acknowledgment/i);
+  assert.match(acknowledgmentToolError(messages, "create_event") ?? "", /acknowledgment/i);
+  assert.match(
+    offTopicWikiWriteError(messages, "edit_wiki_section", {
+      path: ".context/U123/open-loops.md",
+      section: "Active",
+      text: "- Brunch with Benji and Mitsuka Sunday",
+      mode: "append",
+    }) ?? "",
+    /acknowledgment/i,
+  );
+});
+
+test("a real question still allows calendar tools", () => {
+  assert.equal(
+    acknowledgmentToolError(kinstretchThread("Is there kinstretch tonight?"), "find_events"),
+    undefined,
+  );
 });
 
 test("GTA message cannot write K1 kart text to wiki or .context", () => {
@@ -156,7 +203,7 @@ test("a question about a new subject still blocks the kart text", () => {
   );
 });
 
-test("create_event is not gated", () => {
+test("create_event is not gated by the wiki topic check on a real subject", () => {
   assert.equal(
     offTopicWikiWriteError(thread(GTA_MESSAGE), "create_event", {
       title: "Kart race",
@@ -164,12 +211,16 @@ test("create_event is not gated", () => {
     }),
     undefined,
   );
+  assert.equal(acknowledgmentToolError(thread(GTA_MESSAGE), "create_event"), undefined);
 });
 
-test("agent.ts wires topic focus and drops the always-write-back wording", () => {
+test("agent.ts wires topic focus, acknowledgment blocking, and drops the always-write-back wording", () => {
   const agent = readFileSync(new URL("../src/lib/agent.ts", import.meta.url), "utf8");
   assert.match(agent, /TOPIC_FOCUS_RULES/);
   assert.match(agent, /offTopicWikiWriteError/);
+  assert.match(agent, /acknowledgmentToolError/);
+  assert.match(agent, /isPureAcknowledgment/);
+  assert.match(agent, /acknowledgmentTurn/);
   assert.doesNotMatch(agent, /Skipping write-back is a bug/);
   assert.doesNotMatch(agent, /MUST have called a silent/);
 });
