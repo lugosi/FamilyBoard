@@ -42,7 +42,7 @@ export const wikiTools: AgentTool[] = [
     declaration: {
       name: "search_wiki",
       description:
-        "Full-text search of the family wiki (titles, tags, headings, and page text). Use when the index doesn't make the right page obvious.",
+        "Full-text search of the family wiki (titles, tags, path, headings, and page text). Works even when a page's front-matter summary/tags are thin. Use when the index doesn't make the right page obvious.",
       parameters: {
         type: "object",
         properties: {

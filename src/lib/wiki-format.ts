@@ -48,6 +48,13 @@ export const SKILLS_FOLDER = "skills";
 export function isSkillPath(path: string): boolean {
   return path.toLowerCase().startsWith(`${SKILLS_FOLDER}/`);
 }
+
+/** Human browse index at the wiki root — not a knowledge page for the assistant. */
+export function isWikiCatalogPath(path: string): boolean {
+  const p = path.replace(/^\/+/, "").toLowerCase();
+  return p === "index.md" || p.endsWith("/index.md");
+}
+
 const MAX_PATH_DEPTH = 3;
 
 export type WikiFrontmatter = {
@@ -656,6 +663,25 @@ const STOP_WORDS = new Set(
   ),
 );
 
+/** Prefer these folders when the live index character budget is tight. */
+const INDEX_CATEGORY_PRIORITY: Record<string, number> = {
+  people: 0,
+  house: 1,
+  todos: 2,
+  travel: 3,
+  notes: 4,
+  places: 5,
+  events: 6,
+  school: 7,
+  health: 8,
+  knowledge: 9,
+  admin: 10,
+  familyboard: 11,
+  recipes: 12,
+};
+
+const INDEX_SUMMARY_MAX = 120;
+
 function fold(s: string): string {
   return s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 }
@@ -668,40 +694,70 @@ function stem(t: string): string {
   return t;
 }
 
-function queryTerms(query: string): string[] {
-  return [
-    ...new Set(
-      fold(query)
-        .replace(/['’]s\b/g, "")
-        .split(/[^a-z0-9]+/)
-        .filter((t) => t.length > 1 && !STOP_WORDS.has(t))
-        .map(stem),
-    ),
-  ];
+function rawTokens(s: string): string[] {
+  return fold(s)
+    .replace(/['’]s\b/g, "")
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length > 1);
 }
 
-function countOccurrences(hay: string, term: string, cap: number): number {
+function stemmedTokens(s: string): string[] {
+  return rawTokens(s).map(stem);
+}
+
+function queryTerms(query: string): string[] {
+  return [...new Set(stemmedTokens(query).filter((t) => !STOP_WORDS.has(t)))];
+}
+
+/** Whole-token match (avoids "caro" hitting "macaroni" or "family" hitting "familyboard"). */
+function tokenHits(tokens: readonly string[], term: string): number {
   let n = 0;
-  let i = hay.indexOf(term);
-  while (i >= 0 && n < cap) {
-    n += 1;
-    i = hay.indexOf(term, i + term.length);
+  for (const tok of tokens) {
+    if (tok === term) n += 1;
   }
   return n;
 }
 
-function snippetFor(body: string, terms: string[], title: string, width = 180): string {
-  const weight = (t: string) => (title.includes(t) ? 0.5 : 1);
+function hasToken(tokens: readonly string[], term: string): boolean {
+  return tokenHits(tokens, term) > 0;
+}
+
+/**
+ * Soft discovery tags when front matter tags are empty: path segments + title words.
+ * Used for search ranking and compact index lines — does not rewrite the page.
+ */
+export function discoveryTags(page: Pick<WikiPageMeta, "path" | "title" | "tags">): string[] {
+  if (page.tags.length) return page.tags;
+  const fromPath = page.path
+    .replace(/\.md$/i, "")
+    .split(/[/_.-]+/)
+    .map((s) => s.trim().toLowerCase())
+    .filter((s) => s.length > 1 && !STOP_WORDS.has(s) && s !== "index");
+  const fromTitle = rawTokens(page.title).filter((t) => !STOP_WORDS.has(t));
+  const out: string[] = [];
+  for (const t of [...fromPath, ...fromTitle]) {
+    const n = t.replace(/\s+/g, "-");
+    if (n && !out.includes(n)) out.push(n);
+  }
+  return out.slice(0, 8);
+}
+
+function snippetFor(body: string, terms: string[], titleTokens: readonly string[], width = 180): string {
+  const weight = (t: string) => (hasToken(titleTokens, t) ? 0.5 : 1);
   const lines = normalizeNewlines(body)
     .split("\n")
     .map((l) => l.trim())
     .filter((l) => l && !/^(---|```|~~~)/.test(l));
   let best: { score: number; index: number; hit: number } | null = null;
   lines.forEach((line, index) => {
-    const f = fold(line);
-    const matched = terms.filter((t) => f.includes(t));
+    const toks = stemmedTokens(line);
+    const matched = terms.filter((t) => hasToken(toks, t));
     if (!matched.length) return;
-    const hits = matched.map((t) => f.indexOf(t));
+    const f = fold(line);
+    const hits = matched.map((t) => {
+      const m = f.match(new RegExp(`(?:^|[^a-z0-9])(${t})`, "i"));
+      return m?.index ?? 0;
+    });
     const heading = line.startsWith("#");
     const score = matched.reduce((sum, t) => sum + weight(t), 0) * 2 - (heading ? 1 : 0);
     if (!best || score > best.score) best = { score, index, hit: Math.min(...hits) };
@@ -727,57 +783,125 @@ export function searchPages(
 ): WikiSearchResult[] {
   const terms = queryTerms(query);
   if (!terms.length) return [];
-  const phrase = fold(query).trim();
+  const phraseTokens = stemmedTokens(query).filter((t) => !STOP_WORDS.has(t));
   const results: WikiSearchResult[] = [];
   for (const page of pages) {
+    if (isWikiCatalogPath(page.path)) continue;
     if (opts.category && page.category !== opts.category) continue;
-    const title = fold(page.title);
-    const tags = fold(page.tags.join(" "));
-    const summary = fold(page.summary);
-    const path = fold(page.path);
-    const headings = fold(page.headings.join(" "));
-    const body = fold(page.body);
+    const titleToks = stemmedTokens(page.title);
+    const tagToks = stemmedTokens(discoveryTags(page).join(" "));
+    const summaryToks = stemmedTokens(page.summary);
+    const pathToks = stemmedTokens(page.path.replace(/\.md$/i, "").replace(/[/_.-]+/g, " "));
+    const headingToks = stemmedTokens(page.headings.join(" "));
+    const bodyToks = stemmedTokens(page.body);
     let score = 0;
     let matched = 0;
     for (const t of terms) {
+      const bodyHits = Math.min(tokenHits(bodyToks, t), 5);
       const s =
-        (title.includes(t) ? 6 : 0) +
-        (tags.includes(t) ? 5 : 0) +
-        (summary.includes(t) ? 3 : 0) +
-        (path.includes(t) ? 3 : 0) +
-        (headings.includes(t) ? 3 : 0) +
-        countOccurrences(body, t, 5);
+        (hasToken(titleToks, t) ? 6 : 0) +
+        (hasToken(tagToks, t) ? 5 : 0) +
+        (hasToken(summaryToks, t) ? 3 : 0) +
+        (hasToken(pathToks, t) ? 4 : 0) +
+        (hasToken(headingToks, t) ? 3 : 0) +
+        bodyHits;
       if (s > 0) matched += 1;
       score += s;
     }
     if (!matched) continue;
     score *= matched / terms.length;
-    if (phrase.length > 3 && (title.includes(phrase) || body.includes(phrase))) score += 5;
-    results.push({ ...toMeta(page), score: Math.round(score * 10) / 10, snippet: snippetFor(page.body, terms, title) });
+    if (
+      phraseTokens.length > 1 &&
+      phraseTokens.every((t) => hasToken(titleToks, t) || hasToken(bodyToks, t))
+    ) {
+      score += 5;
+    }
+    results.push({
+      ...toMeta(page),
+      score: Math.round(score * 10) / 10,
+      snippet: snippetFor(page.body, terms, titleToks),
+    });
   }
   return results
     .sort((a, b) => b.score - a.score || a.path.localeCompare(b.path))
     .slice(0, opts.limit ?? 8);
 }
 
-/** Compact one-line-per-page listing for the assistant's instructions. */
-export function buildWikiIndex(pages: readonly WikiPageMeta[], budget = 12_000): string {
+function clipSummary(summary: string, max = INDEX_SUMMARY_MAX): string {
+  const s = summary.replace(/\s+/g, " ").trim();
+  if (s.length <= max) return s;
+  const cut = s.slice(0, max);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), max - 20)).trimEnd()}…`;
+}
+
+function indexCategoryRank(category: string): number {
+  return INDEX_CATEGORY_PRIORITY[category] ?? 40;
+}
+
+function compareIndexPages(a: WikiPageMeta, b: WikiPageMeta): number {
+  return indexCategoryRank(a.category) - indexCategoryRank(b.category) || a.path.localeCompare(b.path);
+}
+
+function formatIndexLine(
+  p: WikiPageMeta,
+  opts: { summary: boolean; tags: boolean },
+): string {
+  const tags = opts.tags ? discoveryTags(p) : [];
+  const summary = opts.summary && p.summary ? clipSummary(p.summary) : "";
+  return `- ${p.path} — ${p.title}${summary ? `: ${summary}` : ""}${
+    tags.length ? ` [${tags.join(", ")}]` : ""
+  }`;
+}
+
+/**
+ * Compact one-line-per-page listing for the assistant's instructions.
+ * Packs every page as path+title first (priority folders first), then fills
+ * summaries/tags while the character budget remains.
+ */
+export function buildWikiIndex(pages: readonly WikiPageMeta[], budget = 20_000): string {
   if (!pages.length) return "(the wiki has no pages yet)";
-  const sorted = [...pages].sort((a, b) => a.path.localeCompare(b.path));
-  const lines: string[] = [];
-  let used = 0;
-  for (let i = 0; i < sorted.length; i++) {
-    const p = sorted[i];
-    const line = `- ${p.path} — ${p.title}${p.summary ? `: ${p.summary}` : ""}${
-      p.tags.length ? ` [${p.tags.join(", ")}]` : ""
-    }`;
-    if (used + line.length + 1 > budget) {
-      lines.push(`- …and ${sorted.length - i} more page(s); use search_wiki to find them.`);
-      break;
-    }
-    lines.push(line);
-    used += line.length + 1;
+  const sorted = [...pages].filter((p) => !isWikiCatalogPath(p.path)).sort(compareIndexPages);
+  if (!sorted.length) return "(the wiki has no pages yet)";
+
+  type Slot = { page: WikiPageMeta; summary: boolean; tags: boolean };
+  const slots: Slot[] = sorted.map((page) => ({ page, summary: false, tags: false }));
+
+  const overflowNote = (n: number) => `- …and ${n} more page(s); use search_wiki to find them.`;
+  const measure = (from: number) => {
+    const parts = slots.slice(0, from).map((s) => formatIndexLine(s.page, s));
+    const dropped = sorted.length - from;
+    if (dropped > 0) parts.push(overflowNote(dropped));
+    return parts.join("\n").length;
+  };
+
+  // Pass 1: fit as many path — title lines as possible (high-priority folders first).
+  let kept = 0;
+  for (let i = 0; i < slots.length; i++) {
+    if (measure(i + 1) > budget) break;
+    kept = i + 1;
   }
+  if (kept === 0) {
+    return overflowNote(sorted.length);
+  }
+  slots.length = kept;
+
+  // Pass 2: add discovery tags, then summaries, while budget allows.
+  for (const enrich of ["tags", "summary"] as const) {
+    for (const slot of slots) {
+      const before = enrich === "tags" ? slot.tags : slot.summary;
+      if (before) continue;
+      if (enrich === "tags") slot.tags = true;
+      else slot.summary = true;
+      if (measure(slots.length) > budget) {
+        if (enrich === "tags") slot.tags = false;
+        else slot.summary = false;
+      }
+    }
+  }
+
+  const lines = slots.map((s) => formatIndexLine(s.page, s));
+  const dropped = sorted.length - slots.length;
+  if (dropped > 0) lines.push(overflowNote(dropped));
   return lines.join("\n");
 }
 
