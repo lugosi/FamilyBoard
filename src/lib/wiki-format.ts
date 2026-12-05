@@ -64,13 +64,26 @@ export type WikiFrontmatter = {
   /** First-created date (YYYY-MM-DD); used on `.context` pages. */
   created?: string;
   updated?: string;
-  /** Slack user id (U…) for DMs / scheduled checks — set on people pages. */
+  /**
+   * Slack user id (U…) on people pages — folder name under `.context/<U…>/`,
+   * and Scheduled-check / morning-brief DMs.
+   */
   slack?: string;
   /**
-   * Google / Sign-In email for this person (people pages).
-   * Maps board Google Sign-In → the same `.context/<slack>/` folder used in Slack.
+   * Google Sign-In email on people pages (aliases: `google:`, `google_email:`).
+   * Together with `slack:`, this is the join key for Slack ↔ board personal memory.
    */
   email?: string;
+};
+
+/** One family person page as the Slack ↔ Google join row (no second store). */
+export type PeopleIdentity = {
+  peoplePath: string;
+  title: string;
+  slackUserId: string | null;
+  email: string | null;
+  /** Both `slack: U…` and `email:` present — board Sign-In reuses Slack `.context`. */
+  dualLinked: boolean;
 };
 
 export type ParsedPage = {
@@ -259,6 +272,59 @@ export function extractSlackUserIdFromPage(content: string): string | null {
   return normalizeSlackUserId(bodyHit?.[1] ?? null);
 }
 
+function peoplePageTitle(path: string, content: string): string {
+  const title = parseFrontmatter(content).meta.title?.trim();
+  if (title) return title;
+  const base = path.split("/").pop()?.replace(/\.md$/i, "") ?? path;
+  return base.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+/**
+ * Every `people/*.md` page that has at least a Slack id or a Google email.
+ * Dual-linked rows (`dualLinked`) are ready for Slack ↔ board `.context` reuse.
+ */
+export function listPeopleIdentities(
+  pages: readonly { path: string; content: string }[],
+): PeopleIdentity[] {
+  const out: PeopleIdentity[] = [];
+  for (const page of pages) {
+    if (!page.path.toLowerCase().startsWith("people/")) continue;
+    const slackUserId = extractSlackUserIdFromPage(page.content);
+    const email = extractEmailFromPage(page.content);
+    if (!slackUserId && !email) continue;
+    out.push({
+      peoplePath: page.path,
+      title: peoplePageTitle(page.path, page.content),
+      slackUserId,
+      email,
+      dualLinked: Boolean(slackUserId && email),
+    });
+  }
+  return out.sort((a, b) => a.title.localeCompare(b.title));
+}
+
+/** Slack → people page (+ email when present). */
+export function findPeopleIdentityBySlack(
+  pages: readonly { path: string; content: string }[],
+  slackUserId: string,
+): PeopleIdentity | null {
+  const want = normalizeSlackUserId(slackUserId);
+  if (!want) return null;
+  return listPeopleIdentities(pages).find((p) => p.slackUserId === want) ?? null;
+}
+
+/** Google Sign-In email → people page; requires dual link for board `.context`. */
+export function findPeopleIdentityByEmail(
+  pages: readonly { path: string; content: string }[],
+  email: string,
+): PeopleIdentity | null {
+  const want = normalizePersonEmail(email);
+  if (!want) return null;
+  const hit = listPeopleIdentities(pages).find((p) => p.email === want) ?? null;
+  if (!hit?.dualLinked) return null;
+  return hit;
+}
+
 /**
  * Resolve a Google Sign-In email to the Slack user id on a matching people page.
  * Requires both `email:` (or body Email:) and `slack: U…` on the same page.
@@ -267,16 +333,9 @@ export function findSlackUserIdForEmail(
   pages: readonly { path: string; content: string }[],
   email: string,
 ): { slackUserId: string; peoplePath: string } | null {
-  const want = normalizePersonEmail(email);
-  if (!want) return null;
-  for (const page of pages) {
-    if (!page.path.toLowerCase().startsWith("people/")) continue;
-    if (extractEmailFromPage(page.content) !== want) continue;
-    const slackUserId = extractSlackUserIdFromPage(page.content);
-    if (!slackUserId) continue;
-    return { slackUserId, peoplePath: page.path };
-  }
-  return null;
+  const hit = findPeopleIdentityByEmail(pages, email);
+  if (!hit?.slackUserId) return null;
+  return { slackUserId: hit.slackUserId, peoplePath: hit.peoplePath };
 }
 
 function yamlScalar(value: string): string {

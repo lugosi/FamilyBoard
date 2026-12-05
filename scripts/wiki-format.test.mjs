@@ -10,7 +10,10 @@ import {
   isWikiCatalogPath,
   newWikiPath,
   extractEmailFromPage,
+  findPeopleIdentityByEmail,
+  findPeopleIdentityBySlack,
   findSlackUserIdForEmail,
+  listPeopleIdentities,
   normalizePersonEmail,
   parseFrontmatter,
   pathForNewPage,
@@ -76,6 +79,64 @@ email: Caroline.Hurabielle@gmail.com
   );
   assert.equal(
     findSlackUserIdForEmail([{ path: "people/caroline.md", content: page }], "other@gmail.com"),
+    null,
+  );
+});
+
+test("lists people identities both ways and flags incomplete dual links", () => {
+  const pages = [
+    {
+      path: "people/caroline.md",
+      content: `---
+title: Caroline
+slack: U012ABCDEF
+email: caroline@gmail.com
+---
+`,
+    },
+    {
+      path: "people/hugo.md",
+      content: `---
+title: Hugo
+slack: U999HUGO
+---
+`,
+    },
+    {
+      path: "notes/other.md",
+      content: `---
+title: Not a person
+email: x@y.com
+---
+`,
+    },
+  ];
+  const list = listPeopleIdentities(pages);
+  assert.equal(list.length, 2);
+  assert.deepEqual(
+    findPeopleIdentityByEmail(pages, "caroline@gmail.com"),
+    {
+      peoplePath: "people/caroline.md",
+      title: "Caroline",
+      slackUserId: "U012ABCDEF",
+      email: "caroline@gmail.com",
+      dualLinked: true,
+    },
+  );
+  assert.equal(findPeopleIdentityByEmail(pages, "missing@gmail.com"), null);
+  assert.deepEqual(findPeopleIdentityBySlack(pages, "U999HUGO"), {
+    peoplePath: "people/hugo.md",
+    title: "Hugo",
+    slackUserId: "U999HUGO",
+    email: null,
+    dualLinked: false,
+  });
+  // Email-only page is not dual-linked → board lookup fails until slack: is added.
+  assert.equal(
+    findPeopleIdentityByEmail(
+      [{ path: "people/hugo.md", content: pages[1].content.replace("slack: U999HUGO\n", "email: hugo@gmail.com\n") }],
+      "hugo@gmail.com",
+    ),
     null,
   );
 });

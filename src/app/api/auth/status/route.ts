@@ -24,6 +24,7 @@ import {
 } from "@/lib/google-signin";
 import { getGoogleSignInSession } from "@/lib/google-signin-sessions";
 import { getUserSessionCookieName } from "@/lib/security-gate";
+import { resolvePersonalContextLink } from "@/lib/personal-context";
 
 export async function GET(request: NextRequest) {
   const google = await readGoogleTokens();
@@ -91,6 +92,17 @@ export async function GET(request: NextRequest) {
       )
     : null;
 
+  let personalContextLink: Awaited<
+    ReturnType<typeof resolvePersonalContextLink>
+  > = null;
+  if (signInSession?.email) {
+    try {
+      personalContextLink = await resolvePersonalContextLink(signInSession.email);
+    } catch {
+      personalContextLink = null;
+    }
+  }
+
   return NextResponse.json({
     googleLinked,
     googleConfigured: Boolean(
@@ -107,6 +119,11 @@ export async function GET(request: NextRequest) {
           picture: signInSession.picture ?? null,
         }
       : null,
+    /**
+     * How this Sign-In maps onto Slack `.context/<U…>/` via people-page
+     * `email:` + `slack:` (null when not signed in).
+     */
+    personalContextLink,
     /**
      * Shared multi-session chat history (wall / unlocked). Personal Sign-In
      * users get false and rely on `.context` instead.

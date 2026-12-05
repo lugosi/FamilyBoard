@@ -6,8 +6,9 @@
 
 import { getDefaultTimeZone } from "./google";
 import {
-  extractSlackUserIdFromPage,
+  findPeopleIdentityBySlack,
   findSlackUserIdForEmail,
+  listPeopleIdentities,
   normalizePersonEmail,
   normalizeSlackUserId,
 } from "./wiki-format";
@@ -91,19 +92,6 @@ async function ensurePage(
   return { status: result.status, path: result.path };
 }
 
-function findPeoplePathForSlack(
-  pages: { path: string; content: string }[],
-  slackUserId: string,
-): string | null {
-  const want = normalizeSlackUserId(slackUserId);
-  if (!want) return null;
-  for (const page of pages) {
-    if (!page.path.toLowerCase().startsWith("people/")) continue;
-    if (extractSlackUserIdFromPage(page.content) === want) return page.path;
-  }
-  return null;
-}
-
 async function preparePersonalContextBundle(input: {
   slackUserId: string;
   displayName?: string | null;
@@ -112,6 +100,8 @@ async function preparePersonalContextBundle(input: {
   ensurePets?: boolean;
   /** When already known (board email lookup), skip a second people-page scan. */
   peoplePath?: string | null;
+  /** Google Sign-In email when known (board path or people page). */
+  email?: string | null;
 }): Promise<PersonalContextBundle | null> {
   if (!isWikilmGithubConfigured()) return null;
   const slackUserId = normalizeSlackUserId(input.slackUserId);
@@ -120,10 +110,14 @@ async function preparePersonalContextBundle(input: {
   try {
     const today = todayInFamilyZone();
     const pages = await loadWikiPages({ bypassCache: true });
-    const peoplePath =
+    const identity =
       input.peoplePath !== undefined
-        ? input.peoplePath
-        : findPeoplePathForSlack(pages, slackUserId);
+        ? null
+        : findPeopleIdentityBySlack(pages, slackUserId);
+    const peoplePath =
+      input.peoplePath !== undefined ? input.peoplePath : (identity?.peoplePath ?? null);
+    const email =
+      normalizePersonEmail(input.email) ?? identity?.email ?? null;
     const paths = personalContextPaths(slackUserId);
     const displayName = input.displayName?.trim() || slackUserId;
     const seeded: string[] = [];
@@ -136,7 +130,13 @@ async function preparePersonalContextBundle(input: {
       },
       {
         path: paths.profile,
-        content: personalProfileTemplate(slackUserId, displayName, peoplePath, today),
+        content: personalProfileTemplate(
+          slackUserId,
+          displayName,
+          peoplePath,
+          today,
+          email,
+        ),
         msg: `context: seed ${paths.folder}/profile`,
       },
       {
@@ -231,6 +231,7 @@ export async function preparePersonalContextForBoard(input: {
       ensureStrava: input.ensureStrava,
       ensurePets: input.ensurePets,
       peoplePath: match.peoplePath,
+      email,
     });
   } catch (e) {
     console.warn(
@@ -238,6 +239,101 @@ export async function preparePersonalContextForBoard(input: {
       e instanceof Error ? e.message : e,
     );
     return null;
+  }
+}
+
+/** Status payload for Settings / Tools — how Sign-In maps onto Slack `.context`. */
+export type PersonalContextLinkStatus = {
+  linked: boolean;
+  email: string;
+  peoplePath: string | null;
+  slackUserId: string | null;
+  /** `.context/<U…>/` when linked (same folder Slack already uses). */
+  folder: string | null;
+  /** People pages that have slack or email but not both — fill these for Slack→web. */
+  incompletePeople: { peoplePath: string; title: string; missing: "email" | "slack" }[];
+  hint: string;
+};
+
+/**
+ * Read-only map of Sign-In email → people page → `.context/<U…>/`.
+ * Uses the wiki page cache (no seed writes).
+ */
+export async function resolvePersonalContextLink(
+  email: string,
+): Promise<PersonalContextLinkStatus | null> {
+  const normalized = normalizePersonEmail(email);
+  if (!normalized) return null;
+  if (!isWikilmGithubConfigured()) {
+    return {
+      linked: false,
+      email: normalized,
+      peoplePath: null,
+      slackUserId: null,
+      folder: null,
+      incompletePeople: [],
+      hint: "Wiki is not configured — personal memory needs the family GitHub wiki.",
+    };
+  }
+
+  try {
+    const pages = await loadWikiPages();
+    const identities = listPeopleIdentities(pages);
+    const incompletePeople = identities
+      .filter((p) => !p.dualLinked)
+      .map((p) => ({
+        peoplePath: p.peoplePath,
+        title: p.title,
+        missing: (p.slackUserId ? "email" : "slack") as "email" | "slack",
+      }));
+    const match = findSlackUserIdForEmail(pages, normalized);
+    if (match) {
+      const folder = personalContextPaths(match.slackUserId).folder;
+      return {
+        linked: true,
+        email: normalized,
+        peoplePath: match.peoplePath,
+        slackUserId: match.slackUserId,
+        folder,
+        incompletePeople,
+        hint: `Board chat reuses Slack folder \`${folder}/\` via ${match.peoplePath}.`,
+      };
+    }
+    const emailOnly = identities.find((p) => p.email === normalized);
+    if (emailOnly && !emailOnly.slackUserId) {
+      return {
+        linked: false,
+        email: normalized,
+        peoplePath: emailOnly.peoplePath,
+        slackUserId: null,
+        folder: null,
+        incompletePeople,
+        hint: `Add \`slack: U…\` to ${emailOnly.peoplePath} (Slack → profile → ⋯ → Copy member ID) so web chat shares that person’s .context folder.`,
+      };
+    }
+    return {
+      linked: false,
+      email: normalized,
+      peoplePath: null,
+      slackUserId: null,
+      folder: null,
+      incompletePeople,
+      hint: `No people page has \`email: ${normalized}\` plus \`slack: U…\`. Add both on your people page — that is the Slack↔board join (no second store).`,
+    };
+  } catch (e) {
+    console.warn(
+      "[personal-context] link resolve failed:",
+      e instanceof Error ? e.message : e,
+    );
+    return {
+      linked: false,
+      email: normalized,
+      peoplePath: null,
+      slackUserId: null,
+      folder: null,
+      incompletePeople: [],
+      hint: "Could not read the wiki to resolve personal memory mapping.",
+    };
   }
 }
 
