@@ -100,7 +100,12 @@ export function BoardSettingsWidget({
 
   useEffect(() => {
     if (collapsed) return;
-    void loadUnlockSession();
+    // Defer so the fetch/setState is not synchronous in the effect body
+    // (react-hooks/set-state-in-effect); same pattern as PresenceSettingsSection.
+    const t = window.setTimeout(() => {
+      void loadUnlockSession();
+    }, 0);
+    return () => window.clearTimeout(t);
   }, [collapsed, loadUnlockSession]);
 
   async function signOut() {
