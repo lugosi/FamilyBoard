@@ -390,6 +390,45 @@ test("a non-vague new subject after the bike thread still blocks bike notes", ()
   );
 });
 
+test("short continuation (Both) keeps the gym thread topic for open-loop writes", () => {
+  const messages = [
+    { role: "user", content: "Gym at rockreation in west la" },
+    {
+      role: "model",
+      content:
+        "Rockreation on La Grange Ave is such a classic spot in West LA. Do you mostly boulder there, or are you getting on the ropes too?",
+    },
+    { role: "user", content: "Both" },
+  ];
+  assert.equal(
+    offTopicWikiWriteError(messages, "edit_wiki_section", {
+      path: ".context/U0CKZ8L46RL/open-loops.md",
+      section: "Active",
+      text: "- Climbs at Rockreation West LA — both bouldering and ropes",
+      mode: "append",
+    }),
+    undefined,
+  );
+  assert.equal(
+    offTopicWikiWriteError(messages, "create_wiki_page", {
+      category: ".context/U0CKZ8L46RL",
+      title: "rockreation",
+      summary: "Climbing gym",
+      body: "## Facts\n- Rockreation West LA — boulders and ropes",
+    }),
+    undefined,
+  );
+  assert.match(
+    offTopicWikiWriteError(messages, "edit_wiki_section", {
+      path: ".context/U0CKZ8L46RL/open-loops.md",
+      section: "Active",
+      text: KART_TEXT,
+      mode: "append",
+    }) ?? "",
+    /Blocked/,
+  );
+});
+
 test("a longer note about the tires just discussed is allowed", () => {
   const messages = [
     { role: "user", content: "lugosi: Log k1 kart #67 at 32.958 seconds, Culver City race 2" },
