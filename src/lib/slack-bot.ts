@@ -281,15 +281,48 @@ async function handle(msg: Incoming): Promise<void> {
   }
 
   if (LINK_STRAVA_WORDS.has(msg.text.trim().toLowerCase())) {
-    const { buildStravaAuthorizeUrl, isStravaConfigured, slackAccountKey } = await import("./strava");
+    const {
+      boardCandidateIdsForPerson,
+      buildStravaAuthorizeUrl,
+      ensureEmailCanonicalStravaAccount,
+      isStravaConfigured,
+      slackAccountKey,
+    } = await import("./strava");
     if (!isStravaConfigured()) {
       await reply("Strava isn't set up on FamilyBoard yet (STRAVA_CLIENT_ID / SECRET).");
       state.handled += 1;
       return;
     }
     const name = await getSlackUserName(msg.user);
+    let accountKey = slackAccountKey(msg.user);
+    // Prefer email: canonical when the people page has Google email (shared with web).
+    try {
+      const { isWikilmGithubConfigured, loadWikiPages } = await import("./wikilm-github");
+      if (isWikilmGithubConfigured()) {
+        const { findPeopleIdentityBySlack } = await import("./wiki-format");
+        const row = findPeopleIdentityBySlack(
+          await loadWikiPages({ bypassCache: true }),
+          msg.user,
+        );
+        if (row?.email) {
+          const ensured = await ensureEmailCanonicalStravaAccount({
+            email: row.email,
+            displayName: name || row.title,
+            slackUserId: msg.user,
+            boardCandidates: boardCandidateIdsForPerson({
+              email: row.email,
+              title: row.title,
+              peoplePath: row.peoplePath,
+            }),
+          });
+          accountKey = ensured.accountKey;
+        }
+      }
+    } catch {
+      /* keep slack: key */
+    }
     const url = buildStravaAuthorizeUrl({
-      accountKey: slackAccountKey(msg.user),
+      accountKey,
       displayName: name || undefined,
       returnPath: "/?tab=ai",
     });
@@ -419,7 +452,10 @@ async function handle(msg: Incoming): Promise<void> {
         if (isStravaConfigured()) {
           try {
             const { findPeopleIdentityBySlack } = await import("./wiki-format");
-            const row = findPeopleIdentityBySlack(await loadWikiPages(), msg.user);
+            const row = findPeopleIdentityBySlack(
+              await loadWikiPages({ bypassCache: true }),
+              msg.user,
+            );
             if (row?.email) {
               const ensured = await ensureEmailCanonicalStravaAccount({
                 email: row.email,

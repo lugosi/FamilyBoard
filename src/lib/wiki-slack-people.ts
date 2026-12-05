@@ -7,6 +7,7 @@ import { isSlackConfigured, listSlackMembers, matchSlackMember } from "./slack";
 import {
   displayNameForSlackTarget,
   extractSlackUserIdFromPage,
+  isPeoplePagePath,
   slackTargetNameNeedsLookup,
 } from "./wiki-format";
 import { isWikilmGithubConfigured, loadWikiPages } from "./wikilm-github";
@@ -27,7 +28,7 @@ export async function listWikiSlackPeople(): Promise<
     const pages = await loadWikiPages();
     const out: { path: string; name: string; userId: string }[] = [];
     for (const page of pages) {
-      if (!page.path.toLowerCase().startsWith("people/")) continue;
+      if (!isPeoplePagePath(page.path)) continue;
       const userId = extractSlackUserIdFromPage(page.content);
       if (!userId) continue;
       out.push({

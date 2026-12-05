@@ -280,6 +280,18 @@ function peoplePageTitle(path: string, content: string): string {
 }
 
 /**
+ * True for a family person page under `people/` (also tolerates a mistaken
+ * `wiki/people/…` path when `WIKILM_GITHUB_PATH` is empty / mis-set).
+ */
+export function isPeoplePagePath(path: string): boolean {
+  const normalized = path.trim().replace(/^\/+/, "").toLowerCase();
+  return (
+    normalized.startsWith("people/") ||
+    /(^|\/)people\/[^/]+\.md$/.test(normalized)
+  );
+}
+
+/**
  * Every `people/*.md` page that has at least a Slack id or a Google email.
  * Dual-linked rows (`dualLinked`) are ready for Slack ↔ board `.context` reuse.
  */
@@ -288,7 +300,7 @@ export function listPeopleIdentities(
 ): PeopleIdentity[] {
   const out: PeopleIdentity[] = [];
   for (const page of pages) {
-    if (!page.path.toLowerCase().startsWith("people/")) continue;
+    if (!isPeoplePagePath(page.path)) continue;
     const slackUserId = extractSlackUserIdFromPage(page.content);
     const email = extractEmailFromPage(page.content);
     if (!slackUserId && !email) continue;

@@ -44,9 +44,23 @@ export function boardAccountKey(memberId: string): StravaAccountKey {
 }
 
 export function slackAccountKey(slackUserId: string): StravaAccountKey {
-  const id = slackUserId.trim();
-  if (!id) throw new Error("slack_user_required");
+  // Match wiki `slack: U…` normalization so aliases hit the stored key.
+  const id = slackUserId.trim().toUpperCase().replace(/^<@/, "").replace(/>$/, "");
+  if (!id || !/^U[A-Z0-9]+$/.test(id)) throw new Error("slack_user_required");
   return `slack:${id}`;
+}
+
+/** Find an account/alias key that matches ignoring slack-id case. */
+export function findStoreKeyIgnoreCase(
+  keys: Iterable<string>,
+  want: string,
+): string | null {
+  const target = want.trim().toLowerCase();
+  if (!target) return null;
+  for (const key of keys) {
+    if (key.toLowerCase() === target) return key;
+  }
+  return null;
 }
 
 /** Canonical web Strava key from a Google Sign-In email. */
@@ -87,7 +101,13 @@ export function boardCandidateIdsForPerson(input: {
 export function parseAccountKey(raw: string | null | undefined): StravaAccountKey | null {
   if (!raw || typeof raw !== "string") return null;
   const v = raw.trim();
-  if (v.startsWith("slack:") && v.length > 6) return v as StravaAccountKey;
+  if (v.startsWith("slack:") && v.length > 6) {
+    try {
+      return slackAccountKey(v.slice(6));
+    } catch {
+      return null;
+    }
+  }
   if (v.startsWith("board:") && v.length > 6) {
     const id = normalizeBoardMemberId(v.slice(6));
     return id ? (`board:${id}` as StravaAccountKey) : null;
@@ -147,6 +167,33 @@ export function applyEmailCanonicalMigration(
     }
   }
 
+  // Legacy stores may have kept Slack's original casing; remap onto the
+  // normalized candidate so followAliases / migrate still find the tokens.
+  const knownKeys = [
+    ...Object.keys(store.accounts),
+    ...Object.keys(store.aliases ?? {}),
+  ];
+  for (const cand of [...candidates]) {
+    const existing = findStoreKeyIgnoreCase(knownKeys, cand);
+    if (existing && existing !== cand) {
+      if (store.accounts[existing] && !store.accounts[cand]) {
+        store.accounts[cand] = {
+          ...store.accounts[existing]!,
+          accountKey: cand,
+        };
+        delete store.accounts[existing];
+      }
+      if (store.aliases?.[existing]) {
+        store.aliases[cand] = store.aliases[existing]!;
+        delete store.aliases[existing];
+      }
+      if (existing.startsWith("slack:") && cand.startsWith("slack:")) {
+        store.aliases = store.aliases ?? {};
+        store.aliases[existing] = cand;
+      }
+    }
+  }
+
   const emailPrimary = followAliases(store, emailKey);
   let primary = emailPrimary;
   let account = store.accounts[emailPrimary] ?? null;
@@ -154,18 +201,28 @@ export function applyEmailCanonicalMigration(
   if (!account) {
     for (const cand of candidates) {
       const candPrimary = followAliases(store, cand);
-      const hit = store.accounts[candPrimary];
-      if (!hit) continue;
+      const hitKey =
+        store.accounts[candPrimary]
+          ? candPrimary
+          : findStoreKeyIgnoreCase(Object.keys(store.accounts), candPrimary);
+      const hit = hitKey ? store.accounts[hitKey] : null;
+      if (!hit || !hitKey) continue;
       store.accounts[emailKey] = {
         ...hit,
         accountKey: emailKey,
         displayName: input.displayName?.trim() || hit.displayName,
         updatedAt: Date.now(),
       };
-      delete store.accounts[candPrimary];
+      if (hitKey !== emailKey) delete store.accounts[hitKey];
       if (candPrimary !== emailKey) {
         store.aliases[candPrimary] = emailKey;
         migratedFrom.push(candPrimary);
+      }
+      if (hitKey !== candPrimary && hitKey !== emailKey) {
+        store.aliases[hitKey] = emailKey;
+        if (!migratedFrom.includes(hitKey as StravaAccountKey)) {
+          migratedFrom.push(hitKey as StravaAccountKey);
+        }
       }
       if (cand !== candPrimary && cand !== emailKey) {
         store.aliases[cand] = emailKey;

@@ -46,13 +46,6 @@ export async function GET(request: NextRequest) {
   const googleLinked = Boolean(google?.refresh_token);
   const stravaConfigured = isStravaConfigured();
   const wikiConfigured = isWikilmGithubConfigured();
-  const stravaAccounts = stravaConfigured
-    ? (await listStravaAccounts()).map((a) => ({
-        accountKey: a.accountKey,
-        displayName: a.displayName,
-        athleteName: a.athleteName,
-      }))
-    : [];
   const stravaRedirectUri = getStravaRedirectUri(request);
   let stravaCallbackDomain = "";
   try {
@@ -107,7 +100,11 @@ export async function GET(request: NextRequest) {
     accountKey: string;
     linked: boolean;
     migratedFrom: string[];
+    slackUserId: string | null;
+    peoplePath: string | null;
   } | null = null;
+  // Migrate slack:/board: → email: *before* listing accounts so Tools sees the
+  // canonical key (and linked: true) on the same status payload.
   if (signInSession?.email) {
     try {
       personalContextLink = await resolvePersonalContextLink(signInSession.email);
@@ -124,6 +121,8 @@ export async function GET(request: NextRequest) {
           accountKey: resolved.accountKey,
           linked: resolved.linked,
           migratedFrom: resolved.migratedFrom,
+          slackUserId: resolved.slackUserId,
+          peoplePath: resolved.peoplePath,
         };
       } catch {
         stravaActor = null;
@@ -131,6 +130,13 @@ export async function GET(request: NextRequest) {
     }
   }
 
+  const stravaAccounts = stravaConfigured
+    ? (await listStravaAccounts()).map((a) => ({
+        accountKey: a.accountKey,
+        displayName: a.displayName,
+        athleteName: a.athleteName,
+      }))
+    : [];
   const stravaAliases = stravaConfigured ? await listStravaAliases() : {};
   // Refresh linked flag after alias migrate (status list is primary keys only).
   if (stravaActor && !stravaActor.linked) {

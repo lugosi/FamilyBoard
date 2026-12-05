@@ -133,6 +133,16 @@ Feature: WikiLLM AI tab
     And I can start from a price-tracking example prompt
     And saving creates a check that appends to a chat (and optionally Slack)
 
+  Scenario: Signed-in Strava uses email key (Slack alias, no board picker)
+    Given auth status has stravaConfigured true
+    And I am signed in with Google as caroline.hurabielle@gmail.com
+    And people/caroline.md has email: caroline.hurabielle@gmail.com and slack: U0CGGU1HMC0
+    And Strava tokens already exist under slack:U0CGGU1HMC0
+    When I open the AI tab and open Tools → Strava
+    Then I see my key as email:caroline.hurabielle@gmail.com with status linked (aliased from slack:…)
+    And I do not see the "Who am I?" board-member picker
+    And chat requests do not send actorMember from localStorage
+
   # Knowledge base lives only in the private GitHub repo (not DATA_DIR). QA against a real repo
   # creates commits; prefer a scratch repo or the local mock (WIKILM_GITHUB_API_BASE_URL).
   # Todos live on wiki todos/list.md when the wiki is configured; otherwise DATA_DIR/todos.json.

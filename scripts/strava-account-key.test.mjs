@@ -16,7 +16,62 @@ test("parseAccountKey accepts email / board / slack", () => {
   assert.equal(parseAccountKey("maya@gmail.com"), "email:maya@gmail.com");
   assert.equal(parseAccountKey("board:Maya Lou"), "board:maya-lou");
   assert.equal(parseAccountKey("slack:U012ABCDEF"), "slack:U012ABCDEF");
+  assert.equal(parseAccountKey("slack:u012abcdef"), "slack:U012ABCDEF");
   assert.equal(parseAccountKey(""), null);
+});
+
+test("Caroline slack→email migrate (people dual-link ids)", () => {
+  const slackKey = "slack:U0CGGU1HMC0";
+  const store = {
+    accounts: {
+      [slackKey]: {
+        accountKey: slackKey,
+        displayName: "Caro",
+        refresh_token: "refresh-caroline-slack",
+        updatedAt: 1,
+      },
+    },
+  };
+  const result = applyEmailCanonicalMigration(store, {
+    email: "caroline.hurabielle@gmail.com",
+    displayName: "Caroline",
+    slackUserId: "U0CGGU1HMC0",
+    boardCandidates: boardCandidateIdsForPerson({
+      email: "caroline.hurabielle@gmail.com",
+      title: "Caroline",
+      peoplePath: "people/caroline.md",
+    }),
+  });
+  assert.equal(result.accountKey, "email:caroline.hurabielle@gmail.com");
+  assert.equal(result.linked, true);
+  assert.ok(result.migratedFrom.includes(slackKey));
+  assert.equal(
+    store.accounts["email:caroline.hurabielle@gmail.com"]?.refresh_token,
+    "refresh-caroline-slack",
+  );
+  assert.equal(store.aliases?.[slackKey], "email:caroline.hurabielle@gmail.com");
+});
+
+test("applyEmailCanonicalMigration finds mixed-case slack store keys", () => {
+  const store = {
+    accounts: {
+      "slack:u0cggu1hmc0": {
+        accountKey: "slack:u0cggu1hmc0",
+        displayName: "Caro",
+        refresh_token: "refresh-mixed",
+        updatedAt: 1,
+      },
+    },
+  };
+  const result = applyEmailCanonicalMigration(store, {
+    email: "caroline.hurabielle@gmail.com",
+    slackUserId: "U0CGGU1HMC0",
+  });
+  assert.equal(result.linked, true);
+  assert.equal(
+    store.accounts["email:caroline.hurabielle@gmail.com"]?.refresh_token,
+    "refresh-mixed",
+  );
 });
 
 test("emailAccountKey normalizes", () => {

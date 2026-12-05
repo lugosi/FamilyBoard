@@ -44,7 +44,7 @@ Widgets can be collapsed, reordered, hidden, or expanded to full size. **Setting
 
 - **Gmail**: there is no inbox widget. Instead there is a "drop-box" inbox: forward an email (a school notice, an invitation) to the linked Gmail account, then "Scan inbox" (button, assistant request, or an optional timer). It extracts calendar events and lists suggested tasks (never auto-adding todos unless asked) and labels the email as processed.
 - **Wiki browser** (AI tab, Wiki view): browse, search, edit, move and delete the family's notes, with a pinned **Todos** button at the top of the sidebar that opens an interactive checklist (add with owner and due date, filter by owner, check off, edit, or delete). See section 2.
-- **Strava**: each family member links their own account. On the web, a signed-in Google email is the Strava key (`email:you@gmail.com`); older `slack:U…` or Tools `board:name` links are aliased onto that email so you usually do not re-authorize. Slack keeps using Slack ids until Web Push replaces DM nudges.
+- **Strava**: each family member links their own account. On the web, a signed-in Google email is the Strava key (`email:you@gmail.com`); older `slack:U…` or Tools `board:name` links are aliased onto that email when the people page has matching `email:` + `slack: U…` (same join as personal memory), so you usually do not re-authorize. Slack “link strava” prefers that email key when the people page is dual-linked. The Tools “Who am I?” picker is only for unlocked boards without Sign-In.
 
 ## 2. How the assistant works
 
@@ -136,7 +136,7 @@ When you upload a photo, the assistant reads it once and stores only the **text 
 - **No true private memory** yet (Layer B above). Personal notes are shared-repo storage.
 - **Personal memory needs a people-page map.** Board chat reuses the same `.context/<SlackUserId>/` folders when the signed-in Google email matches `email:` on a people page that also has `slack: U…`. Without that frontmatter, web chat has no personal folder (Slack DMs still seed by Slack id alone). Settings shows the link status for the signed-in person and lists people pages missing `email:` or `slack:`.
 - **No Web Push yet.** Morning brief and Approvals still rely on Slack (or an open chat) for phone nudges when the PWA is closed. Do not drop Slack until push works on family phones (web identity can still move to Google email keys meanwhile).
-- **Strava web keys are email-canonical; Slack ids remain.** Signed-in board chat uses `email:…`. Existing `slack:` / `board:` token rows are aliased, not wiped. Unlocked displays can still type a board member name under AI → Tools.
+- **Strava web keys are email-canonical; Slack ids remain.** Signed-in board chat uses `email:…` and migrates legacy `slack:` / `board:` rows via the people-page dual-link (fresh wiki read). Unlocked displays without Sign-In can still type a board member name under AI → Tools; signed-in chat no longer sends that picker.
 - **Cool/Thanks learning is personal and polite-noise tolerant:** a soft closer can still store a “worked well” gist even when it was only politeness; it never teaches the whole family from one person’s Cool.
 - **One snapshot, not a live watcher**: scheduled checks run at set times; there is no "tell me the moment X changes".
 - **Limited alerting**: the board shows the full waste-bin alert, but the assistant does not proactively message about devices (low food, bin full, thermostat out of range) unless a scheduled check asks it to.
