@@ -51,7 +51,7 @@ Feature: Board shell and access gate
     When I open "/familyboard"
     Then I am not redirected to "/unlock"
     And I see the heading describing the private household dashboard
-    And the FamilyBoard Oneko calendar logo is served at "/familyboard/logo.png"
+    And the FamilyBoard cat-and-gear logo is served at "/familyboard/logo.png"
     When I open "/about"
     Then I am not redirected to "/unlock"
     And I see the same public FamilyBoard landing
