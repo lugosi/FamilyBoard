@@ -14,6 +14,7 @@ Feature: Mobile web experience and installable PWA
     Given the viewport is 390x844
     When I open "/"
     Then I see the mobile bottom navigation bar with AI, Calendar, Home, Todos, and Wiki (AI first)
+    And the bottom nav sits flush to the screen bottom (shell uses fixed inset-0; bar background extends into the iOS home-indicator safe-area — no empty strip under the tabs)
     And the Assistant / AI tab is the default on first visit
     And there is no horizontal page overflow
     When I tap "Home" in the mobile navigation bar

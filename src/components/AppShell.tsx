@@ -307,7 +307,9 @@ export function AppShell() {
     : mobileTopBarTitle(activeMobileDest, aiState.view);
 
   return (
-    <div className="flex h-dvh max-h-dvh min-h-0 flex-col overflow-hidden bg-slate-950 text-slate-100">
+    // fixed inset-0 (not h-dvh): on iOS Safari/PWA, dvh can sit short of the
+    // visual viewport and leave an empty strip below the bottom tab bar.
+    <div className="fixed inset-0 flex min-h-0 flex-col overflow-hidden bg-slate-950 text-slate-100">
       <nav
         className="pt-safe relative z-40 flex min-h-12 shrink-0 items-center border-b border-slate-800 bg-slate-950/90 px-3 py-1.5 backdrop-blur-md sm:px-4 md:min-h-0"
         aria-label="Main"
@@ -445,11 +447,14 @@ export function AppShell() {
         </div>
       </div>
 
-      {/* Mobile thumb-reachable bottom navigation bar — AI first */}
+      {/* Mobile thumb-reachable bottom navigation bar — AI first.
+          Bar background extends into the home-indicator inset (pb-safe); icons
+          stay above it so we do not add a second empty strip under the shell. */}
       <nav
-        className="pb-safe relative z-40 grid shrink-0 grid-cols-5 border-t border-slate-800/90 bg-slate-950/95 backdrop-blur-md md:hidden"
+        className="pb-safe relative z-40 shrink-0 border-t border-slate-800/90 bg-slate-950 md:hidden"
         aria-label="Mobile navigation"
       >
+        <div className="grid grid-cols-5">
         {MOBILE_NAV_ORDER.map((id) => {
           const Meta =
             id === "ai"
@@ -471,7 +476,7 @@ export function AppShell() {
               type="button"
               onClick={() => selectMobileDestination(id)}
               aria-current={active ? "page" : undefined}
-              className={`relative flex min-h-[3.5rem] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-medium transition-colors ${
+              className={`relative flex min-h-12 flex-col items-center justify-center gap-0.5 px-1 py-1 text-[11px] font-medium transition-colors ${
                 active
                   ? "text-sky-300"
                   : "text-slate-400 active:text-slate-200"
@@ -501,6 +506,7 @@ export function AppShell() {
             </button>
           );
         })}
+        </div>
       </nav>
 
       {/* Outside tab panels so the cat stays on Board and AI (desktop fine-pointer only). */}
