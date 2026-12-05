@@ -29,9 +29,11 @@ function isPublicPath(pathname: string): boolean {
     pathname === "/api/presence/report" ||
     pathname.startsWith("/_next/") ||
     isPwaPublicPath(pathname) ||
-    // Public OAuth consent policy pages (Google Cloud Console links).
+    // Public OAuth / branding pages (Google Cloud Console homepage, privacy, terms, logo).
     pathname === "/familyboard" ||
     pathname.startsWith("/familyboard/") ||
+    pathname === "/about" ||
+    pathname === "/about/" ||
     pathname === "/favicon.ico" ||
     pathname === "/robots.txt" ||
     pathname === "/sitemap.xml"
@@ -64,6 +66,15 @@ export async function proxy(request: NextRequest) {
 
   if (request.nextUrl.pathname.startsWith("/api/")) {
     return NextResponse.json({ error: "Locked" }, { status: 401 });
+  }
+
+  // Google branding wants an ungated homepage at app.lutin.org — send locked
+  // visitors to the public FamilyBoard landing (Open the board → /unlock).
+  if (
+    request.nextUrl.pathname === "/" ||
+    request.nextUrl.pathname === ""
+  ) {
+    return NextResponse.redirect(new URL("/familyboard", request.url));
   }
 
   const unlockUrl = new URL("/unlock", request.url);
