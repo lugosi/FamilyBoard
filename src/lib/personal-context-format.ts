@@ -168,11 +168,16 @@ export function personalProfileTemplate(
   displayName: string,
   peoplePath: string | null,
   today: string,
+  email?: string | null,
 ): string {
   const name = displayName.trim() || slackUserId;
+  const slack = normalizeSlackUserId(slackUserId) ?? slackUserId;
   const peopleLine = peoplePath
     ? `- Family wiki person page: \`${peoplePath}\``
-    : "- (No people/ page linked yet — add `slack: U…` on their people page.)";
+    : "- (No people/ page linked yet — add `slack: U…` and `email:` on their people page.)";
+  const emailLine = email?.trim()
+    ? `- Google Sign-In: ${email.trim().toLowerCase()}`
+    : "- Google Sign-In: (add `email: you@gmail.com` on the people page so board chat reuses this folder)";
   return `---
 title: ${name} · profile
 summary: Durable personal prefs for ${name}
@@ -185,7 +190,8 @@ ${frontmatterDates(today)}
 ## About
 
 - Preferred name: ${name}
-- Slack: ${normalizeSlackUserId(slackUserId) ?? slackUserId}
+- Slack: ${slack}
+${emailLine}
 ${peopleLine}
 
 ## Facts

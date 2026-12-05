@@ -79,11 +79,25 @@ updated: 2026-11-06
 Peanuts (EpiPen in the blue bag).
 ```
 
-Adults who Sign In on the board need both `slack: U…` and `email:` (their Google address) on their people page so web chat reuses the same `.context/<U…>/` folder as Slack.
+### Family identity (Slack ↔ Google) — fill this on every adult
+
+The people page **is** the join table. There is no second account store.
+
+| Frontmatter | Required for | Notes |
+|---|---|---|
+| `slack: U…` | Slack DMs, morning brief, **and** the `.context/<U…>/` folder name | Slack → profile → ⋯ → **Copy member ID** |
+| `email: you@gmail.com` | Board / PWA Google Sign-In → same `.context` folder | Aliases `google:` / `google_email:` also work |
+
+Checklist for Slack → web continuity:
+
+1. Person already has a Slack `.context/U…/` folder (they DMed the bot), **or** will get one on first board chat once linked.
+2. Their `people/<name>.md` has **both** `slack:` and `email:` (Sign-In address, lowercased).
+3. Open **Settings** while signed in — “Personal memory linked” should show the people path, Slack id, and `.context/U…/` folder. If amber, the hint lists which field is missing.
+
+Kids / contacts who never Sign In only need `slack:` when you want Scheduled-check DMs.
 
 - **summary** is what the assistant sees in its index, so make it say what's on the page. Pages without frontmatter fall back to their first paragraph.
 - **tags** help search. **updated** is stamped automatically on every save.
-- **slack** (optional, on `people/` pages): Slack member id (`U…`) so Scheduled checks can DM that person. Find it in Slack → profile → ⋯ → Copy member ID.
 - Use `##` sections: the assistant adds facts under the matching section ("Sizes") instead of rewriting the page.
 - Link pages with relative links, e.g. `[school](../school/washington-elementary.md)`; they open inside the Wiki view.
 - Other frontmatter keys are kept as-is.

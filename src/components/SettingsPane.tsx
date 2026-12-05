@@ -18,9 +18,20 @@ import { useDisplayTimeZone } from "@/components/useDisplayTimeZone";
 const FIELD_LABEL =
   "text-sm font-medium uppercase tracking-wide text-slate-300 sm:text-base";
 
+type PersonalContextLinkInfo = {
+  linked: boolean;
+  email: string;
+  peoplePath: string | null;
+  slackUserId: string | null;
+  folder: string | null;
+  incompletePeople: { peoplePath: string; title: string; missing: "email" | "slack" }[];
+  hint: string;
+};
+
 type UnlockSessionInfo = {
   googleSignInConfigured: boolean;
   signedInGoogle: { email: string; name: string } | null;
+  personalContextLink: PersonalContextLinkInfo | null;
 };
 
 export function GearIcon({ className }: { className: string }) {
@@ -67,6 +78,7 @@ export function SettingsPane({ onClose }: { onClose: () => void }) {
       const data = (await res.json()) as {
         googleSignInConfigured?: boolean;
         signedInGoogle?: { email?: string; name?: string } | null;
+        personalContextLink?: PersonalContextLinkInfo | null;
       };
       const signedIn = data.signedInGoogle;
       setUnlockSession({
@@ -75,6 +87,7 @@ export function SettingsPane({ onClose }: { onClose: () => void }) {
           signedIn?.email && signedIn?.name
             ? { email: signedIn.email, name: signedIn.name }
             : null,
+        personalContextLink: data.personalContextLink ?? null,
       });
     } catch {
       /* Settings still works without unlock metadata. */
@@ -442,6 +455,43 @@ export function SettingsPane({ onClose }: { onClose: () => void }) {
                       ? `Signed in as ${unlockSession.signedInGoogle.email}. Sign out clears this device’s Google Sign-In unlock and returns to the unlock screen. Household Link Google stays linked.`
                       : "Sign out clears this device’s Google Sign-In unlock and returns to the unlock screen. Household Link Google stays linked."}
                   </p>
+                  {unlockSession?.signedInGoogle && unlockSession.personalContextLink ? (
+                    <div
+                      className={`rounded-lg border px-3 py-2 text-sm ${
+                        unlockSession.personalContextLink.linked
+                          ? "border-emerald-800/60 bg-emerald-950/25 text-emerald-100"
+                          : "border-amber-700/60 bg-amber-950/30 text-amber-100"
+                      }`}
+                    >
+                      <p className="font-medium">
+                        {unlockSession.personalContextLink.linked
+                          ? "Personal memory linked (Slack ↔ board)"
+                          : "Personal memory not linked yet"}
+                      </p>
+                      <p className="mt-1 text-xs leading-relaxed opacity-90">
+                        {unlockSession.personalContextLink.hint}
+                      </p>
+                      {unlockSession.personalContextLink.linked ? (
+                        <ul className="mt-2 space-y-0.5 font-mono text-[11px] text-emerald-200/90">
+                          <li>{unlockSession.personalContextLink.peoplePath}</li>
+                          <li>slack: {unlockSession.personalContextLink.slackUserId}</li>
+                          <li>{unlockSession.personalContextLink.folder}/</li>
+                        </ul>
+                      ) : unlockSession.personalContextLink.incompletePeople.length > 0 ? (
+                        <ul className="mt-2 space-y-0.5 text-xs text-amber-200/90">
+                          {unlockSession.personalContextLink.incompletePeople
+                            .slice(0, 6)
+                            .map((p) => (
+                              <li key={p.peoplePath}>
+                                {p.title}: missing{" "}
+                                <code className="text-amber-100">{p.missing}:</code> on{" "}
+                                <code className="text-amber-100">{p.peoplePath}</code>
+                              </li>
+                            ))}
+                        </ul>
+                      ) : null}
+                    </div>
+                  ) : null}
                   <button
                     type="button"
                     className="w-full rounded-md border border-slate-600 bg-slate-950/70 px-3 py-2.5 text-base font-medium text-slate-100 hover:border-slate-500 hover:bg-slate-900 disabled:opacity-60 sm:text-lg"
