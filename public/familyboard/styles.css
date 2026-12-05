@@ -68,6 +68,8 @@ nav .sep {
   display: block;
   width: 128px;
   height: 128px;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
   border-radius: 12px;
   background: #10161c;
 }
