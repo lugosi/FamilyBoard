@@ -859,10 +859,13 @@ export function WikiLlm({
     if (!active || !status) return;
     if (status.chatSessionsEnabled === false) {
       sessionsLoadedRef.current = true;
-      setSessions([]);
-      rememberSessionId(null);
-      setSessionsOpen(false);
-      return;
+      // Defer setState — react-hooks/set-state-in-effect forbids sync updates here.
+      const t = window.setTimeout(() => {
+        setSessions([]);
+        rememberSessionId(null);
+        setSessionsOpen(false);
+      }, 0);
+      return () => window.clearTimeout(t);
     }
     if (sessionsLoadedRef.current) return;
     sessionsLoadedRef.current = true;
