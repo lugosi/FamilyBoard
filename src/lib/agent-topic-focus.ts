@@ -145,9 +145,10 @@ export function offTopicWikiWriteError(
   if (isAcknowledgmentText(latest)) return ACK_TOOL_ERROR;
   const written = writtenText(args);
   if (!written.trim()) return undefined;
-  if (isFollowUp(latest) || isVague(latest)) {
-    // "Update wiki" / "save that" carry no topic words: the subject is whatever
-    // the thread has been about, so judge the write against recent turns.
+  if (isFollowUp(latest) || isVague(latest) || isShortContinuation(latest)) {
+    // "Update wiki" / "save that" / short answers like "Both" carry little or no
+    // topic words: the subject is whatever the thread has been about, so judge
+    // the write against recent turns (not only the latest bare reply).
     const recent = recentThreadText(messages);
     if (!tokens(recent).length) return undefined;
     if (sharesRecentTopic(recent, written)) return undefined;
@@ -246,6 +247,22 @@ function isVague(latest: string): boolean {
   const words = body.split(/\s+/).filter(Boolean);
   if (words.length > 14) return false;
   return !tokens(latest).some((token) => !COMMAND_WORDS.has(token));
+}
+
+/**
+ * Short answers that continue the prior turn (“Both”, “Ropes”, “Boulder”) —
+ * not a new multi-word subject. Without this, topic-focus only saw the bare
+ * reply and blocked open-loop / wiki writes about the unchanged thread topic.
+ */
+function isShortContinuation(latest: string): boolean {
+  const body = messageBody(latest).trim();
+  if (!body) return false;
+  if (isAcknowledgmentText(latest) || isFollowUp(latest) || isVague(latest)) {
+    return false;
+  }
+  const words = body.split(/\s+/).filter(Boolean);
+  if (words.length > 4) return false;
+  return tokens(latest).length <= 2;
 }
 
 function sharesRecentTopic(recent: string, written: string): boolean {
