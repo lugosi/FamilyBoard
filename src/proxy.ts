@@ -1,11 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { isValidGateSession } from "@/lib/gate-sessions";
 import { isGoogleSignInConfigured } from "@/lib/google-signin";
 import { isValidGoogleSignInSession } from "@/lib/google-signin-sessions";
 import { isPwaPublicPath } from "@/lib/mobile-nav";
 import {
-  getGateConfig,
-  getSessionCookieName,
   getUserSessionCookieName,
   isBoardLocked,
 } from "@/lib/security-gate";
@@ -13,7 +10,6 @@ import {
 function isPublicPath(pathname: string): boolean {
   return (
     pathname === "/unlock" ||
-    pathname === "/api/unlock" ||
     // Clear unlock cookies even if the session row is already gone.
     pathname === "/api/auth/signout" ||
     // Google Sign-In unlock (separate from household Link Google).
@@ -52,17 +48,8 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  const gateConfig = getGateConfig();
-  const gateCookie = request.cookies.get(getSessionCookieName())?.value;
-  if (gateConfig && (await isValidGateSession(gateCookie, gateConfig))) {
-    return NextResponse.next();
-  }
-
   const userCookie = request.cookies.get(getUserSessionCookieName())?.value;
-  if (
-    googleSignInConfigured &&
-    (await isValidGoogleSignInSession(userCookie))
-  ) {
+  if (await isValidGoogleSignInSession(userCookie)) {
     return NextResponse.next();
   }
 

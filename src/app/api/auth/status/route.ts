@@ -22,7 +22,7 @@ import {
   parseGoogleAllowlist,
 } from "@/lib/google-signin";
 import { getGoogleSignInSession } from "@/lib/google-signin-sessions";
-import { getGateConfig, getUserSessionCookieName } from "@/lib/security-gate";
+import { getUserSessionCookieName } from "@/lib/security-gate";
 
 export async function GET(request: NextRequest) {
   const google = await readGoogleTokens();
@@ -97,8 +97,6 @@ export async function GET(request: NextRequest) {
     ),
     /** Household Link Google (calendar / Gmail / Nest) — not Sign-In. */
     googleSignInConfigured,
-    /** Access-code unlock path is available. */
-    codeUnlockConfigured: getGateConfig() != null,
     /** Count only — never list allowlist emails in the client payload. */
     googleAllowlistCount: parseGoogleAllowlist().length,
     signedInGoogle: signInSession

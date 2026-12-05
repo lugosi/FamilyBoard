@@ -20,7 +20,6 @@ const FIELD_LABEL =
 
 type UnlockSessionInfo = {
   googleSignInConfigured: boolean;
-  codeUnlockConfigured: boolean;
   signedInGoogle: { email: string; name: string } | null;
 };
 
@@ -67,13 +66,11 @@ export function SettingsPane({ onClose }: { onClose: () => void }) {
       if (!res.ok) return;
       const data = (await res.json()) as {
         googleSignInConfigured?: boolean;
-        codeUnlockConfigured?: boolean;
         signedInGoogle?: { email?: string; name?: string } | null;
       };
       const signedIn = data.signedInGoogle;
       setUnlockSession({
         googleSignInConfigured: Boolean(data.googleSignInConfigured),
-        codeUnlockConfigured: Boolean(data.codeUnlockConfigured),
         signedInGoogle:
           signedIn?.email && signedIn?.name
             ? { email: signedIn.email, name: signedIn.name }
@@ -165,9 +162,7 @@ export function SettingsPane({ onClose }: { onClose: () => void }) {
   }
 
   const showSignOut =
-    unlockSession != null &&
-    (unlockSession.googleSignInConfigured ||
-      unlockSession.codeUnlockConfigured);
+    unlockSession != null && unlockSession.googleSignInConfigured;
 
   return (
     <div
@@ -439,8 +434,8 @@ export function SettingsPane({ onClose }: { onClose: () => void }) {
                   <p className={FIELD_LABEL}>Board unlock</p>
                   <p className="text-xs text-slate-400 sm:text-sm">
                     {unlockSession?.signedInGoogle
-                      ? `Signed in as ${unlockSession.signedInGoogle.email}. Sign out clears this device’s unlock session (Google and access code) and returns to the unlock screen. Household Link Google stays linked.`
-                      : "Sign out clears this device’s unlock session (Google Sign-In and/or access code) and returns to the unlock screen. Household Link Google stays linked."}
+                      ? `Signed in as ${unlockSession.signedInGoogle.email}. Sign out clears this device’s Google Sign-In unlock and returns to the unlock screen. Household Link Google stays linked.`
+                      : "Sign out clears this device’s Google Sign-In unlock and returns to the unlock screen. Household Link Google stays linked."}
                   </p>
                   <button
                     type="button"

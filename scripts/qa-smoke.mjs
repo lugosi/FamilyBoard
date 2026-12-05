@@ -2,7 +2,7 @@
 /**
  * FamilyBoard API smoke checks.
  * Expects a running server at BASE_URL (default http://127.0.0.1:3000).
- * Leave BOARD_ACCESS_* unset so the gate does not return 401 Locked.
+ * Leave BOARD_GOOGLE_ALLOWLIST unset so Sign-In unlock stays off (no 401 Locked).
  */
 
 const BASE_URL = (process.env.BASE_URL || "http://127.0.0.1:3000").replace(
@@ -78,7 +78,7 @@ async function check(name, path, allowed, opts = {}) {
   try {
     const { status, body, locked } = await getJson(path);
     if (locked && !opts.allowLocked) {
-      record(name, status, false, "gate locked (unset BOARD_ACCESS_* or unlock)");
+      record(name, status, false, "gate locked (unset BOARD_GOOGLE_ALLOWLIST or Sign in)");
       return;
     }
     const ok = allowed.has(status);
@@ -109,7 +109,7 @@ async function main() {
         "GET /api/auth/status",
         status,
         false,
-        "gate locked (unset BOARD_ACCESS_* or unlock)",
+        "gate locked (unset BOARD_GOOGLE_ALLOWLIST or Sign in)",
       );
       printAndExit();
       return;

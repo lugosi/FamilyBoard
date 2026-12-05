@@ -1,14 +1,12 @@
 "use client";
 
-import { FormEvent, useMemo, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useMemo } from "react";
+import { useSearchParams } from "next/navigation";
 
-function errorCopy(key: string, codeUnlock: boolean): string {
-  const fallbackCode = codeUnlock
-    ? " Or use the optional access code below."
-    : "";
+function errorCopy(key: string): string {
   const map: Record<string, string> = {
-    not_allowlisted: `That Google account is not on the family allowlist. Ask Caroline to add your email.${fallbackCode}`,
+    not_allowlisted:
+      "That Google account is not on the family allowlist. Ask someone who manages the board to add your email.",
     access_denied: "Google Sign-In was cancelled.",
     oauth_error: "Google Sign-In failed. Try again.",
     invalid_state: "Sign-In expired. Start again from this page.",
@@ -23,17 +21,11 @@ function errorCopy(key: string, codeUnlock: boolean): string {
 }
 
 type UnlockFormProps = {
-  codeUnlock: boolean;
   googleSignIn: boolean;
 };
 
-export function UnlockForm({ codeUnlock, googleSignIn }: UnlockFormProps) {
-  const router = useRouter();
+export function UnlockForm({ googleSignIn }: UnlockFormProps) {
   const searchParams = useSearchParams();
-  const [code, setCode] = useState("");
-  const [showCode, setShowCode] = useState(false);
-  const [error, setError] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const nextPath = useMemo(() => {
     const value = searchParams.get("next");
@@ -44,49 +36,18 @@ export function UnlockForm({ codeUnlock, googleSignIn }: UnlockFormProps) {
   }, [searchParams]);
 
   const oauthErrorKey = searchParams.get("error")?.trim() || "";
-  const displayError =
-    error || (oauthErrorKey ? errorCopy(oauthErrorKey, codeUnlock) : "");
-
-  async function onSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setError("");
-    setIsSubmitting(true);
-    try {
-      const response = await fetch("/api/unlock", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code }),
-      });
-      const data = (await response.json().catch(() => null)) as
-        | { error?: string }
-        | null;
-      if (!response.ok) {
-        setError(data?.error ?? "Could not unlock board.");
-        return;
-      }
-      router.replace(nextPath);
-      router.refresh();
-    } finally {
-      setIsSubmitting(false);
-    }
-  }
+  const displayError = oauthErrorKey ? errorCopy(oauthErrorKey) : "";
 
   const googleHref = `/api/auth/google/signin?next=${encodeURIComponent(nextPath)}`;
-  const both = codeUnlock && googleSignIn;
-  const neither = !codeUnlock && !googleSignIn;
 
   return (
     <main className="pt-safe pb-safe flex min-h-dvh items-center justify-center bg-slate-950 p-4 text-slate-100">
       <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900/90 p-6 shadow-xl">
         <h1 className="text-xl font-semibold tracking-tight">Unlock Family Board</h1>
         <p className="mt-2 text-sm text-slate-300">
-          {neither
-            ? "No unlock methods are configured on the server."
-            : googleSignIn
-              ? both
-                ? "Sign in with an allowlisted Google account (phones, wall screen, and personal installs). The access code below is optional backup only."
-                : "Sign in with an allowlisted Google account to continue — including the shared wall-screen account."
-              : "Enter your access code to continue."}
+          {googleSignIn
+            ? "Sign in with an allowlisted Google account to continue — including the shared wall-screen account."
+            : "Google Sign-In is not configured on this server (set BOARD_GOOGLE_ALLOWLIST with family emails)."}
         </p>
 
         {displayError ? (
@@ -103,51 +64,6 @@ export function UnlockForm({ codeUnlock, googleSignIn }: UnlockFormProps) {
             <GoogleMark />
             Sign in with Google
           </a>
-        ) : null}
-
-        {both ? (
-          <div className="my-5 flex items-center gap-3 text-xs uppercase tracking-wide text-slate-500">
-            <div className="h-px flex-1 bg-slate-700" />
-            <span>optional backup</span>
-            <div className="h-px flex-1 bg-slate-700" />
-          </div>
-        ) : null}
-
-        {codeUnlock ? (
-          <form onSubmit={onSubmit} className={both ? "" : "mt-5"}>
-            <label className="block text-sm font-medium text-slate-200" htmlFor="code">
-              {both ? "Access code (optional)" : "Access code"}
-            </label>
-            <div className="mt-2 flex gap-2">
-              <input
-                id="code"
-                type={showCode ? "text" : "password"}
-                autoComplete="current-password"
-                enterKeyHint="go"
-                spellCheck={false}
-                className="min-w-0 flex-1 rounded-lg border border-slate-600 bg-slate-950 px-3 py-2.5 text-base text-slate-100 outline-none ring-cyan-500 transition focus:ring-2"
-                value={code}
-                onChange={(event) => setCode(event.target.value)}
-                required
-              />
-              <button
-                type="button"
-                className="shrink-0 rounded-lg border border-slate-600 bg-slate-800 px-3.5 py-2.5 text-sm font-medium text-slate-200 transition hover:bg-slate-700"
-                aria-pressed={showCode}
-                aria-label={showCode ? "Hide access code" : "Show access code"}
-                onClick={() => setShowCode((v) => !v)}
-              >
-                {showCode ? "Hide" : "Show"}
-              </button>
-            </div>
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="mt-5 w-full rounded-lg bg-cyan-600 px-4 py-3 text-base font-medium text-white transition hover:bg-cyan-500 disabled:cursor-not-allowed disabled:opacity-70"
-            >
-              {isSubmitting ? "Unlocking..." : "Unlock"}
-            </button>
-          </form>
         ) : null}
       </div>
     </main>

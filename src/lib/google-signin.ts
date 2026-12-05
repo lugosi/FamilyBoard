@@ -7,7 +7,7 @@ export const GOOGLE_SIGNIN_SCOPES = [
   "profile",
 ] as const;
 
-/** Preferred env name (matches BOARD_ACCESS_* unlock family). */
+/** Preferred env name for the Sign-In allowlist. */
 const ALLOWLIST_ENV = "BOARD_GOOGLE_ALLOWLIST";
 /** Alias accepted for the same comma-separated list. */
 const ALLOWLIST_ENV_ALIAS = "GOOGLE_SIGNIN_ALLOWLIST";

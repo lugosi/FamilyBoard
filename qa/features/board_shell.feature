@@ -7,8 +7,8 @@ Feature: Board shell and access gate
     Given the board server is running at BASE_URL
     And I have fetched GET "/api/auth/status"
 
-  Scenario: Board loads when the gate is disabled
-    Given BOARD_ACCESS_CODE and BOARD_ACCESS_SECRET are not both set
+  Scenario: Board loads when Sign-In unlock is disabled
+    Given BOARD_GOOGLE_ALLOWLIST is empty or unset (googleSignInConfigured is false)
     When I open "/"
     Then I am not redirected to "/unlock"
     And the board shell is visible
@@ -16,37 +16,32 @@ Feature: Board shell and access gate
     And there is no floating bottom-right robot FAB (Ask lives in the nav)
 
   Scenario: Locked root shows public FamilyBoard landing
-    Given BOARD_ACCESS_CODE and BOARD_ACCESS_SECRET are both set
-    And I do not have a valid fb_gate cookie
+    Given Google Sign-In unlock is configured (BOARD_GOOGLE_ALLOWLIST is set)
+    And I do not have a valid fb_user cookie
     When I open "/"
     Then I am redirected to "/familyboard"
     And I see the brand name "FamilyBoard"
     And I see a link to open the board at "/unlock"
     And I see links to "/familyboard/privacy" and "/familyboard/terms"
 
-  Scenario: Unlock page when the gate is enabled
-    Given BOARD_ACCESS_CODE and BOARD_ACCESS_SECRET are both set
-    And I do not have a valid fb_gate cookie
+  Scenario: Unlock page when Sign-In is enabled
+    Given Google Sign-In unlock is configured (BOARD_GOOGLE_ALLOWLIST is set)
+    And I do not have a valid fb_user cookie
     When I open "/unlock"
     Then I see the heading "Unlock Family Board"
-    And I see the access code field "#code"
+    And I see "Sign in with Google"
+    And I do not see an access code field
     When I open a gated path such as "/nosuch-gated-page"
     Then I am redirected to "/unlock"
 
-  Scenario: Board loads after unlock
-    Given BOARD_ACCESS_CODE and BOARD_ACCESS_SECRET are both set
-    When I unlock via POST "/api/unlock" with a valid code
-    And I open "/"
-    Then the board shell is visible
-
   Scenario: Sign out returns to unlock
-    Given the board is unlocked (fb_user and/or fb_gate)
+    Given the board is unlocked with a valid fb_user session
     When I POST "/api/auth/signout"
-    Then fb_user and fb_gate cookies are cleared
-    And opening "/" redirects to "/unlock"
+    Then the fb_user cookie is cleared (and any leftover legacy fb_gate)
+    And opening "/" redirects to "/unlock" when Sign-In is configured
 
   Scenario: OAuth policy pages stay public when the board is locked
-    Given the board lock is enabled (Google Sign-In and/or BOARD_ACCESS)
+    Given Google Sign-In unlock is configured
     And I do not have a valid unlock cookie
     When I open "/familyboard"
     Then I am not redirected to "/unlock"
