@@ -34,3 +34,13 @@ Feature: Board shell and access gate
     When I POST "/api/auth/signout"
     Then fb_user and fb_gate cookies are cleared
     And opening "/" redirects to "/unlock"
+
+  Scenario: OAuth policy pages stay public when the board is locked
+    Given the board lock is enabled (Google Sign-In and/or BOARD_ACCESS)
+    And I do not have a valid unlock cookie
+    When I open "/familyboard/privacy"
+    Then I am not redirected to "/unlock"
+    And I see the heading "FamilyBoard Privacy Policy"
+    When I open "/familyboard/terms"
+    Then I am not redirected to "/unlock"
+    And I see the heading "FamilyBoard Terms of Service"
