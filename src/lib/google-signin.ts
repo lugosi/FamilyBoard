@@ -45,6 +45,12 @@ export function normalizeAllowlistEmail(value: string): string {
   return value.trim().toLowerCase();
 }
 
+export {
+  canPersistSharedChatSessions,
+  isSharedWallGoogleEmail,
+  parseWallGoogleEmails,
+} from "./board-wall-google";
+
 export function isEmailAllowlisted(
   email: string,
   allowlist: string[] = parseGoogleAllowlist(),

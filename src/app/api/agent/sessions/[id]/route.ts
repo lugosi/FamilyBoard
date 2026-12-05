@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { requireSharedChatSessionsAccess } from "@/lib/agent-chat-sessions-access";
 import {
   deleteChatSession,
   getChatSession,
@@ -7,9 +8,11 @@ import {
 } from "@/lib/agent-chat-sessions";
 
 export async function GET(
-  _request: Request,
+  request: NextRequest,
   ctx: { params: Promise<{ id: string }> },
 ) {
+  const gate = await requireSharedChatSessionsAccess(request);
+  if (!gate.ok) return gate.response;
   const { id } = await ctx.params;
   const session = await getChatSession(id);
   if (!session) {
@@ -19,9 +22,11 @@ export async function GET(
 }
 
 export async function PUT(
-  request: Request,
+  request: NextRequest,
   ctx: { params: Promise<{ id: string }> },
 ) {
+  const gate = await requireSharedChatSessionsAccess(request);
+  if (!gate.ok) return gate.response;
   const { id } = await ctx.params;
   let body: { turns?: StoredChatTurn[]; title?: string };
   try {
@@ -50,9 +55,11 @@ export async function PUT(
 }
 
 export async function DELETE(
-  _request: Request,
+  request: NextRequest,
   ctx: { params: Promise<{ id: string }> },
 ) {
+  const gate = await requireSharedChatSessionsAccess(request);
+  if (!gate.ok) return gate.response;
   const { id } = await ctx.params;
   const ok = await deleteChatSession(id);
   if (!ok) {

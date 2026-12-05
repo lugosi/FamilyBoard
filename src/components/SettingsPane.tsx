@@ -208,6 +208,11 @@ export function SettingsPane({ onClose }: { onClose: () => void }) {
             </p>
           ) : (
             <>
+              <p className="text-sm leading-relaxed text-slate-400">
+                {snapshot.settingsScope === "personal"
+                  ? "Theme, night mode, and widget layout save for your Google account. Gemini model and Who’s home (person ↔ IP) stay household-shared."
+                  : "These are household settings for the shared wall board. Signed-in personal accounts keep their own theme, night mode, and widget layout."}
+              </p>
               <section className="space-y-1.5">
                 <label className={FIELD_LABEL} htmlFor="board-gemini-model">
                   Gemini model
