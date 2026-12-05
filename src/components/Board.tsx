@@ -63,6 +63,7 @@ import type { ThermostatState } from "@/lib/nest-thermostat";
 import { nightWindowFromSettings } from "@/lib/board-settings";
 import { useBoardSettings } from "@/components/useBoardSettings";
 import { useDisplayTimeZone } from "@/components/useDisplayTimeZone";
+import { useScrollClickGuard } from "@/components/useScrollClickGuard";
 import {
   dateKeyInTimeZone,
   formatDateInZone,
@@ -1036,6 +1037,22 @@ export function Board({
     defaultCalendarRangeKeys(DEFAULT_HOME_CALENDAR_WEEKS),
   );
   const calendarScrollRef = useRef<HTMLDivElement>(null);
+  const widgetsScrollRef = useRef<HTMLDivElement>(null);
+  /** True while any board column is scrolling/dragging — defer poll setState. */
+  const scrollBusyRef = useRef(false);
+  const scrollBusyCountRef = useRef(0);
+  const onScrollBusyChange = useCallback((busy: boolean) => {
+    scrollBusyCountRef.current = Math.max(
+      0,
+      scrollBusyCountRef.current + (busy ? 1 : -1),
+    );
+    scrollBusyRef.current = scrollBusyCountRef.current > 0;
+  }, []);
+  useScrollClickGuard(widgetsScrollRef, { onBusyChange: onScrollBusyChange });
+  useScrollClickGuard(calendarScrollRef, {
+    onBusyChange: onScrollBusyChange,
+    enabled: Boolean(status?.googleLinked),
+  });
   const fetchIso = useMemo(() => rangeKeysToIso(rangeKeys), [rangeKeys]);
   const weekStarts = useMemo(() => {
     const a = startOfDay(parseLocalDateKey(rangeKeys.fromKey));
@@ -1489,6 +1506,8 @@ export function Board({
 
   useEffect(() => {
     const id = window.setInterval(() => {
+      // Avoid replacing the widget tree under an active finger scroll (false taps).
+      if (scrollBusyRef.current) return;
       const ac = new AbortController();
       void fetchBoard(ac.signal).catch(() => {});
     }, 60_000);
@@ -1505,6 +1524,8 @@ export function Board({
 
     async function tickSpotifyConnectState() {
       if (cancelled) return;
+      // Mid-scroll Board re-renders make widget buttons eat the gesture as a click.
+      if (scrollBusyRef.current) return;
       try {
         const pRes = await fetch("/api/spotify/now-playing");
         if (cancelled) return;
@@ -1517,13 +1538,14 @@ export function Board({
         if (!pRes.ok) return;
         const data = (await pRes.json()) as { playback?: SpotifyPlayback | null };
         if (cancelled) return;
+        if (scrollBusyRef.current) return;
         const playback = data.playback ?? null;
         const nextId = playback?.device?.id ?? null;
         const deviceChanged = spotifyPollDeviceIdRef.current !== nextId;
         if (deviceChanged) {
           spotifyPollDeviceIdRef.current = nextId;
           await fetchSpotifyDevices();
-          if (cancelled) return;
+          if (cancelled || scrollBusyRef.current) return;
         }
         if (!cancelled) setSpotifyPlayback(playback);
       } catch {
@@ -3161,6 +3183,7 @@ export function Board({
           ) : null}
 
           <div
+            ref={widgetsScrollRef}
             className={
               widgetsExpanded
                 ? "board-scrollbar absolute inset-0 z-20 flex min-h-0 min-w-0 flex-col gap-2 overflow-x-hidden overflow-y-auto overscroll-y-contain bg-slate-950 p-2 sm:gap-3 sm:p-3"

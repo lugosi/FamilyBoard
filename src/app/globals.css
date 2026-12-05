@@ -198,6 +198,9 @@ html[data-theme="github"] {
 .board-scrollbar {
   scrollbar-width: thin;
   scrollbar-color: rgb(100 116 139 / 0.85) transparent;
+  /* Prefer vertical pan over activating dense widget buttons mid-gesture. */
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
 }
 
 .board-scrollbar::-webkit-scrollbar {

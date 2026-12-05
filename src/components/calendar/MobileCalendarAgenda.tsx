@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { WeatherIcon } from "@/components/WeatherIcon";
+import { useScrollClickGuard } from "@/components/useScrollClickGuard";
 import type { EventDayWeather } from "@/components/calendar/CompactCalendarGrid";
 import {
   addDays,
@@ -82,6 +83,8 @@ export function MobileCalendarAgenda({
   const tomorrowKey = timeZone
     ? dateKeyInTimeZone(addDays(new Date(), 1), timeZone)
     : dateKeyLocal(addDays(new Date(), 1));
+  const agendaScrollRef = useRef<HTMLDivElement>(null);
+  useScrollClickGuard(agendaScrollRef);
 
   const days = useMemo<DayBucket[]>(() => {
     const out: DayBucket[] = [];
@@ -216,7 +219,10 @@ export function MobileCalendarAgenda({
       </div>
 
       {/* Scrollable agenda list */}
-      <div className="board-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-y-contain pt-2.5 pb-2">
+      <div
+        ref={agendaScrollRef}
+        className="board-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-y-contain pt-2.5 pb-2"
+      >
         {visibleDays.map((d) => {
           const isToday = d.key === todayKey;
           const isTomorrow = d.key === tomorrowKey;
