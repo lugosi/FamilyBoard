@@ -11,7 +11,15 @@ import { isSlackConfigured } from "@/lib/slack";
 import { getInboxAutoScanMinutes } from "@/lib/background";
 import { getConfiguredPublicAppUrl } from "@/lib/app-url";
 import { getDailyBriefStatus } from "@/lib/daily-brief";
-import { getStravaRedirectUri, isStravaConfigured, listStravaAccounts } from "@/lib/strava";
+import {
+  getStravaAccount,
+  getStravaRedirectUri,
+  isStravaConfigured,
+  listStravaAccounts,
+  listStravaAliases,
+  type StravaAccountKey,
+} from "@/lib/strava";
+import { resolveStravaActorForGoogleEmail } from "@/lib/personal-context";
 import {
   shoppingListsSkillPresentInWiki,
   stravaTrainingSkillPresentInWiki,
@@ -95,12 +103,40 @@ export async function GET(request: NextRequest) {
   let personalContextLink: Awaited<
     ReturnType<typeof resolvePersonalContextLink>
   > = null;
+  let stravaActor: {
+    accountKey: string;
+    linked: boolean;
+    migratedFrom: string[];
+  } | null = null;
   if (signInSession?.email) {
     try {
       personalContextLink = await resolvePersonalContextLink(signInSession.email);
     } catch {
       personalContextLink = null;
     }
+    if (stravaConfigured) {
+      try {
+        const resolved = await resolveStravaActorForGoogleEmail({
+          email: signInSession.email,
+          displayName: signInSession.name || signInSession.email,
+        });
+        stravaActor = {
+          accountKey: resolved.accountKey,
+          linked: resolved.linked,
+          migratedFrom: resolved.migratedFrom,
+        };
+      } catch {
+        stravaActor = null;
+      }
+    }
+  }
+
+  const stravaAliases = stravaConfigured ? await listStravaAliases() : {};
+  // Refresh linked flag after alias migrate (status list is primary keys only).
+  if (stravaActor && !stravaActor.linked) {
+    stravaActor.linked = Boolean(
+      await getStravaAccount(stravaActor.accountKey as StravaAccountKey),
+    );
   }
 
   return NextResponse.json({
@@ -153,6 +189,10 @@ export async function GET(request: NextRequest) {
     slackConfigured: isSlackConfigured(),
     stravaConfigured,
     stravaAccounts,
+    /** Sign-In user's canonical `email:…` Strava key (+ whether tokens are linked). */
+    stravaActor,
+    /** Secondary → primary map (`slack:` / `board:` → `email:`). */
+    stravaAliases,
     stravaRedirectUri,
     stravaCallbackDomain,
     stravaTrainingSkillInWiki,

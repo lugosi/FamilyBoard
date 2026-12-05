@@ -2,6 +2,24 @@ import fs from "fs/promises";
 import path from "path";
 import { getConfiguredPublicAppUrl } from "./app-url";
 import { getDataDir } from "./data-dir";
+import {
+  applyEmailCanonicalMigration,
+  followAliases,
+  parseAccountKey,
+  type StravaAccountKey,
+  type StravaAccountStore,
+  type StravaStoredAccount,
+} from "./strava-keys";
+
+export type { StravaAccountKey, StravaStoredAccount } from "./strava-keys";
+export {
+  boardAccountKey,
+  boardCandidateIdsForPerson,
+  emailAccountKey,
+  normalizeBoardMemberId,
+  parseAccountKey,
+  slackAccountKey,
+} from "./strava-keys";
 
 const STORE_FILE = "strava-accounts.json";
 const STRAVA_AUTH = "https://www.strava.com/oauth/authorize";
@@ -12,21 +30,7 @@ const STRAVA_API = "https://www.strava.com/api/v3";
 /** Read-only athlete + activity access (per-user). */
 export const STRAVA_SCOPES = ["read", "activity:read_all", "profile:read_all"] as const;
 
-export type StravaAccountKey = `slack:${string}` | `board:${string}`;
-
-export type StravaStoredAccount = {
-  accountKey: StravaAccountKey;
-  displayName: string;
-  athleteId?: number;
-  athleteName?: string;
-  refresh_token: string;
-  access_token?: string;
-  expires_at?: number;
-  scope?: string;
-  updatedAt: number;
-};
-
-type Store = { accounts: Record<string, StravaStoredAccount> };
+type Store = StravaAccountStore;
 
 export function isStravaConfigured(): boolean {
   return Boolean(
@@ -43,56 +47,44 @@ export function requireStravaOAuthEnv() {
   return { clientId, clientSecret };
 }
 
-export function normalizeBoardMemberId(raw: string): string {
-  return raw
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 40);
-}
-
-export function boardAccountKey(memberId: string): StravaAccountKey {
-  const id = normalizeBoardMemberId(memberId);
-  if (!id) throw new Error("member_required");
-  return `board:${id}`;
-}
-
-export function slackAccountKey(slackUserId: string): StravaAccountKey {
-  const id = slackUserId.trim();
-  if (!id) throw new Error("slack_user_required");
-  return `slack:${id}`;
-}
-
-export function parseAccountKey(raw: string | null | undefined): StravaAccountKey | null {
-  if (!raw || typeof raw !== "string") return null;
-  const v = raw.trim();
-  if (v.startsWith("slack:") && v.length > 6) return v as StravaAccountKey;
-  if (v.startsWith("board:") && v.length > 6) {
-    const id = normalizeBoardMemberId(v.slice(6));
-    return id ? (`board:${id}` as StravaAccountKey) : null;
-  }
-  return null;
-}
-
 async function readStore(): Promise<Store> {
   try {
     const raw = await fs.readFile(path.join(getDataDir(), STORE_FILE), "utf-8");
     const parsed = JSON.parse(raw) as Store;
-    if (!parsed?.accounts || typeof parsed.accounts !== "object") return { accounts: {} };
-    return { accounts: parsed.accounts };
+    if (!parsed?.accounts || typeof parsed.accounts !== "object") {
+      return { accounts: {}, aliases: {} };
+    }
+    return {
+      accounts: parsed.accounts,
+      aliases:
+        parsed.aliases && typeof parsed.aliases === "object" ? parsed.aliases : {},
+    };
   } catch {
-    return { accounts: {} };
+    return { accounts: {}, aliases: {} };
   }
 }
 
 async function writeStore(store: Store): Promise<void> {
   await fs.mkdir(getDataDir(), { recursive: true });
+  const payload: Store = {
+    accounts: store.accounts,
+    ...(store.aliases && Object.keys(store.aliases).length
+      ? { aliases: store.aliases }
+      : {}),
+  };
   await fs.writeFile(
     path.join(getDataDir(), STORE_FILE),
-    JSON.stringify(store, null, 2),
+    JSON.stringify(payload, null, 2),
     "utf-8",
   );
+}
+
+/** Resolve slack:/board:/email: through the alias map to the primary store key. */
+export async function resolveStravaPrimaryKey(
+  accountKey: StravaAccountKey,
+): Promise<StravaAccountKey> {
+  const store = await readStore();
+  return followAliases(store, accountKey);
 }
 
 export async function listStravaAccounts(): Promise<StravaStoredAccount[]> {
@@ -100,37 +92,92 @@ export async function listStravaAccounts(): Promise<StravaStoredAccount[]> {
   return Object.values(store.accounts).sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
+export async function listStravaAliases(): Promise<Record<string, string>> {
+  const store = await readStore();
+  return { ...(store.aliases ?? {}) };
+}
+
 export async function getStravaAccount(
   accountKey: StravaAccountKey,
 ): Promise<StravaStoredAccount | null> {
   const store = await readStore();
-  return store.accounts[accountKey] ?? null;
+  const primary = followAliases(store, accountKey);
+  return store.accounts[primary] ?? null;
 }
 
 export async function upsertStravaAccount(
   account: StravaStoredAccount,
 ): Promise<StravaStoredAccount> {
   const store = await readStore();
-  const prev = store.accounts[account.accountKey];
+  const primary = followAliases(store, account.accountKey);
+  const prev = store.accounts[primary];
   const merged: StravaStoredAccount = {
     ...prev,
     ...account,
+    accountKey: primary,
     refresh_token: account.refresh_token || prev?.refresh_token || "",
     updatedAt: Date.now(),
   };
   if (!merged.refresh_token) throw new Error("strava_refresh_missing");
-  store.accounts[account.accountKey] = merged;
+  store.accounts[primary] = merged;
   await writeStore(store);
   return merged;
 }
 
 export async function clearStravaAccount(accountKey: StravaAccountKey): Promise<boolean> {
   const store = await readStore();
-  if (!store.accounts[accountKey]) return false;
-  delete store.accounts[accountKey];
+  const primary = followAliases(store, accountKey);
+  if (!store.accounts[primary] && !store.aliases?.[accountKey]) return false;
+  delete store.accounts[primary];
+  if (store.aliases) {
+    for (const [from, to] of Object.entries(store.aliases)) {
+      if (from === accountKey || from === primary || to === primary || to === accountKey) {
+        delete store.aliases[from];
+      }
+    }
+    if (Object.keys(store.aliases).length === 0) delete store.aliases;
+  }
   await writeStore(store);
-  await clearStravaActivityCache(accountKey);
+  await clearStravaActivityCache(primary);
   return true;
+}
+
+async function remapActivityCacheKey(
+  fromKey: StravaAccountKey,
+  toKey: StravaAccountKey,
+): Promise<void> {
+  if (fromKey === toKey) return;
+  const store = await readActivityCacheStore();
+  const from = store.accounts[fromKey];
+  if (!from) return;
+  const existing = store.accounts[toKey];
+  if (!existing || (from.lastSyncedAt ?? 0) >= (existing.lastSyncedAt ?? 0)) {
+    store.accounts[toKey] = { ...from, accountKey: toKey };
+  }
+  delete store.accounts[fromKey];
+  await writeActivityCacheStore(store);
+}
+
+/**
+ * Make `email:<google>` the primary Strava key when legacy slack:/board: tokens exist.
+ * Leaves secondary keys as aliases so Slack and old Tools links keep working without re-OAuth.
+ */
+export async function ensureEmailCanonicalStravaAccount(input: {
+  email: string;
+  displayName?: string;
+  slackUserId?: string | null;
+  boardCandidates?: string[];
+}): Promise<{ accountKey: StravaAccountKey; migratedFrom: StravaAccountKey[]; linked: boolean }> {
+  const store = await readStore();
+  const beforeKeys = Object.keys(store.accounts);
+  const result = applyEmailCanonicalMigration(store, input);
+  await writeStore(store);
+  for (const from of beforeKeys) {
+    if (!store.accounts[from] && store.accounts[result.accountKey]) {
+      await remapActivityCacheKey(from as StravaAccountKey, result.accountKey);
+    }
+  }
+  return result;
 }
 
 function isFresh(account: StravaStoredAccount): boolean {
@@ -144,7 +191,8 @@ export async function getStravaAccessToken(accountKey: StravaAccountKey): Promis
   if (!account?.refresh_token) throw new Error("strava_not_linked");
   if (isFresh(account) && account.access_token) return account.access_token;
 
-  const existing = refreshLocks.get(accountKey);
+  const lockKey = account.accountKey;
+  const existing = refreshLocks.get(lockKey);
   if (existing) return (await existing).access_token!;
 
   const job = (async () => {
@@ -182,11 +230,11 @@ export async function getStravaAccessToken(accountKey: StravaAccountKey): Promis
     });
   })();
 
-  refreshLocks.set(accountKey, job);
+  refreshLocks.set(lockKey, job);
   try {
     return (await job).access_token!;
   } finally {
-    refreshLocks.delete(accountKey);
+    refreshLocks.delete(lockKey);
   }
 }
 
@@ -469,10 +517,16 @@ function emptyAccountCache(accountKey: StravaAccountKey, windowStartUnix: number
 }
 
 export async function clearStravaActivityCache(accountKey: StravaAccountKey): Promise<void> {
+  const primary = await resolveStravaPrimaryKey(accountKey);
   const store = await readActivityCacheStore();
-  if (!store.accounts[accountKey]) return;
-  delete store.accounts[accountKey];
-  await writeActivityCacheStore(store);
+  let changed = false;
+  for (const key of new Set([accountKey, primary])) {
+    if (store.accounts[key]) {
+      delete store.accounts[key];
+      changed = true;
+    }
+  }
+  if (changed) await writeActivityCacheStore(store);
 }
 
 /**
@@ -482,10 +536,11 @@ export async function clearStravaActivityCache(accountKey: StravaAccountKey): Pr
 export async function syncStravaActivityCache(
   accountKey: StravaAccountKey,
 ): Promise<StravaSyncResult> {
+  const primary = await resolveStravaPrimaryKey(accountKey);
   const nowMs = Date.now();
   const windowStartUnix = Math.floor((nowMs - STRAVA_CACHE_WINDOW_DAYS * 86_400_000) / 1000);
   const store = await readActivityCacheStore();
-  const prev = store.accounts[accountKey] ?? emptyAccountCache(accountKey, windowStartUnix);
+  const prev = store.accounts[primary] ?? emptyAccountCache(primary, windowStartUnix);
   const mode: "bootstrap" | "diff" = prev.bootstrapped ? "diff" : "bootstrap";
   const after =
     mode === "bootstrap"
@@ -542,14 +597,15 @@ export async function syncStravaActivityCache(
   }
 
   const next: AccountActivityCache = {
-    accountKey,
+    accountKey: primary,
     bootstrapped: true,
     lastSyncedAt: nowMs,
     afterUnix,
     windowStartUnix,
     activities,
   };
-  store.accounts[accountKey] = next;
+  store.accounts[primary] = next;
+  if (accountKey !== primary) delete store.accounts[accountKey];
   await writeActivityCacheStore(store);
 
   return {
@@ -568,8 +624,9 @@ export async function listCachedStravaActivities(
   accountKey: StravaAccountKey,
   opts: { limit?: number } = {},
 ): Promise<CachedStravaActivity[]> {
+  const primary = await resolveStravaPrimaryKey(accountKey);
   const store = await readActivityCacheStore();
-  const cache = store.accounts[accountKey];
+  const cache = store.accounts[primary] ?? store.accounts[accountKey];
   if (!cache) return [];
   const rows = Object.values(cache.activities).sort(
     (a, b) => activityStartUnix(b) - activityStartUnix(a),
