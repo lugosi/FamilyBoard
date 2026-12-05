@@ -384,15 +384,18 @@ export function AppShell() {
             <SettingsPane onClose={closeSettings} />
           </div>
         ) : null}
+        {/* Keep both trees mounted for instant return, but park inactive ones
+            (null render + paused polls) so tab flips do not reconcile both megatrees. */}
         <div
           className={
             tab === "board" && !settingsOpen
               ? "h-full min-h-0"
-              : "pointer-events-none invisible absolute inset-0 h-full min-h-0"
+              : "hidden"
           }
           aria-hidden={tab !== "board" || settingsOpen}
         >
           <Board
+            visible={tab === "board" && !settingsOpen}
             navActionsSlot={
               tab === "board" && !settingsOpen ? navActionsSlot : null
             }
@@ -403,12 +406,12 @@ export function AppShell() {
         <div
           className={
             settingsOpen
-              ? "pointer-events-none invisible absolute inset-0 h-full min-h-0"
+              ? "hidden"
               : showAiPage
                 ? "h-full min-h-0"
                 : showAiOverlay
                   ? "absolute inset-0 z-50 flex items-stretch justify-center p-0 sm:items-center sm:p-4"
-                  : "pointer-events-none invisible absolute inset-0 h-full min-h-0"
+                  : "hidden"
           }
           aria-hidden={!wikiActive || settingsOpen}
         >
