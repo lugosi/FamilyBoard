@@ -14,9 +14,12 @@ function isPublicPath(pathname: string): boolean {
   return (
     pathname === "/unlock" ||
     pathname === "/api/unlock" ||
+    // Clear unlock cookies even if the session row is already gone.
+    pathname === "/api/auth/signout" ||
     // Google Sign-In unlock (separate from household Link Google).
     pathname === "/api/auth/google/signin" ||
     pathname === "/api/auth/google/signin/callback" ||
+    pathname === "/api/auth/google/signin/logout" ||
     // OAuth provider redirects back here without the unlock cookie on some browsers.
     pathname === "/api/auth/google/callback" ||
     pathname === "/api/auth/spotify/callback" ||

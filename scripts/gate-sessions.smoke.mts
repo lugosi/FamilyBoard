@@ -6,6 +6,7 @@ import {
   createGateSession,
   hashGateToken,
   isValidGateSession,
+  revokeGateSession,
   secretFingerprint,
 } from "../src/lib/gate-sessions";
 
@@ -26,10 +27,14 @@ const store = JSON.parse(storeRaw) as {
 assert.equal(store.secretFingerprint, secretFingerprint(config.secret));
 assert.equal(store.sessions[0]?.hash, hashGateToken(token));
 
+assert.equal(await revokeGateSession(token, config), true);
+assert.equal(await isValidGateSession(token, config), false);
+
 const rotated = { code: "family-pass", secret: "server-secret-two" };
-assert.equal(await isValidGateSession(token, rotated), false);
+const { token: tokenRot } = await createGateSession(config);
+assert.equal(await isValidGateSession(tokenRot, rotated), false);
 const { token: token2 } = await createGateSession(rotated);
 assert.equal(await isValidGateSession(token2, rotated), true);
-assert.equal(await isValidGateSession(token, rotated), false);
+assert.equal(await isValidGateSession(tokenRot, rotated), false);
 
 console.log("gate-sessions ok");

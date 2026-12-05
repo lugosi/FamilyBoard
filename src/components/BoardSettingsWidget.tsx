@@ -1,5 +1,6 @@
 "use client";
 
+import { useCallback, useEffect, useState } from "react";
 import type {
   BoardSettings,
   BoardThemeId,
@@ -12,6 +13,12 @@ import type { BoardSettingsSnapshot } from "@/components/useBoardSettings";
 
 const FIELD_LABEL =
   "text-sm font-medium uppercase tracking-wide text-slate-300 sm:text-base";
+
+type UnlockSessionInfo = {
+  googleSignInConfigured: boolean;
+  codeUnlockConfigured: boolean;
+  signedInGoogle: { email: string; name: string } | null;
+};
 
 export function GearIcon({ className }: { className: string }) {
   return (
@@ -61,6 +68,62 @@ export function BoardSettingsWidget({
   const defaultLabel =
     snapshot?.geminiModels.find((m) => m.id === snapshot.defaultGeminiModel)
       ?.label ?? snapshot?.defaultGeminiModel;
+
+  const [unlockSession, setUnlockSession] = useState<UnlockSessionInfo | null>(
+    null,
+  );
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
+
+  const loadUnlockSession = useCallback(async () => {
+    try {
+      const res = await fetch("/api/auth/status");
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        googleSignInConfigured?: boolean;
+        codeUnlockConfigured?: boolean;
+        signedInGoogle?: { email?: string; name?: string } | null;
+      };
+      const signedIn = data.signedInGoogle;
+      setUnlockSession({
+        googleSignInConfigured: Boolean(data.googleSignInConfigured),
+        codeUnlockConfigured: Boolean(data.codeUnlockConfigured),
+        signedInGoogle:
+          signedIn?.email && signedIn?.name
+            ? { email: signedIn.email, name: signedIn.name }
+            : null,
+      });
+    } catch {
+      // Settings still works without unlock metadata.
+    }
+  }, []);
+
+  useEffect(() => {
+    if (collapsed) return;
+    void loadUnlockSession();
+  }, [collapsed, loadUnlockSession]);
+
+  async function signOut() {
+    setSignOutError(null);
+    setSigningOut(true);
+    try {
+      const res = await fetch("/api/auth/signout", { method: "POST" });
+      if (!res.ok) {
+        setSignOutError("Could not sign out. Try again.");
+        setSigningOut(false);
+        return;
+      }
+      window.location.assign("/unlock");
+    } catch {
+      setSignOutError("Could not sign out. Try again.");
+      setSigningOut(false);
+    }
+  }
+
+  const showSignOut =
+    unlockSession != null &&
+    (unlockSession.googleSignInConfigured ||
+      unlockSession.codeUnlockConfigured);
 
   return (
     <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 shadow-lg shadow-slate-950/40 sm:rounded-2xl sm:p-4">
@@ -297,6 +360,30 @@ export function BoardSettingsWidget({
           <PresenceSettingsSection />
 
           <PwaInstallCard compact />
+
+          {showSignOut ? (
+            <div className="space-y-2 border-t border-slate-800 pt-4">
+              <p className={FIELD_LABEL}>Board unlock</p>
+              <p className="text-xs text-slate-400 sm:text-sm">
+                {unlockSession?.signedInGoogle
+                  ? `Signed in as ${unlockSession.signedInGoogle.email}. Sign out clears this device’s unlock session (Google and access code) and returns to the unlock screen. Household Link Google stays linked.`
+                  : "Sign out clears this device’s unlock session (Google Sign-In and/or access code) and returns to the unlock screen. Household Link Google stays linked."}
+              </p>
+              <button
+                type="button"
+                className="w-full rounded-md border border-slate-600 bg-slate-950/70 px-3 py-2.5 text-base font-medium text-slate-100 hover:border-slate-500 hover:bg-slate-900 disabled:opacity-60 sm:text-lg"
+                disabled={signingOut}
+                onClick={() => void signOut()}
+              >
+                {signingOut ? "Signing out…" : "Sign out"}
+              </button>
+              {signOutError ? (
+                <p className="rounded-lg border border-amber-700/60 bg-amber-950/30 px-3 py-2 text-sm text-amber-200">
+                  {signOutError}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
 
           {error ? (
             <p className="rounded-lg border border-amber-700/60 bg-amber-950/30 px-3 py-2 text-sm text-amber-200">

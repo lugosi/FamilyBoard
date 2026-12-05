@@ -28,3 +28,9 @@ Feature: Board shell and access gate
     When I unlock via POST "/api/unlock" with a valid code
     And I open "/"
     Then the board shell is visible
+
+  Scenario: Sign out returns to unlock
+    Given the board is unlocked (fb_user and/or fb_gate)
+    When I POST "/api/auth/signout"
+    Then fb_user and fb_gate cookies are cleared
+    And opening "/" redirects to "/unlock"

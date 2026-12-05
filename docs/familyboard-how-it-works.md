@@ -8,7 +8,7 @@ last_reviewed: 2026-12-04
 
 # How FamilyBoard and its assistant work
 
-**Last reviewed: 2026-12-04** (against the code at that date; includes Google Sign-In unlock). Source of truth is `docs/familyboard-how-it-works.md` in the FamilyBoard repo; the wiki copy at `familyboard/how-it-works.md` is published from it, so edit the repo file, not the wiki page.
+**Last reviewed: 2026-12-04** (against the code at that date; includes Google Sign-In unlock and Settings Sign out). Source of truth is `docs/familyboard-how-it-works.md` in the FamilyBoard repo; the wiki copy at `familyboard/how-it-works.md` is published from it, so edit the repo file, not the wiki page.
 
 Written so Caroline can skim it and brainstorm what to build next. Snapshot of the code as of early December 2026. If something here disagrees with the app, the app wins.
 
@@ -21,7 +21,7 @@ FamilyBoard is a web app that runs at home (on the TrueNAS server) and shows on 
 
 On phones, FamilyBoard adapts into a dedicated mobile app shell with a thumb-reachable **bottom tab bar** (**Calendar**, **Home**, **Todos**, **AI**, and **Wiki**), a scrollable **Agenda** view with a horizontal day strip (with a toggle back to the 3-week grid), master-detail wiki navigation, bottom-sheet modals, safe-area support, and an **Install on phone** option in **Settings** and **AI → Tools** (standard install prompt on Android/Chrome, plus "Add to Home Screen" instructions on iOS Safari) with home-screen shortcuts and an offline fallback screen.
 
-An optional unlock gate can protect it if it is reachable from the internet (PWA icons, manifest, and service worker stay reachable so home-screen installs still work). **Google Sign-In** for allowlisted family emails is the preferred unlock (phones, personal PWA installs, and the shared wall-screen Google account). A **shared access code** can stay on as optional backup, or be left off once Sign-In is enough. Sign-In is a separate session from household **Link Google** (calendar / Gmail / Nest). An empty Sign-In allowlist leaves Sign-In off. Slack stays fully available; phone push notifications are not built yet.
+An optional unlock gate can protect it if it is reachable from the internet (PWA icons, manifest, and service worker stay reachable so home-screen installs still work). **Google Sign-In** for allowlisted family emails is the preferred unlock (phones, personal PWA installs, and the shared wall-screen Google account). A **shared access code** can stay on as optional backup, or be left off once Sign-In is enough. Sign-In is a separate session from household **Link Google** (calendar / Gmail / Nest). An empty Sign-In allowlist leaves Sign-In off. **Settings → Sign out** clears this device’s Google Sign-In and/or access-code unlock cookies and returns to `/unlock` so you can retest (it does not unlink household Google). Slack stays fully available; phone push notifications are not built yet.
 
 ### Board widgets
 
@@ -36,7 +36,7 @@ An optional unlock gate can protect it if it is reachable from the internet (PWA
 | **Spotify** | Now playing, devices, play/pause/skip/volume, and a built-in web player. Needs Spotify Premium. |
 | **Catlink** | Litter box: Clean, Refill, Change bag, Reset; cat weight, pee and poop counts today; red blinking alert when the waste bin is full. |
 | **Petlibro** | Cat feeder and water fountain: portions eaten, water drunk, food and water level. Feeds long-term diet history. |
-| **Settings** | Pick the AI model, colour theme, night mode (on/off, plus when greyscale starts and ends), optionally stick the clock and calendar to Pacific when browsing away from home, map phone IPs for Who's home from wiki `people/members.md`, and install the app on your phone. Reorder or hide widgets from Arrange. |
+| **Settings** | Pick the AI model, colour theme, night mode (on/off, plus when greyscale starts and ends), optionally stick the clock and calendar to Pacific when browsing away from home, map phone IPs for Who's home from wiki `people/members.md`, install the app on your phone, and **Sign out** of the board unlock session (back to `/unlock`). Reorder or hide widgets from Arrange. |
 
 Widgets can be collapsed, reordered, hidden, or expanded to full size.
 

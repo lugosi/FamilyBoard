@@ -25,6 +25,13 @@ Feature: Right-column widgets
     And choosing a theme sets html[data-theme] and persists across reload
     And turning Night mode off removes the greyscale filter at night
 
+  Scenario: Settings Sign out clears unlock session
+    Given Google Sign-In and/or BOARD_ACCESS unlock is configured
+    When I open Settings and tap "Sign out"
+    Then POST "/api/auth/signout" clears fb_user and fb_gate cookies for this browser
+    And I am sent to "/unlock"
+    And household Link Google tokens stay linked
+
   Scenario: Who's home widget renders
     Then the "Who's home" widget section is present
     And GET "/api/presence" returns configured, people, homeCount
