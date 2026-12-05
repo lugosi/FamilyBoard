@@ -6,28 +6,40 @@
   <title>FamilyBoard Terms of Service</title>
   <meta name="description" content="Terms of service for FamilyBoard, a private household dashboard at app.lutin.org." />
   <link rel="stylesheet" href="/familyboard/styles.css" />
+  <link rel="icon" href="/familyboard/logo-128.png" type="image/png" />
 </head>
 <body>
   <main>
     <nav>
-      <a href="https://www.lutin.org/">lutin.org</a>
+      <a href="/familyboard">FamilyBoard</a>
       <span class="sep">·</span>
-      <a href="https://app.lutin.org/">FamilyBoard</a>
+      <a href="https://www.lutin.org/">lutin.org</a>
       <span class="sep">·</span>
       <a href="/familyboard/privacy">Privacy</a>
     </nav>
 
+    <header class="brand brand-compact">
+      <img
+        class="brand-logo brand-logo-sm"
+        src="/familyboard/logo.png"
+        width="64"
+        height="64"
+        alt="FamilyBoard logo — Oneko sitting cat"
+      />
+    </header>
+
     <h1>FamilyBoard Terms of Service</h1>
     <p class="lede">Plain rules for a private family dashboard. Not a commercial product, not a public signup site.</p>
-    <p class="meta">Last updated: December 4, 2026 · Applies to <a href="https://app.lutin.org/">https://app.lutin.org</a></p>
+    <p class="meta">Last updated: December 4, 2026 · Applies to <a href="https://app.lutin.org/">https://app.lutin.org</a> and public pages under <a href="/familyboard">/familyboard</a></p>
 
     <h2>The short version</h2>
     <p>
       FamilyBoard is software we run for our own household at
       <a href="https://app.lutin.org/">app.lutin.org</a>.
       If you are not part of that household, these terms do not invite you to use the app.
-      The public pages under <a href="https://www.lutin.org/familyboard/privacy/">lutin.org/familyboard</a>
-      exist mainly so Google (and similar) OAuth consent screens have honest policy links.
+      The public pages under <a href="/familyboard">/familyboard</a>
+      (about, privacy, terms, logo) exist so Google (and similar) OAuth consent and branding review
+      have honest, ungated links. The gated dashboard itself is for invited family only.
     </p>
 
     <h2>Who may use it</h2>
@@ -40,8 +52,9 @@
     <h2>What the service is</h2>
     <p>
       A home dashboard and assistant that can show calendar, weather, wiki notes, and connected
-      home devices, and that can call third-party APIs we configure (Google Calendar / Gmail / Nest,
-      Spotify, Hue, and others). Features change as we build them. There is no paid plan and no SLA.
+      home devices, and that can call third-party APIs we configure (Google Calendar / Gmail / Nest /
+      Sheets, Spotify, Hue, CatLink, Petlibro, Strava, Slack, GitHub wiki, Gemini, and others).
+      Features change as we build them. There is no paid plan and no SLA.
     </p>
 
     <h2>Your responsibilities (household members)</h2>
@@ -50,13 +63,15 @@
       <li>Do not put secrets you cannot rotate (bank passwords, payment card numbers) into the wiki or chat.</li>
       <li>Remember that the board and Slack assistant are shared family spaces: calendar edits and wiki changes may be visible to other household members, and “Approve” actions can be taken by others in the same chat.</li>
       <li>Use linked services only under accounts you are allowed to connect.</li>
+      <li>Follow each linked provider’s terms (Google, Slack, Spotify, and so on) for the accounts you connect.</li>
     </ul>
 
     <h2>Third-party services</h2>
     <p>
       When you link Google or another provider, their terms and privacy policies also apply to the
       data they hold. FamilyBoard only stores tokens and uses APIs as needed to run the board for us.
-      We are not Google, Spotify, Philips, or any other vendor listed on the board.
+      We are not Google, Spotify, Philips, Slack, or any other vendor listed on the board.
+      See the <a href="/familyboard/privacy">Privacy Policy</a> for how Google user data is limited.
     </p>
 
     <h2>AI assistant</h2>
@@ -71,7 +86,7 @@
     <p>
       We host this on our own hardware. It may go down for power, network, updates, or experiments.
       We may change or stop features without notice. There is no warranty of uptime or fitness for
-      any particular purpose.
+      any particular purpose. Public policy pages may remain reachable even when the gated board is locked.
     </p>
 
     <h2>Limitation of liability</h2>
@@ -102,7 +117,8 @@
 
     <hr />
     <footer>
-      Related: <a href="/familyboard/privacy">Privacy Policy</a>
+      Related: <a href="/familyboard/privacy">Privacy Policy</a> ·
+      <a href="/familyboard">About FamilyBoard</a>
     </footer>
   </main>
 </body>

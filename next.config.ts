@@ -14,11 +14,13 @@ const nextConfig: NextConfig = {
       "./public/fonts/**/*",
     ],
   },
-  // Pretty OAuth policy URLs → static HTML in public/familyboard/
+  // Pretty OAuth / branding URLs → static HTML in public/familyboard/
   async rewrites() {
     return [
       { source: "/familyboard", destination: "/familyboard/index.html" },
       { source: "/familyboard/", destination: "/familyboard/index.html" },
+      { source: "/about", destination: "/familyboard/index.html" },
+      { source: "/about/", destination: "/familyboard/index.html" },
       {
         source: "/familyboard/privacy",
         destination: "/familyboard/privacy.html",

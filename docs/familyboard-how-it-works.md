@@ -2,13 +2,13 @@
 title: How FamilyBoard and its assistant work
 summary: Plain-language tour of the FamilyBoard dashboard and the AI assistant (tools, approvals, memory, scheduler), its current limits, and a list of idea starters.
 tags: [familyboard, assistant, overview, ideas]
-updated: 2026-12-04
-last_reviewed: 2026-12-04
+updated: 2026-12-05
+last_reviewed: 2026-12-05
 ---
 
 # How FamilyBoard and its assistant work
 
-**Last reviewed: 2026-12-04** (against the code at that date; includes Google Sign-In unlock, Settings Sign out, and public OAuth privacy/terms pages). Source of truth is `docs/familyboard-how-it-works.md` in the FamilyBoard repo; the wiki copy at `familyboard/how-it-works.md` is published from it, so edit the repo file, not the wiki page.
+**Last reviewed: 2026-12-05** (against the code at that date; includes Google Sign-In unlock, Settings Sign out, public FamilyBoard landing / privacy / terms / Oneko logo for Google branding, and locked `/` → `/familyboard`). Source of truth is `docs/familyboard-how-it-works.md` in the FamilyBoard repo; the wiki copy at `familyboard/how-it-works.md` is published from it, so edit the repo file, not the wiki page.
 
 Written so Caroline can skim it and brainstorm what to build next. Snapshot of the code as of early December 2026. If something here disagrees with the app, the app wins.
 
@@ -22,6 +22,8 @@ FamilyBoard is a web app that runs at home (on the TrueNAS server) and shows on 
 On phones, FamilyBoard adapts into a dedicated mobile app shell with a thumb-reachable **bottom tab bar** (**Calendar**, **Home**, **Todos**, **AI**, and **Wiki**), a scrollable **Agenda** view with a horizontal day strip (with a toggle back to the 3-week grid), master-detail wiki navigation, bottom-sheet modals, safe-area support, and an **Install on phone** option in **Settings** and **AI → Tools** (standard install prompt on Android/Chrome, plus "Add to Home Screen" instructions on iOS Safari) with home-screen shortcuts and an offline fallback screen.
 
 An optional unlock gate can protect it if it is reachable from the internet (PWA icons, manifest, and service worker stay reachable so home-screen installs still work). **Google Sign-In** for allowlisted family emails is the preferred unlock (phones, personal PWA installs, and the shared wall-screen Google account). A **shared access code** can stay on as optional backup, or be left off once Sign-In is enough. Sign-In is a separate session from household **Link Google** (calendar / Gmail / Nest). An empty Sign-In allowlist leaves Sign-In off. **Settings → Sign out** clears this device’s Google Sign-In and/or access-code unlock cookies and returns to `/unlock` so you can retest (it does not unlink household Google). Slack stays fully available; phone push notifications are not built yet.
+
+**Public branding pages** (no unlock): `/familyboard` (and `/about`) describe the family project and link privacy/terms; the Oneko sitting-cat logo is at `/familyboard/logo.png`. When the board is locked, visiting `/` redirects to that landing instead of straight to `/unlock` (so Google’s homepage URL check can succeed). “Open the board” on the landing goes to `/unlock`.
 
 ### Board widgets
 
@@ -151,7 +153,7 @@ When you upload a photo, the assistant reads it once and stores only the **text 
 - **One day of a repeating event**: the board and the assistant can create a series. Changing or deleting a single day does not change the rest of the series.
 - **Who's home is LAN Wi‑Fi, not room sensors**: phone IPs are mapped in Settings and probed by the board itself (`docs/presence-wifi.md`). Sleeping phones and Private Wi‑Fi Address can look "away" until the debounce window or the reservation is fixed. Not room-level presence.
 - **Display timezone is per browser**: the Pacific stick-toggle lives in that device’s local storage. New calendar events still save in Pacific wall-clock for the family calendar.
-- **OAuth policy host**: privacy/terms are served ungated on `app.lutin.org/familyboard/…` for Google Console today; moving the canonical copy to `lutin.org` GitHub Pages is still pending push access to that repo.
+- **OAuth / branding host**: about, privacy, terms, and the Oneko logo are served ungated on `app.lutin.org/familyboard/…` (and `/about`) for Google Console; locked `/` redirects there. Domain ownership still has to be verified in Search Console / Cloud Console (Caroline). Moving the canonical copy to `lutin.org` GitHub Pages is still pending push access to that repo.
 
 ## 4. Idea starters
 
