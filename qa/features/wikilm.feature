@@ -34,6 +34,14 @@ Feature: WikiLLM AI tab
     And while thinking the prompt placeholder invites adding to the reply
     And Stop / Escape cancels and puts the combined draft back in the input
 
+  Scenario: Cool / Thanks after a reply still sends and clears the composer
+    Given auth status has geminiConfigured true
+    And the chat already has an assistant reply
+    When the reply just landed and I type "cool" (or "thanks") and press Enter
+    Then the message sends as a new user turn (not a no-op steer)
+    And the composer clears
+    And a soft-ack reply comes back (tools blocked; praised-answers may record server-side)
+
   Scenario: Board opens Ask overlay without a floating robot FAB
     When I am on the Board tab
     Then I do not see a floating bottom-right robot button
