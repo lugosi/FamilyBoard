@@ -67,18 +67,21 @@ Public HTTPS for `app.lutin.org` (Nginx Proxy Manager + manual Let’s Encrypt D
 
 ### Internet-facing access gate
 
-If you expose this app to the public internet, enable the built-in unlock gate:
+If you expose this app to the public internet, enable the built-in unlock gate.
 
-1. Set both env vars:
-   - `BOARD_ACCESS_CODE` (a long random passphrase users type in `/unlock`)
-   - `BOARD_ACCESS_SECRET` (separate server secret; rotating it invalidates every unlock session)
-2. Restart the app.
-3. Unauthenticated requests are redirected to `/unlock`.
-4. API requests return `401` until unlocked.
+1. **Google Sign-In (preferred)** — phones, personal PWA, and the shared wall-screen Google account:
+   - Same `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` as Link Google
+   - `BOARD_GOOGLE_ALLOWLIST` (alias `GOOGLE_SIGNIN_ALLOWLIST`) — comma-separated Google emails. **Empty / unset disables Sign-In** (safe default). Set real emails in the host env, not in git.
+   - Register redirect URI `${PUBLIC_APP_URL}/api/auth/google/signin/callback` on the OAuth Web client
+   - Sessions use cookie `fb_user` and `DATA_DIR/google-signin-sessions.json` — they do **not** write household `google-tokens.json`
+2. **Shared access code (optional backup)** — leave both unset when Google Sign-In is enough:
+   - `BOARD_ACCESS_CODE` + `BOARD_ACCESS_SECRET` (rotating the secret invalidates code sessions)
 
-Each successful unlock mints a random `fb_gate` cookie; only a SHA-256 hash is stored under `DATA_DIR/gate-sessions.json` (not the cookie itself). Sessions last 7 days. Change `BOARD_ACCESS_SECRET` (or delete that file) to revoke all devices.
+The board locks when either path is configured. Unauthenticated pages go to `/unlock`; APIs return `401`. Proxy accepts a valid `fb_user` **or** `fb_gate` session.
 
-Brute-force protection is built in (`/api/unlock` rate-limits repeated failed attempts per client IP).
+Code unlock (if enabled) mints a random `fb_gate` cookie; only a SHA-256 hash is stored under `DATA_DIR/gate-sessions.json`. Sessions last 7 days.
+
+Brute-force protection is built in (`/api/unlock` rate-limits repeated failed attempts per client IP). Slack stays fully enabled; Web Push is not part of this unlock path.
 
 Generate strong values, for example:
 

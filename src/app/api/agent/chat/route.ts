@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { getGoogleRedirectUri } from "@/lib/app-url";
 import { isGeminiConfigured, type GeminiMessage } from "@/lib/gemini";
 import { runFamilyAgent } from "@/lib/agent";
@@ -10,6 +10,8 @@ import {
 } from "@/lib/attachments";
 import { findReading, hashImageData, readingsPrompt } from "@/lib/image-extraction-format";
 import { listReadings } from "@/lib/image-extractions";
+import { getGoogleSignInSession } from "@/lib/google-signin-sessions";
+import { getUserSessionCookieName } from "@/lib/security-gate";
 import { boardAccountKey, normalizeBoardMemberId } from "@/lib/strava";
 
 type ChatMessage = {
@@ -28,7 +30,12 @@ type ChatBody = {
 
 const MAX_HISTORY = 20;
 
-export async function POST(request: Request) {
+function googleActorMemberId(email: string, name: string): string {
+  const local = email.split("@")[0] || "";
+  return normalizeBoardMemberId(local) || normalizeBoardMemberId(name) || "google-user";
+}
+
+export async function POST(request: NextRequest) {
   if (!isGeminiConfigured()) {
     return NextResponse.json({ error: "Set GEMINI_API_KEY" }, { status: 501 });
   }
@@ -77,9 +84,20 @@ export async function POST(request: Request) {
     );
   }
 
+  const signIn = await getGoogleSignInSession(
+    request.cookies.get(getUserSessionCookieName())?.value,
+  );
+
   const memberId = body.actorMember ? normalizeBoardMemberId(body.actorMember) : "";
-  const actor =
-    memberId.length > 0
+  const actor = signIn
+    ? {
+        accountKey: boardAccountKey(
+          googleActorMemberId(signIn.email, signIn.name),
+        ),
+        displayName: signIn.name || signIn.email,
+        google: { sub: signIn.sub, email: signIn.email },
+      }
+    : memberId.length > 0
       ? {
           accountKey: boardAccountKey(memberId),
           displayName: body.actorName?.trim() || memberId,

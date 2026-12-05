@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { getNestProjectId, readGoogleTokens } from "@/lib/google";
 import { getKnownHueBridgeIp, readHueUsername } from "@/lib/hue";
 import { readSpotifyTokens } from "@/lib/spotify";
@@ -17,8 +17,14 @@ import {
   stravaTrainingSkillPresentInWiki,
 } from "@/lib/wiki-skill-seeds";
 import { presenceConfigured } from "@/lib/presence";
+import {
+  isGoogleSignInConfigured,
+  parseGoogleAllowlist,
+} from "@/lib/google-signin";
+import { getGoogleSignInSession } from "@/lib/google-signin-sessions";
+import { getGateConfig, getUserSessionCookieName } from "@/lib/security-gate";
 
-export async function GET(request: Request) {
+export async function GET(request: NextRequest) {
   const google = await readGoogleTokens();
   const spotify = await readSpotifyTokens();
   const hueIp = await getKnownHueBridgeIp();
@@ -77,11 +83,31 @@ export async function GET(request: Request) {
     presenceReady = false;
   }
 
+  const googleSignInConfigured = isGoogleSignInConfigured();
+  const signInSession = googleSignInConfigured
+    ? await getGoogleSignInSession(
+        request.cookies.get(getUserSessionCookieName())?.value,
+      )
+    : null;
+
   return NextResponse.json({
     googleLinked,
     googleConfigured: Boolean(
       process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET,
     ),
+    /** Household Link Google (calendar / Gmail / Nest) — not Sign-In. */
+    googleSignInConfigured,
+    /** Access-code unlock path is available. */
+    codeUnlockConfigured: getGateConfig() != null,
+    /** Count only — never list allowlist emails in the client payload. */
+    googleAllowlistCount: parseGoogleAllowlist().length,
+    signedInGoogle: signInSession
+      ? {
+          email: signInSession.email,
+          name: signInSession.name,
+          picture: signInSession.picture ?? null,
+        }
+      : null,
     spotifyLinked: Boolean(spotify?.refresh_token),
     spotifyConfigured: Boolean(
       process.env.SPOTIFY_CLIENT_ID && process.env.SPOTIFY_CLIENT_SECRET,

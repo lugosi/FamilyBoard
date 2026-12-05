@@ -7,6 +7,16 @@ export function getGoogleRedirectUri(request: Request): string {
   return `${u.origin}/api/auth/google/callback`;
 }
 
+/** Separate callback from household Link Google — register both on the OAuth Web client. */
+export function getGoogleSignInRedirectUri(request: Request): string {
+  const base = process.env.PUBLIC_APP_URL?.replace(/\/$/, "");
+  if (base) {
+    return `${base}/api/auth/google/signin/callback`;
+  }
+  const u = new URL(request.url);
+  return `${u.origin}/api/auth/google/signin/callback`;
+}
+
 export function getSpotifyRedirectUri(request: Request): string {
   const base = process.env.PUBLIC_APP_URL?.replace(/\/$/, "");
   if (base) {
