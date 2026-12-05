@@ -66,6 +66,11 @@ export type WikiFrontmatter = {
   updated?: string;
   /** Slack user id (U…) for DMs / scheduled checks — set on people pages. */
   slack?: string;
+  /**
+   * Google / Sign-In email for this person (people pages).
+   * Maps board Google Sign-In → the same `.context/<slack>/` folder used in Slack.
+   */
+  email?: string;
 };
 
 export type ParsedPage = {
@@ -173,6 +178,9 @@ export function parseFrontmatter(raw: string): ParsedPage {
     } else if (key === "slack" || key === "slack_user_id" || key === "slack_id") {
       const id = normalizeSlackUserId(unquote(value));
       if (id) meta.slack = id;
+    } else if (key === "email" || key === "google" || key === "google_email") {
+      const email = normalizePersonEmail(unquote(value));
+      if (email) meta.email = email;
     } else {
       extra.push(line);
     }
@@ -186,6 +194,28 @@ export function normalizeSlackUserId(raw: string | undefined | null): string | n
   if (!raw) return null;
   const id = raw.trim().toUpperCase().replace(/^<@/, "").replace(/>$/, "");
   return /^U[A-Z0-9]+$/.test(id) ? id : null;
+}
+
+/** Lowercase email for people-page ↔ Google Sign-In matching. */
+export function normalizePersonEmail(raw: string | undefined | null): string | null {
+  if (!raw) return null;
+  const email = raw.trim().toLowerCase().replace(/^mailto:/i, "");
+  // Keep matching conservative — Sign-In emails are always real addresses.
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null;
+  return email;
+}
+
+/**
+ * Prefer frontmatter `email:` / `google:` / `google_email:`;
+ * fall back to a body line like `Email: name@example.com`.
+ */
+export function extractEmailFromPage(content: string): string | null {
+  const parsed = parseFrontmatter(content);
+  if (parsed.meta.email) return parsed.meta.email;
+  const bodyHit = parsed.body.match(
+    /(?:^|\n)\s*(?:e-?mail|google(?:\s*email)?)\s*[:：]\s*<?([^\s<>]+@[^\s<>]+)>?/i,
+  );
+  return normalizePersonEmail(bodyHit?.[1] ?? null);
 }
 
 /** True when the label is missing or is just a Slack member id. */
@@ -229,6 +259,26 @@ export function extractSlackUserIdFromPage(content: string): string | null {
   return normalizeSlackUserId(bodyHit?.[1] ?? null);
 }
 
+/**
+ * Resolve a Google Sign-In email to the Slack user id on a matching people page.
+ * Requires both `email:` (or body Email:) and `slack: U…` on the same page.
+ */
+export function findSlackUserIdForEmail(
+  pages: readonly { path: string; content: string }[],
+  email: string,
+): { slackUserId: string; peoplePath: string } | null {
+  const want = normalizePersonEmail(email);
+  if (!want) return null;
+  for (const page of pages) {
+    if (!page.path.toLowerCase().startsWith("people/")) continue;
+    if (extractEmailFromPage(page.content) !== want) continue;
+    const slackUserId = extractSlackUserIdFromPage(page.content);
+    if (!slackUserId) continue;
+    return { slackUserId, peoplePath: page.path };
+  }
+  return null;
+}
+
 function yamlScalar(value: string): string {
   const v = value.replace(/\s+/g, " ").trim();
   return /^[\s'"&*!|>%@`\-?[\]{}#,]|[:#]\s|[:#]$|[[\]{}",]/.test(v)
@@ -246,6 +296,8 @@ export function renderFrontmatter(meta: WikiFrontmatter, extra: string[] = []): 
   if (meta.updated?.trim()) lines.push(`updated: ${meta.updated.trim()}`);
   const slack = normalizeSlackUserId(meta.slack);
   if (slack) lines.push(`slack: ${slack}`);
+  const email = normalizePersonEmail(meta.email);
+  if (email) lines.push(`email: ${email}`);
   lines.push(...extra);
   return lines.length ? `---\n${lines.join("\n")}\n---\n` : "";
 }

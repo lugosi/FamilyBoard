@@ -8,7 +8,21 @@ export type BoardMobilePane = "calendar" | "home";
 export type AiSubView = "chat" | "wiki" | "tools";
 export type MobileNavDestination = "calendar" | "home" | "todos" | "ai" | "wiki";
 
+/** Phone bottom-bar order — AI first so chat is the default thumb target. */
+export const MOBILE_NAV_ORDER: readonly MobileNavDestination[] = [
+  "ai",
+  "calendar",
+  "home",
+  "todos",
+  "wiki",
+] as const;
+
 export const TODOS_WIKI_PATH = "todos/list.md";
+
+/** Default top-level tab when nothing is stored / deep-linked. */
+export function defaultAppTab(isMobileViewport: boolean): AppTab {
+  return isMobileViewport ? "ai" : "board";
+}
 
 const THEME_META_COLORS: Record<string, string> = {
   slate: "#020617",

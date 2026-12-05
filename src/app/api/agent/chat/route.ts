@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getGoogleRedirectUri } from "@/lib/app-url";
 import { isGeminiConfigured, type GeminiMessage } from "@/lib/gemini";
 import { runFamilyAgent } from "@/lib/agent";
+import { isPureAcknowledgment } from "@/lib/agent-topic-focus";
 import {
   attachmentsToPrompt,
   imageAttachments,
@@ -12,7 +13,8 @@ import { findReading, hashImageData, readingsPrompt } from "@/lib/image-extracti
 import { listReadings } from "@/lib/image-extractions";
 import { getGoogleSignInSession } from "@/lib/google-signin-sessions";
 import { getUserSessionCookieName } from "@/lib/security-gate";
-import { boardAccountKey, normalizeBoardMemberId } from "@/lib/strava";
+import { boardAccountKey, isStravaConfigured, normalizeBoardMemberId } from "@/lib/strava";
+import { isWikilmGithubConfigured } from "@/lib/wikilm-github";
 
 type ChatMessage = {
   role?: "user" | "model" | "assistant" | "system";
@@ -104,12 +106,67 @@ export async function POST(request: NextRequest) {
         }
       : undefined;
 
+  // Phase 2: reuse Slack `.context/<U…>/` when people page has email: + slack: U…
+  let personalContext: {
+    slackUserId: string;
+    folder: string;
+    depth: "dm" | "channel";
+    index: string;
+  } | null = null;
+  if (signIn && isWikilmGithubConfigured()) {
+    try {
+      const { preparePersonalContextForBoard, recordPraisedAnswerOnAck } = await import(
+        "@/lib/personal-context"
+      );
+      const prepared = await preparePersonalContextForBoard({
+        email: signIn.email,
+        displayName: signIn.name || signIn.email,
+        ensureStrava: isStravaConfigured(),
+        ensurePets: true,
+      });
+      if (prepared) {
+        personalContext = {
+          slackUserId: prepared.slackUserId,
+          folder: prepared.folder,
+          depth: prepared.depth,
+          index: prepared.index,
+        };
+        if (prepared.seeded.length) {
+          console.log(
+            `[personal-context] board seeded for ${prepared.slackUserId}: ${prepared.seeded.join(", ")}`,
+          );
+        }
+      }
+      if (personalContext && isPureAcknowledgment(messages)) {
+        const recorded = await recordPraisedAnswerOnAck({
+          slackUserId: personalContext.slackUserId,
+          displayName: signIn.name || signIn.email,
+          messages,
+          isAckText: (latest) =>
+            isPureAcknowledgment([{ role: "user", content: latest }]),
+        });
+        if (recorded.status === "recorded" && recorded.action !== "unchanged") {
+          console.log(
+            `[personal-context] board praised-answer ${recorded.action} for ${personalContext.slackUserId}: ${recorded.gist}`,
+          );
+        }
+      }
+    } catch (e) {
+      console.warn(
+        "[personal-context] board skipped:",
+        e instanceof Error ? e.message : e,
+      );
+    }
+  }
+
   try {
     const result = await runFamilyAgent({
       messages,
       redirectUri: getGoogleRedirectUri(request),
       channel: "board",
       actor,
+      senderName: actor?.displayName,
+      personalContext,
       signal: request.signal,
     });
     return NextResponse.json(result);

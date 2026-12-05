@@ -1247,7 +1247,7 @@ export function WikiLlm({
   }
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col overflow-hidden bg-slate-950 text-base leading-relaxed text-slate-50 md:text-lg lg:text-xl">
+    <div className="relative flex h-full min-h-0 flex-col overflow-hidden bg-slate-950 font-sans text-[15px] leading-relaxed text-slate-50 sm:text-base">
       {/* Slim toolbar — no second “Assistant” title on the full AI tab. */}
       <header className="flex shrink-0 items-center gap-2 border-b border-slate-800/80 px-3 py-2 sm:px-5">
         {isOverlay ? (
@@ -2387,10 +2387,12 @@ export function WikiLlm({
             </p>
           ) : (
             <>
-              <div className="board-scrollbar min-h-0 flex-1 space-y-5 overflow-y-auto px-3 py-4 sm:px-6 sm:py-5">
+              <div className="board-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3 sm:space-y-4 sm:px-5 sm:py-4">
                 {chat.length === 0 ? (
-                  <div className="mx-auto flex h-full max-w-2xl flex-col justify-center gap-6">
-                    <p className="text-3xl font-medium tracking-tight text-white">What do you need?</p>
+                  <div className="mx-auto flex h-full max-w-2xl flex-col justify-center gap-4 px-1">
+                    <p className="text-xl font-medium tracking-tight text-white sm:text-2xl">
+                      What do you need?
+                    </p>
                     <div className="flex flex-wrap gap-2">
                       {QUICK_PROMPTS.filter((q) => !q.when || (status ? q.when(status) : false)).map(
                         (q) => (
@@ -2409,7 +2411,7 @@ export function WikiLlm({
                           key={sk.path}
                           type="button"
                           title={sk.summary}
-                          className="rounded-md border border-emerald-800/50 bg-emerald-950/25 px-3.5 py-2 text-base text-emerald-100 hover:border-emerald-600"
+                          className="rounded-md border border-emerald-800/50 bg-emerald-950/25 px-3 py-1.5 text-[15px] text-emerald-100 hover:border-emerald-600"
                           onClick={() => {
                             setInput(`Use the “${sk.title}” skill`);
                             promptRef.current?.focus();
@@ -2424,13 +2426,13 @@ export function WikiLlm({
                   chat.map((m, i) => (
                     <div
                       key={`${m.role}-${i}`}
-                      className={`mx-auto flex w-full max-w-3xl ${m.role === "user" ? "justify-end" : ""}`}
+                      className={`mx-auto flex w-full max-w-3xl ${m.role === "user" ? "justify-end" : "justify-start"}`}
                     >
                       <div
-                        className={`max-w-[min(100%,42rem)] px-1 py-0.5 ${
+                        className={`max-w-[min(100%,36rem)] font-sans text-[15px] leading-[1.55] sm:max-w-[min(100%,40rem)] ${
                           m.role === "user"
-                            ? "rounded-2xl bg-slate-800 px-4 py-3.5 text-xl leading-relaxed text-white whitespace-pre-wrap"
-                            : "text-[1.25rem] leading-[1.7] text-slate-50"
+                            ? "rounded-2xl rounded-br-md bg-sky-800/90 px-3.5 py-2.5 text-white whitespace-pre-wrap"
+                            : "rounded-2xl rounded-bl-md bg-slate-900/80 px-3.5 py-2.5 text-slate-50 ring-1 ring-slate-800/80"
                         }`}
                       >
                         {m.actions?.length ? (
@@ -2607,7 +2609,7 @@ export function WikiLlm({
               ) : null}
 
               <form
-                className={`flex shrink-0 items-end gap-2 border-t border-slate-800 bg-slate-950 px-2.5 py-2.5 sm:gap-3 sm:px-5 sm:py-4 ${
+                className={`flex shrink-0 items-end gap-1.5 border-t border-slate-800 bg-slate-950/95 px-2 py-2 sm:gap-2.5 sm:px-4 sm:py-3 ${
                   isOverlay ? "pb-safe" : ""
                 }`}
                 onSubmit={(e) => {
@@ -2627,7 +2629,7 @@ export function WikiLlm({
                 />
                 <button
                   type="button"
-                  className="mb-0.5 rounded-md p-2.5 text-slate-400 hover:bg-slate-900 hover:text-slate-200 disabled:opacity-50"
+                  className="mb-0.5 rounded-full p-2.5 text-slate-400 hover:bg-slate-900 hover:text-slate-200 disabled:opacity-50"
                   disabled={Boolean(busy) || pending.length >= 3}
                   onClick={() => fileInputRef.current?.click()}
                   aria-label="Attach a file"
@@ -2636,7 +2638,7 @@ export function WikiLlm({
                   <svg
                     aria-hidden
                     viewBox="0 0 24 24"
-                    className="h-6 w-6"
+                    className="h-5 w-5"
                     fill="none"
                     stroke="currentColor"
                     strokeWidth="1.8"
@@ -2648,20 +2650,20 @@ export function WikiLlm({
                 <textarea
                   ref={promptRef}
                   rows={1}
-                  className="max-h-40 min-h-[2.75rem] min-w-0 flex-1 resize-none rounded-md border border-slate-600 bg-slate-900 px-3.5 py-2.5 text-base leading-relaxed text-white outline-none placeholder:text-slate-500 focus:border-slate-400 md:min-h-[3.25rem] md:px-4 md:py-3.5 md:text-xl"
+                  className="max-h-36 min-h-[2.5rem] min-w-0 flex-1 resize-none rounded-2xl border border-slate-600 bg-slate-900 px-3.5 py-2.5 text-base leading-snug text-white outline-none placeholder:text-slate-500 focus:border-sky-500/60 sm:min-h-[2.75rem]"
                   placeholder={
                     busy === "chat"
-                      ? "Add to this reply (e.g. include HIIT)…"
+                      ? "Add to this reply…"
                       : pending.length
                         ? "What should I do with it?"
-                        : "Message"
+                        : "Message FamilyBoard"
                   }
                   value={input}
                   onChange={(e) => {
                     setInput(e.target.value);
                     const el = e.currentTarget;
                     el.style.height = "auto";
-                    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+                    el.style.height = `${Math.min(el.scrollHeight, 144)}px`;
                   }}
                   onKeyDown={(e) => {
                     if (e.key === "Escape" && busy === "chat") {
@@ -2681,7 +2683,7 @@ export function WikiLlm({
                 {busy === "chat" ? (
                   <button
                     type="button"
-                    className="mb-0.5 rounded-md border border-amber-600/70 bg-amber-950/40 px-4 py-3 text-base font-semibold text-amber-50 hover:border-amber-500 hover:bg-amber-950/70"
+                    className="mb-0.5 rounded-full border border-amber-600/70 bg-amber-950/40 px-3.5 py-2.5 text-[15px] font-semibold text-amber-50 hover:border-amber-500 hover:bg-amber-950/70"
                     onClick={stopChat}
                     aria-label="Stop generating"
                   >
@@ -2690,7 +2692,7 @@ export function WikiLlm({
                 ) : null}
                 <button
                   type="submit"
-                  className="mb-0.5 rounded-md bg-slate-100 px-5 py-3 text-base font-semibold text-slate-900 hover:bg-white disabled:opacity-40"
+                  className="mb-0.5 rounded-full bg-sky-500 px-4 py-2.5 text-[15px] font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-40"
                   disabled={
                     (!input.trim() && !pending.length) ||
                     (Boolean(busy) && busy !== "chat")

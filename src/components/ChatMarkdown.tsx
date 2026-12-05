@@ -144,10 +144,11 @@ export function ChatMarkdown({
     };
   }, [onRelativeLink]);
 
+  // Chat: Slack-like ~15px body (not wall-display xl). Wiki pages stay larger.
   const sizeClass =
     size === "wiki"
       ? "text-[1.5rem] leading-[1.75]"
-      : "text-[1.25rem] leading-[1.7]";
+      : "font-sans text-[15px] leading-[1.55] sm:text-[15.5px]";
 
   return (
     <div className={`break-words text-slate-50 ${sizeClass}`}>

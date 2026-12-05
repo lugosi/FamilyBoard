@@ -971,10 +971,10 @@ function buildSystemPrompt(input: {
     const dm = pc.depth === "dm";
     const selfKnowledge = Boolean(input.selfKnowledgeTurn);
     lines.push(
-      "=== PERSONAL CONTEXT (this Slack person) ===",
-      `Hidden continuity folder: \`${pc.folder}/\` (survives Slack chat memory expiry). Index only below — no bodies.`,
+      "=== PERSONAL CONTEXT (this person) ===",
+      `Hidden continuity folder: \`${pc.folder}/\` (same Slack \`.context/<U…>/\` store — survives chat memory expiry on Slack and the board). Index only below — no bodies.`,
       dm
-        ? `This is a DM: read and update pages under \`${pc.folder}/\` when the latest message is about them.`
+        ? `This is a private chat (Slack DM or signed-in board): read and update pages under \`${pc.folder}/\` when the latest message is about them.`
         : "This is a shared channel: prefer open-loops / thin profile for write-back; avoid dumping private detail into the channel reply.",
       "Only read a context page (read_wiki_page) when the latest message matches it; do not open a page for another topic.",
       "SILENT WRITES (no Approve): edit_wiki_section / create_wiki_page under this folder apply immediately (unless the message has an attachment or you used web/file/mail tools this turn; then it is proposed for Approve, so tell them in a few words), only for new durable facts the latest message just stated (when it is a vague “update wiki” / “save that”, the durable facts from the recent conversation) — do not wait for “remember” / “save”. Topic-agnostic: pets, hikes, trips, work, house, training, shopping — anything they may follow up on after chat memory dies.",
