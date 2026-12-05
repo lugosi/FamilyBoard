@@ -513,6 +513,8 @@ export const WikiLlm = memo(function WikiLlm({
   const [editingMonitorId, setEditingMonitorId] = useState<string | null>(null);
   const [wikiFocus, setWikiFocus] = useState<{ path: string; nonce: number } | null>(null);
   const [wikiShowingTodos, setWikiShowingTodos] = useState(false);
+  /** After first Wiki/Todos open, keep WikiBrowser mounted (CSS-hide) for fast return. */
+  const [wikiKeepAlive, setWikiKeepAlive] = useState(false);
   const storedView = useSyncExternalStore(subscribeNoop, readInitialView, () => "chat" as AiView);
   const [pickedView, setPickedView] = useState<AiView | null>(null);
   const view = isOverlay ? "chat" : (pickedView ?? storedView);
@@ -569,6 +571,13 @@ export const WikiLlm = memo(function WikiLlm({
   }, [isOverlay]);
 
   // Honor mobile bottom-bar jumps (Todos, AI, Wiki).
+  useEffect(() => {
+    if (view !== "wiki" || wikiKeepAlive) return;
+    // Defer setState — react-hooks/set-state-in-effect forbids sync updates here.
+    const t = window.setTimeout(() => setWikiKeepAlive(true), 0);
+    return () => window.clearTimeout(t);
+  }, [view, wikiKeepAlive]);
+
   useEffect(() => {
     if (isOverlay || !externalViewIntent) return;
     if (lastIntentNonceRef.current === externalViewIntent.nonce) return;
@@ -1548,8 +1557,16 @@ export const WikiLlm = memo(function WikiLlm({
             </div>
           ) : null}
 
-          {view === "wiki" ? (
-            <div className="board-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-3 py-3 sm:px-5">
+          <>
+          {/* After first open, keep Wiki/Todos mounted — remounting was a ~1s cold path. */}
+          {wikiKeepAlive || view === "wiki" ? (
+            <div
+              className={
+                view === "wiki"
+                  ? "board-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-3 py-3 sm:px-5"
+                  : "hidden"
+              }
+            >
               <WikiBrowser
                 active={active && view === "wiki"}
                 configured={Boolean(status?.wikilmGithubConfigured)}
@@ -1576,7 +1593,8 @@ export const WikiLlm = memo(function WikiLlm({
                 }}
               />
             </div>
-          ) : view === "tools" && !isOverlay ? (
+          ) : null}
+          {view === "wiki" ? null : view === "tools" && !isOverlay ? (
             <div
               id="ai-tools-panel"
               className="board-scrollbar min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-5"
@@ -2717,6 +2735,7 @@ export const WikiLlm = memo(function WikiLlm({
               />
             </>
           )}
+          </>
         </section>
 
       </div>
