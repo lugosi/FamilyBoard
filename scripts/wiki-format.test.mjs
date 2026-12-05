@@ -13,6 +13,7 @@ import {
   findPeopleIdentityByEmail,
   findPeopleIdentityBySlack,
   findSlackUserIdForEmail,
+  isPeoplePagePath,
   listPeopleIdentities,
   normalizePersonEmail,
   parseFrontmatter,
@@ -80,6 +81,16 @@ email: Caroline.Hurabielle@gmail.com
   assert.equal(
     findSlackUserIdForEmail([{ path: "people/caroline.md", content: page }], "other@gmail.com"),
     null,
+  );
+  assert.equal(isPeoplePagePath("people/caroline.md"), true);
+  assert.equal(isPeoplePagePath("wiki/people/caroline.md"), true);
+  assert.equal(isPeoplePagePath("notes/caroline.md"), false);
+  assert.deepEqual(
+    findSlackUserIdForEmail(
+      [{ path: "wiki/people/caroline.md", content: page }],
+      "caroline.hurabielle@gmail.com",
+    ),
+    { slackUserId: "U012ABCDEF", peoplePath: "wiki/people/caroline.md" },
   );
 });
 

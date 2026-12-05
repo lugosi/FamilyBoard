@@ -6,6 +6,7 @@
 
 import { getDefaultTimeZone } from "./google";
 import {
+  findPeopleIdentityByEmail,
   findPeopleIdentityBySlack,
   findSlackUserIdForEmail,
   listPeopleIdentities,
@@ -232,9 +233,16 @@ export async function resolveStravaActorForGoogleEmail(input: {
   let title: string | null = null;
   if (isWikilmGithubConfigured()) {
     try {
-      const pages = await loadWikiPages();
-      const identities = listPeopleIdentities(pages);
-      const row = identities.find((p) => p.email === email) ?? null;
+      // Fresh wiki — people dual-links can land minutes before web Sign-In.
+      const pages = await loadWikiPages({ bypassCache: true });
+      // Prefer dual-linked rows; still accept email match if slack is present.
+      const row =
+        findPeopleIdentityByEmail(pages, email) ??
+        listPeopleIdentities(pages).find(
+          (p) => p.email === email && Boolean(p.slackUserId),
+        ) ??
+        listPeopleIdentities(pages).find((p) => p.email === email) ??
+        null;
       if (row) {
         slackUserId = row.slackUserId;
         peoplePath = row.peoplePath;
@@ -350,7 +358,7 @@ export async function resolvePersonalContextLink(
   }
 
   try {
-    const pages = await loadWikiPages();
+    const pages = await loadWikiPages({ bypassCache: true });
     const identities = listPeopleIdentities(pages);
     const incompletePeople = identities
       .filter((p) => !p.dualLinked)

@@ -15,6 +15,30 @@ function accountKeyFromCtx(ctx: AgentToolContext): StravaAccountKey | null {
   return ctx.actor?.accountKey ?? null;
 }
 
+/**
+ * Prefer the actor key; when Sign-In email is known, re-run alias migrate so a
+ * Slack-linked `slack:U…` token is visible as `email:…` without re-OAuth.
+ */
+async function resolveAccountKeyForTools(
+  ctx: AgentToolContext,
+): Promise<StravaAccountKey | null> {
+  const email = ctx.actor?.google?.email;
+  if (email) {
+    try {
+      const { resolveStravaActorForGoogleEmail } = await import("./personal-context");
+      const resolved = await resolveStravaActorForGoogleEmail({
+        email,
+        displayName: ctx.actor?.displayName || email,
+      });
+      if (ctx.actor) ctx.actor.accountKey = resolved.accountKey;
+      return resolved.accountKey;
+    } catch {
+      /* fall through */
+    }
+  }
+  return accountKeyFromCtx(ctx);
+}
+
 async function notLinkedResponse(ctx: AgentToolContext, accountKey: StravaAccountKey | null) {
   if (!isStravaConfigured()) {
     return {
@@ -34,7 +58,7 @@ async function notLinkedResponse(ctx: AgentToolContext, accountKey: StravaAccoun
         hint:
           ctx.channel === "slack"
             ? "I couldn't tell who is asking in Slack."
-            : "Sign in with Google (or pick who you are under AI → Tools → Strava), then try again.",
+            : "Sign in with Google so Strava uses your email key (AI → Tools still has a Who am I? picker only when unlocked without Sign-In).",
       },
       label: "Strava needs a person",
     };
@@ -104,7 +128,7 @@ export function buildStravaTools(): AgentTool[] {
         parameters: { type: "object", properties: {} },
       },
       async run(_args, ctx) {
-        const accountKey = accountKeyFromCtx(ctx);
+        const accountKey = await resolveAccountKeyForTools(ctx);
         if (!accountKey || !(await getStravaAccount(accountKey))) {
           return notLinkedResponse(ctx, accountKey);
         }
@@ -157,7 +181,7 @@ export function buildStravaTools(): AgentTool[] {
         },
       },
       async run(args, ctx) {
-        const accountKey = accountKeyFromCtx(ctx);
+        const accountKey = await resolveAccountKeyForTools(ctx);
         if (!accountKey || !(await getStravaAccount(accountKey))) {
           return notLinkedResponse(ctx, accountKey);
         }
@@ -212,7 +236,7 @@ export function buildStravaTools(): AgentTool[] {
         },
       },
       async run(args, ctx) {
-        const accountKey = accountKeyFromCtx(ctx);
+        const accountKey = await resolveAccountKeyForTools(ctx);
         if (!accountKey || !(await getStravaAccount(accountKey))) {
           return notLinkedResponse(ctx, accountKey);
         }

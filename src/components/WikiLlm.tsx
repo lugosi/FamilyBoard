@@ -99,7 +99,13 @@ type Status = {
   slackConfigured?: boolean;
   stravaConfigured?: boolean;
   stravaAccounts?: { accountKey: string; displayName: string; athleteName?: string }[];
-  stravaActor?: { accountKey: string; linked: boolean; migratedFrom: string[] } | null;
+  stravaActor?: {
+    accountKey: string;
+    linked: boolean;
+    migratedFrom: string[];
+    slackUserId?: string | null;
+    peoplePath?: string | null;
+  } | null;
   stravaAliases?: Record<string, string>;
   stravaRedirectUri?: string;
   stravaCallbackDomain?: string;
@@ -108,6 +114,14 @@ type Status = {
   /** Wall / unlocked board keeps multi-session history; personal Sign-In does not. */
   chatSessionsEnabled?: boolean;
   signedInGoogle?: { email: string; name: string; picture?: string | null } | null;
+  personalContextLink?: {
+    linked: boolean;
+    email: string;
+    peoplePath: string | null;
+    slackUserId: string | null;
+    folder: string | null;
+    hint: string;
+  } | null;
   dailyBrief?: {
     enabled: boolean;
     webAgent: boolean;
@@ -992,7 +1006,9 @@ export const WikiLlm = memo(function WikiLlm({
       setChatStatus("Still working (Gemini may be retrying) — hit Stop anytime.");
     }, 4000);
     try {
-      const member = stravaMember.trim();
+      // Signed-in Google email is the Strava/tool actor — never send the legacy
+      // Tools “Who am I?” board: member picker on top of Sign-In.
+      const member = status?.signedInGoogle ? "" : stravaMember.trim();
       const res = await fetch("/api/agent/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1686,6 +1702,37 @@ export const WikiLlm = memo(function WikiLlm({
                                   {k}
                                 </code>
                               ))}
+                            </p>
+                          ) : null}
+                          {!status.stravaActor?.linked &&
+                          status.personalContextLink &&
+                          !status.personalContextLink.linked ? (
+                            <p className="mt-2 text-xs leading-relaxed text-amber-200/90">
+                              {status.personalContextLink.hint}
+                            </p>
+                          ) : null}
+                          {!status.stravaActor?.linked &&
+                          status.stravaActor?.slackUserId &&
+                          !(status.stravaAccounts ?? []).some((a) =>
+                            a.accountKey.startsWith("email:"),
+                          ) &&
+                          !(status.stravaAccounts ?? []).some(
+                            (a) => a.accountKey === `slack:${status.stravaActor!.slackUserId}`,
+                          ) &&
+                          !status.stravaAliases?.[
+                            `slack:${status.stravaActor.slackUserId}`
+                          ] ? (
+                            <p className="mt-2 text-xs leading-relaxed text-slate-500">
+                              People page maps to{" "}
+                              <code className="text-slate-400">
+                                slack:{status.stravaActor.slackUserId}
+                              </code>
+                              {status.stravaActor.peoplePath
+                                ? ` via ${status.stravaActor.peoplePath}`
+                                : ""}
+                              , but no Strava tokens are stored for that key yet — link once
+                              below (or say <span className="text-slate-300">link strava</span> in
+                              Slack).
                             </p>
                           ) : null}
                           <div className="mt-3 flex flex-wrap gap-2">
