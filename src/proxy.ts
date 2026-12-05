@@ -34,6 +34,8 @@ function isPublicPath(pathname: string): boolean {
     pathname.startsWith("/familyboard/") ||
     pathname === "/about" ||
     pathname === "/about/" ||
+    // Google Search Console HTML ownership file (exact root path Google asked for).
+    pathname === "/google326062b3431ae315.html" ||
     pathname === "/favicon.ico" ||
     pathname === "/robots.txt" ||
     pathname === "/sitemap.xml"
