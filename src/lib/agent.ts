@@ -137,6 +137,8 @@ export type AgentActor = {
   /** Stable per-person key for per-user integrations (Strava, …). */
   accountKey: import("./strava").StravaAccountKey;
   displayName?: string;
+  /** Present when the board was unlocked via Google Sign-In (Phase 1 identity). */
+  google?: { sub: string; email: string };
 };
 
 export type AgentToolContext = {
@@ -1007,6 +1009,11 @@ function buildSystemPrompt(input: {
       "=== CAT DIET SKILL ===",
       CAT_DIET_SKILL.replace(/^skills\/cat-diet\.md — /, ""),
       "=== END CAT DIET SKILL ===",
+    );
+  }
+  if (input.actor?.google) {
+    lines.push(
+      `Signed-in Google user: ${input.actor.displayName || input.actor.google.email} <${input.actor.google.email}>.`,
     );
   }
   if (input.stravaConfigured) {

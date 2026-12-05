@@ -8,7 +8,7 @@ last_reviewed: 2026-12-04
 
 # How FamilyBoard and its assistant work
 
-**Last reviewed: 2026-12-04** (against the code at that date; includes Slack wiki findability / live index packing). Source of truth is `docs/familyboard-how-it-works.md` in the FamilyBoard repo; the wiki copy at `familyboard/how-it-works.md` is published from it, so edit the repo file, not the wiki page.
+**Last reviewed: 2026-12-04** (against the code at that date; includes Google Sign-In unlock). Source of truth is `docs/familyboard-how-it-works.md` in the FamilyBoard repo; the wiki copy at `familyboard/how-it-works.md` is published from it, so edit the repo file, not the wiki page.
 
 Written so Caroline can skim it and brainstorm what to build next. Snapshot of the code as of early December 2026. If something here disagrees with the app, the app wins.
 
@@ -21,7 +21,7 @@ FamilyBoard is a web app that runs at home (on the TrueNAS server) and shows on 
 
 On phones, FamilyBoard adapts into a dedicated mobile app shell with a thumb-reachable **bottom tab bar** (**Calendar**, **Home**, **Todos**, **AI**, and **Wiki**), a scrollable **Agenda** view with a horizontal day strip (with a toggle back to the 3-week grid), master-detail wiki navigation, bottom-sheet modals, safe-area support, and an **Install on phone** option in **Settings** and **AI → Tools** (standard install prompt on Android/Chrome, plus "Add to Home Screen" instructions on iOS Safari) with home-screen shortcuts and an offline fallback screen.
 
-An optional unlock code can protect it if it is reachable from the internet (PWA icons, manifest, and service worker stay reachable so home-screen installs still work).
+An optional unlock gate can protect it if it is reachable from the internet (PWA icons, manifest, and service worker stay reachable so home-screen installs still work). **Google Sign-In** for allowlisted family emails is the preferred unlock (phones, personal PWA installs, and the shared wall-screen Google account). A **shared access code** can stay on as optional backup, or be left off once Sign-In is enough. Sign-In is a separate session from household **Link Google** (calendar / Gmail / Nest). An empty Sign-In allowlist leaves Sign-In off. Slack stays fully available; phone push notifications are not built yet.
 
 ### Board widgets
 
@@ -125,15 +125,16 @@ When you upload a photo, the assistant reads it once and stores only the **text 
 - Today everything lives in **one shared private GitHub wiki** and is readable by whoever holds the access token, and by the AI service (Gemini) when it is used. Do not store card numbers or similar.
 - The hidden `.context/<SlackUserId>/` folders are hidden from the wiki browser and each person's Slack turns can only read their own folder, but they are **not truly private**: they sit in the same repo.
 - **Planned ("Layer B")**: a separate private GitHub repo per person for personal context. Not built yet.
-- Slack is open to the whole workspace. The board can be locked with an access code.
-- Device passwords and login tokens are stored on the server's data disk, not in the wiki.
+- Slack is open to the whole workspace. The board can be locked with Google Sign-In for allowlisted emails (preferred) and/or an optional shared access code.
+- Device passwords and login tokens are stored on the server's data disk, not in the wiki. Google Sign-In sessions are stored separately from household Google calendar tokens.
 
 ## 3. Current limits and known gaps
 
 - **Gemini only**; the default model is the small one, so complex multi-step requests can miss. The bigger models cost more.
 - **Approve step is shared**: anyone in the chat or Slack can approve a calendar or wiki change. There is no "only Caroline can approve".
 - **No true private memory** yet (Layer B above). Personal notes are shared-repo storage.
-- **Personal memory exists only in Slack.** The web AI tab does not read or write `.context` folders.
+- **Personal memory exists only in Slack.** The web AI tab does not read or write `.context` folders yet. Google Sign-In gives the web chat a named person (Phase 1); wiring that identity to the same personal `.context` folders is still ahead (Phase 2).
+- **No Web Push yet.** Morning brief and Approvals still rely on Slack (or an open chat) for phone nudges when the PWA is closed.
 - **Cool/Thanks learning is personal and polite-noise tolerant:** a soft closer can still store a “worked well” gist even when it was only politeness; it never teaches the whole family from one person’s Cool.
 - **One snapshot, not a live watcher**: scheduled checks run at set times; there is no "tell me the moment X changes".
 - **Limited alerting**: the board shows the full waste-bin alert, but the assistant does not proactively message about devices (low food, bin full, thermostat out of range) unless a scheduled check asks it to.
@@ -194,3 +195,5 @@ Each line: the idea, then **Builds on** (what exists) and **Needs** (what to bui
 15. **"What did we decide?" family log**: after a conversation or decision, save a short dated note and retrieve it later (gift ideas, school choices, medical advice). **Builds on:** wiki pages, `save_skill`, search. **Needs:** a decisions page format and a prompt habit to log them.
 16. **Private notes for each person (Layer B)**: finish the planned personal repos so personal context is truly private. **Builds on:** `.context` design, fact weights. **Needs:** per-person GitHub repo and token handling; web AI tab support for personal memory.
 17. **Yearly "gift and sizes" memory**: kids' sizes, gift ideas, party notes, resurfaced a month before a birthday. **Builds on:** `people/` pages, calendar, scheduler. **Needs:** birthdays as structured data and a "30 days before" run.
+18. **Personal context on the web**: after Google Sign-In, load and update the same `.context` folder a person already has in Slack (Cool/Thanks learning too). **Builds on:** Google Sign-In identity, Slack `.context/<id>/`. **Needs:** a stable person key that maps Google ↔ Slack, dual-write or alias folders.
+19. **Phone nudges for brief and Approvals**: Web Push (or equivalent) when the morning brief is ready or a write needs Approve, even if the PWA is closed. **Builds on:** Google Sign-In / PWA install, morning brief, Approve flow. **Needs:** push subscriptions, service worker, VAPID keys; keep Slack until this works on family phones.

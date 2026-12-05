@@ -141,8 +141,10 @@ Env: `PETLIBRO_EMAIL`, `PETLIBRO_PASSWORD`, optional `PETLIBRO_REGION`, `PETLIBR
 
 ## Unlock gate
 
-- `BOARD_ACCESS_CODE` + `BOARD_ACCESS_SECRET`; cookie `fb_gate` is a random per-unlock token (hash in `DATA_DIR/gate-sessions.json`). Rotating the secret clears sessions.
-- Keep form in `UnlockForm.tsx` (client child of server page). `src/proxy.ts` validates via `isValidGateSession`.
+- **Google Sign-In (preferred, Phase 1):** `BOARD_GOOGLE_ALLOWLIST` (alias `GOOGLE_SIGNIN_ALLOWLIST`; comma-separated emails) + existing `GOOGLE_CLIENT_*`. Empty allowlist = Sign-In **disabled** (safe default). Cookie `fb_user` → hash + identity in `DATA_DIR/google-signin-sessions.json`. Separate OAuth path `/api/auth/google/signin` (+ `/callback`) with `openid email profile` only — never writes `google-tokens.json` (household Link Google stays `/api/auth/google`). Wall/kiosk uses a shared allowlisted Google account so `BOARD_ACCESS_*` can stay unset.
+- **Access code (optional backup):** `BOARD_ACCESS_CODE` + `BOARD_ACCESS_SECRET`; cookie `fb_gate` (hash in `DATA_DIR/gate-sessions.json`). Leave both unset when Google Sign-In is enough.
+- Proxy locks when either path is configured; accepts valid `fb_user` **or** `fb_gate`. Unlock UI prefers Google; code is labeled optional backup when both are on. Form in `UnlockForm.tsx`.
+- Do not conflate Sign-In with Link Google. Keep Slack; Web Push is a later phase. Put real allowlist emails in host env only — `.env.example` stays placeholders.
 
 ## WikiLLM + Gmail drop-box
 

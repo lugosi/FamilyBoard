@@ -1,12 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isValidGateSession } from "@/lib/gate-sessions";
+import { isGoogleSignInConfigured } from "@/lib/google-signin";
+import { isValidGoogleSignInSession } from "@/lib/google-signin-sessions";
 import { isPwaPublicPath } from "@/lib/mobile-nav";
-import { getGateConfig, getSessionCookieName } from "@/lib/security-gate";
+import {
+  getGateConfig,
+  getSessionCookieName,
+  getUserSessionCookieName,
+  isBoardLocked,
+} from "@/lib/security-gate";
 
 function isPublicPath(pathname: string): boolean {
   return (
     pathname === "/unlock" ||
     pathname === "/api/unlock" ||
+    // Google Sign-In unlock (separate from household Link Google).
+    pathname === "/api/auth/google/signin" ||
+    pathname === "/api/auth/google/signin/callback" ||
     // OAuth provider redirects back here without the unlock cookie on some browsers.
     pathname === "/api/auth/google/callback" ||
     pathname === "/api/auth/spotify/callback" ||
@@ -27,13 +37,22 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  const config = getGateConfig();
-  if (!config) {
+  const googleSignInConfigured = isGoogleSignInConfigured();
+  if (!isBoardLocked(googleSignInConfigured)) {
     return NextResponse.next();
   }
 
-  const cookie = request.cookies.get(getSessionCookieName())?.value;
-  if (await isValidGateSession(cookie, config)) {
+  const gateConfig = getGateConfig();
+  const gateCookie = request.cookies.get(getSessionCookieName())?.value;
+  if (gateConfig && (await isValidGateSession(gateCookie, gateConfig))) {
+    return NextResponse.next();
+  }
+
+  const userCookie = request.cookies.get(getUserSessionCookieName())?.value;
+  if (
+    googleSignInConfigured &&
+    (await isValidGoogleSignInSession(userCookie))
+  ) {
     return NextResponse.next();
   }
 
