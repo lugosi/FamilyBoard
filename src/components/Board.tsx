@@ -2,6 +2,7 @@
 
 import {
   forwardRef,
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -917,14 +918,20 @@ function WidgetsExpandToggle({
   );
 }
 
-export function Board({
+export const Board = memo(function Board({
   navActionsSlot,
   mobilePane = "calendar",
+  visible = true,
 }: {
   /** Right side of the app top row; the widgets page puts its controls here. */
   navActionsSlot?: HTMLElement | null;
   /** On phones (< md), switches between full-screen Calendar and Home widgets. */
   mobilePane?: BoardMobilePane;
+  /**
+   * When false (AI tab / Settings), park the widget tree: keep React state, skip
+   * DOM + polls so phone tab switches are not reconciling ~5k Board nodes.
+   */
+  visible?: boolean;
 } = {}) {
   const search = useSearchParams();
   const [mobileCalendarView, setMobileCalendarView] = useState<"agenda" | "grid">(
@@ -1030,7 +1037,7 @@ export function Board({
     Record<string, LocationWeatherCache>
   >({});
 
-  const boardSettings = useBoardSettings();
+  const boardSettings = useBoardSettings({ enabled: visible });
   const displayTz = useDisplayTimeZone();
 
   const [rangeKeys, setRangeKeys] = useState<CalendarRangeKeys>(() =>
@@ -1080,6 +1087,7 @@ export function Board({
     function onVisible() {
       if (document.visibilityState === "visible") syncCurrentWeekHomeRange();
     }
+    if (!visible) return;
     syncCurrentWeekHomeRange();
     const id = window.setInterval(syncCurrentWeekHomeRange, 60_000);
     document.addEventListener("visibilitychange", onVisible);
@@ -1087,7 +1095,7 @@ export function Board({
       window.clearInterval(id);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [displayTz.displayTimeZone]);
+  }, [displayTz.displayTimeZone, visible]);
 
   useEffect(() => {
     calendarScrollRef.current?.scrollTo({ top: 0 });
@@ -1158,6 +1166,7 @@ export function Board({
         ),
       );
     }
+    if (!visible) return;
     tickNight();
     const nid = window.setInterval(tickNight, 60_000);
     function onVisible() {
@@ -1168,12 +1177,13 @@ export function Board({
       window.clearInterval(nid);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [nightModeEnabled, nightWindow, sunriseToday, sunsetToday, weather]);
+  }, [nightModeEnabled, nightWindow, sunriseToday, sunsetToday, weather, visible]);
 
   useEffect(() => {
+    if (!visible) return;
     const id = window.setInterval(() => setBoardNow(new Date()), 60_000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [visible]);
 
   function toggleWidgetCollapse(key: RightWidgetKey) {
     setCollapsedWidgets((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -1494,6 +1504,7 @@ export function Board({
   );
 
   useEffect(() => {
+    if (!visible) return;
     const ac = new AbortController();
     const id = window.setTimeout(() => {
       void fetchBoard(ac.signal).catch(() => {});
@@ -1502,9 +1513,10 @@ export function Board({
       window.clearTimeout(id);
       ac.abort();
     };
-  }, [fetchBoard]);
+  }, [fetchBoard, visible]);
 
   useEffect(() => {
+    if (!visible) return;
     const id = window.setInterval(() => {
       // Avoid replacing the widget tree under an active finger scroll (false taps).
       if (scrollBusyRef.current) return;
@@ -1512,9 +1524,13 @@ export function Board({
       void fetchBoard(ac.signal).catch(() => {});
     }, 60_000);
     return () => window.clearInterval(id);
-  }, [fetchBoard]);
+  }, [fetchBoard, visible]);
 
   useEffect(() => {
+    if (!visible) {
+      spotifyPollDeviceIdRef.current = undefined;
+      return;
+    }
     if (!status?.spotifyConfigured || !status.spotifyLinked) {
       spotifyPollDeviceIdRef.current = undefined;
       return;
@@ -1559,9 +1575,11 @@ export function Board({
       cancelled = true;
       window.clearInterval(intervalId);
     };
-  }, [status?.spotifyConfigured, status?.spotifyLinked, fetchSpotifyDevices]);
+  }, [status?.spotifyConfigured, status?.spotifyLinked, fetchSpotifyDevices, visible]);
 
   useEffect(() => {
+    // Keep the Web Playback SDK connected while the Board is parked (AI tab) so
+    // music does not drop when flipping mobile screens.
     if (!status?.spotifyConfigured || !status.spotifyLinked) {
       spotifyPlayerRef.current?.disconnect();
       spotifyPlayerRef.current = null;
@@ -2856,6 +2874,9 @@ export function Board({
     0,
     todayAllDayStrip.length - todayAllDayGlance.length,
   );
+
+  // Parked (AI / Settings): keep hooks state, skip reconciling the widget DOM.
+  if (!visible) return null;
 
   return (
     <>
@@ -5728,4 +5749,4 @@ export function Board({
     </div>
   </>
   );
-}
+});

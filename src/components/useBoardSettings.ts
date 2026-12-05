@@ -25,7 +25,8 @@ export type BoardSettingsSnapshot = {
 
 const REFRESH_MS = 60_000;
 
-export function useBoardSettings() {
+export function useBoardSettings(opts?: { enabled?: boolean }) {
+  const enabled = opts?.enabled ?? true;
   const [snapshot, setSnapshot] = useState<BoardSettingsSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -42,6 +43,7 @@ export function useBoardSettings() {
   }, []);
 
   useEffect(() => {
+    if (!enabled) return;
     const ac = new AbortController();
     const first = window.setTimeout(() => void refresh(ac.signal), 0);
     const id = window.setInterval(() => void refresh(ac.signal), REFRESH_MS);
@@ -50,16 +52,17 @@ export function useBoardSettings() {
       window.clearTimeout(first);
       window.clearInterval(id);
     };
-  }, [refresh]);
+  }, [enabled, refresh]);
 
   const theme = snapshot?.settings.theme;
   useEffect(() => {
-    if (!theme) return;
+    // Only the visible board (or Settings) owns document theme — avoid fighting while parked.
+    if (!enabled || !theme) return;
     document.documentElement.dataset.theme = theme;
     const color = themeMetaColor(theme);
     const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (meta) meta.content = color;
-  }, [theme]);
+  }, [enabled, theme]);
 
   const update = useCallback(
     async (patch: Partial<BoardSettings>) => {
