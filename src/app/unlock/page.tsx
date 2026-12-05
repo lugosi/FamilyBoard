@@ -1,10 +1,8 @@
 import { Suspense } from "react";
 import { isGoogleSignInConfigured } from "@/lib/google-signin";
-import { getGateConfig } from "@/lib/security-gate";
 import { UnlockForm } from "./UnlockForm";
 
 export default function UnlockPage() {
-  const codeUnlock = getGateConfig() != null;
   const googleSignIn = isGoogleSignInConfigured();
 
   return (
@@ -15,7 +13,7 @@ export default function UnlockPage() {
         </div>
       }
     >
-      <UnlockForm codeUnlock={codeUnlock} googleSignIn={googleSignIn} />
+      <UnlockForm googleSignIn={googleSignIn} />
     </Suspense>
   );
 }

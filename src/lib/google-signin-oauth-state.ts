@@ -14,7 +14,7 @@ type SignInOAuthState = {
 
 function stateHmacSecret(): string {
   return (
-    process.env.BOARD_ACCESS_SECRET?.trim() ||
+    process.env.BOARD_GOOGLE_SIGNIN_STATE_SECRET?.trim() ||
     process.env.GOOGLE_CLIENT_SECRET?.trim() ||
     "familyboard-google-signin"
   );

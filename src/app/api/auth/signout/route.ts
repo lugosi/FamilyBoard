@@ -1,16 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { revokeGateSession } from "@/lib/gate-sessions";
 import { revokeGoogleSignInSession } from "@/lib/google-signin-sessions";
 import {
-  getGateConfig,
-  getSessionCookieName,
+  getLegacyGateCookieName,
   getUserSessionCookieName,
 } from "@/lib/security-gate";
 
-function clearCookie(
-  response: NextResponse,
-  name: string,
-): void {
+function clearCookie(response: NextResponse, name: string): void {
   response.cookies.set({
     name,
     value: "",
@@ -23,25 +18,19 @@ function clearCookie(
 }
 
 /**
- * Clear Google Sign-In (`fb_user`) and/or access-code (`fb_gate`) unlock
- * sessions for this browser, then the client should go to `/unlock`.
+ * Clear Google Sign-In (`fb_user`) unlock for this browser, and drop any
+ * leftover legacy access-code cookie (`fb_gate`). Client should go to `/unlock`.
  * Does not unlink household Link Google / Spotify / etc.
  */
 export async function POST(request: NextRequest) {
   const userCookieName = getUserSessionCookieName();
-  const gateCookieName = getSessionCookieName();
   const userToken = request.cookies.get(userCookieName)?.value;
-  const gateToken = request.cookies.get(gateCookieName)?.value;
 
   await revokeGoogleSignInSession(userToken);
 
-  const gateConfig = getGateConfig();
-  if (gateConfig) {
-    await revokeGateSession(gateToken, gateConfig);
-  }
-
   const response = NextResponse.json({ ok: true });
   clearCookie(response, userCookieName);
-  clearCookie(response, gateCookieName);
+  // Older deploys minted fb_gate; clear it so passphrase sessions cannot linger.
+  clearCookie(response, getLegacyGateCookieName());
   return response;
 }

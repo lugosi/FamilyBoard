@@ -16,7 +16,7 @@ Do **not** mutate devices in default QA (no CatLink Clean, Hue toggles, Nest the
 1. **Server up** — Confirm something answers at `BASE_URL` (default `http://127.0.0.1:3000`). If not, start `npm run dev` or a production-like server:
    - Prefer `DATA_DIR` pointing at a writable folder (e.g. `./data`). Do not use `DATA_DIR=/data` unless that path exists.
    - After `npm run build` with `output: "standalone"`: copy `public` + `.next/static` into `.next/standalone` (same as CI), then `node .next/standalone/server.js`.
-   - Leave `BOARD_ACCESS_*` unset unless the user intends to test the gate (then unlock first via `POST /api/unlock`).
+   - Leave `BOARD_GOOGLE_ALLOWLIST` unset on the QA VM so the board stays unlocked (Sign-In disabled). To test the gate, set an allowlist and unlock via Google Sign-In.
 2. **API smoke** — Run `npm run qa:smoke` (optional `BASE_URL=...`). Record the pass/fail table. Fix or report any `FAIL` before claiming green.
 3. **Gherkin scenarios** — Walk every scenario under [`qa/features/`](../../../qa/features/) against the live board (fetch HTML and/or browser tools). Cross-check `Given` flags with `GET /api/auth/status`. Skip scenarios whose preconditions are false; mark them **skipped**, not failed.
 4. **Report** — Structured summary only:

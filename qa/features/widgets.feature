@@ -27,9 +27,9 @@ Feature: Right-column widgets
     And turning Night mode off removes the greyscale filter at night
 
   Scenario: Settings Sign out clears unlock session
-    Given Google Sign-In and/or BOARD_ACCESS unlock is configured
+    Given Google Sign-In unlock is configured
     When I open Settings from the top nav gear and tap "Sign out"
-    Then POST "/api/auth/signout" clears fb_user and fb_gate cookies for this browser
+    Then POST "/api/auth/signout" clears the fb_user cookie for this browser
     And I am sent to "/unlock"
     And household Link Google tokens stay linked
 

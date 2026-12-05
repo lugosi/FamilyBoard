@@ -168,11 +168,10 @@
 
     <h2>7. Cookies and sessions</h2>
     <p>
-      The board may set session cookies so a phone, tablet, or wall display stays unlocked after
-      Google Sign-In or after an optional household passphrase. Session records live under
-      <code>DATA_DIR</code> on our server and expire; rotating
-      <code>BOARD_ACCESS_SECRET</code> (or clearing session files) invalidates old sessions.
-      Public policy pages under <code>/familyboard</code> do not require those cookies.
+      The board may set a session cookie so a phone, tablet, or wall display stays unlocked after
+      Google Sign-In (allowlisted emails only). Session records live under
+      <code>DATA_DIR</code> on our server and expire; clearing session files or signing out
+      invalidates them. Public policy pages under <code>/familyboard</code> do not require those cookies.
     </p>
 
     <h2>8. Kids</h2>
