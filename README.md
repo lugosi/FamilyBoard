@@ -77,7 +77,7 @@ If you expose this app to the public internet, enable the built-in unlock gate.
 2. **Shared access code (optional backup)** — leave both unset when Google Sign-In is enough:
    - `BOARD_ACCESS_CODE` + `BOARD_ACCESS_SECRET` (rotating the secret invalidates code sessions)
 
-The board locks when either path is configured. Unauthenticated pages go to `/unlock`; APIs return `401`. Proxy accepts a valid `fb_user` **or** `fb_gate` session.
+The board locks when either path is configured. Unauthenticated pages go to `/unlock`; APIs return `401`. Proxy accepts a valid `fb_user` **or** `fb_gate` session. **Settings → Sign out** (`POST /api/auth/signout`) clears both unlock cookies on this device and returns to `/unlock` without unlinking household Google.
 
 Code unlock (if enabled) mints a random `fb_gate` cookie; only a SHA-256 hash is stored under `DATA_DIR/gate-sessions.json`. Sessions last 7 days.
 

@@ -163,6 +163,27 @@ export async function isValidGateSession(
   return true;
 }
 
+/** Drop one unlock session (Sign out). Returns true if a row was removed. */
+export async function revokeGateSession(
+  token: string | undefined,
+  config: GateConfig,
+): Promise<boolean> {
+  if (!token || token.length < 16 || token.length > 128) return false;
+  const fp = secretFingerprint(config.secret);
+  const hash = hashGateToken(token);
+  let store = (await readStore()) ?? emptyStore(fp);
+  if (store.secretFingerprint !== fp) {
+    return false;
+  }
+  const before = store.sessions.length;
+  store.sessions = store.sessions.filter((s) => s.hash !== hash);
+  if (store.sessions.length === before) return false;
+  store = prune(store, Date.now());
+  await writeStore(store);
+  memory = toMemory(store);
+  return true;
+}
+
 /** timing-safe compare for legacy static cookies during migration (optional). */
 export function tokensEqual(a: string, b: string): boolean {
   try {
