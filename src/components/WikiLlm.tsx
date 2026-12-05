@@ -16,6 +16,7 @@ import {
 import { ChatMarkdown } from "@/components/ChatMarkdown";
 import { PwaInstallCard } from "@/components/PwaManager";
 import { WikiBrowser } from "@/components/WikiBrowser";
+import { shouldSteerInFlightChat } from "@/lib/chat-steer";
 import { parseInitialAppDeepLink, type AiSubView } from "@/lib/mobile-nav";
 import type {
   ApprovalResolved,
@@ -619,6 +620,11 @@ export const WikiLlm = memo(function WikiLlm({
   const turnFilesRef = useRef<ChatAttachment[]>([]);
   /** Bumped on each in-flight request so superseded (aborted-for-steer) replies are ignored. */
   const chatRequestGenRef = useRef(0);
+  /**
+   * Sync twin of busy==="chat". `busy` state can lag one frame after a turn ends, so a
+   * quick “Cool”/“Thanks” must not take the steer early-return and leave the composer stuck.
+   */
+  const chatInFlightRef = useRef(false);
 
   useEffect(() => {
     sessionIdRef.current = sessionId;
@@ -971,6 +977,7 @@ export const WikiLlm = memo(function WikiLlm({
     chatAbortRef.current?.abort();
     const ac = new AbortController();
     chatAbortRef.current = ac;
+    chatInFlightRef.current = true;
     setBusy("chat");
     setError(null);
     setChatStatus(
@@ -1049,12 +1056,16 @@ export const WikiLlm = memo(function WikiLlm({
       const base = turnBaseRef.current ?? chatRef.current;
       chatRef.current = base;
       setChat(base);
+      draftRef.current = turnTextRef.current;
       composerRef.current?.setValue(turnTextRef.current);
       if (turnFilesRef.current.length) setPending(turnFilesRef.current);
     } finally {
       window.clearTimeout(statusTimer);
       if (myGen !== chatRequestGenRef.current) return;
       chatAbortRef.current = null;
+      // Clear in-flight before turnBase so a same-tick send sees a finished turn
+      // (new message) rather than a steer with a missing base.
+      chatInFlightRef.current = false;
       turnBaseRef.current = null;
       turnTextRef.current = "";
       turnFilesRef.current = [];
@@ -1086,9 +1097,12 @@ export const WikiLlm = memo(function WikiLlm({
     // Chip / quick-action sends pass `raw` — don't steal focus (opens phone keyboard).
     const fromComposer = raw === undefined;
 
-    if (busy === "chat") {
+    // Prefer the sync in-flight ref: after a reply lands, `busy` can still be "chat"
+    // for a frame while turnBase is already cleared. A soft ack ("Cool") used to hit
+    // `if (!turnBaseRef.current) return` and leave the composer uncleared.
+    if (shouldSteerInFlightChat(chatInFlightRef.current, turnBaseRef.current !== null)) {
       // Mid-turn steer: merge into the in-flight user bubble, abort, retry once.
-      if (!turnBaseRef.current) return;
+      const base = turnBaseRef.current!;
       if (files.length && turnFilesRef.current.length + files.length > 3) {
         setError("Attach up to 3 files per message.");
         return;
@@ -1098,7 +1112,7 @@ export const WikiLlm = memo(function WikiLlm({
       turnTextRef.current = combinedText;
       turnFilesRef.current = combinedFiles;
       const nextChat: ChatTurn[] = [
-        ...turnBaseRef.current,
+        ...base,
         {
           role: "user",
           content: combinedText,
