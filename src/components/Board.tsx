@@ -48,7 +48,6 @@ import {
   dailyForecastByDate,
   isNightForWeatherIcon,
   isNightGreyscaleActive,
-  nightModeStatusText,
   summarizeWeatherDayParts,
   type DailyForecast,
   type SunTimes,
@@ -58,7 +57,6 @@ import { wmoLabel } from "@/lib/wmo";
 import { IndoorClimateCharts } from "@/components/IndoorClimateCharts";
 import { NestThermostatControls } from "@/components/NestThermostatControls";
 import type { ThermostatState } from "@/lib/nest-thermostat";
-import { BoardSettingsWidget, GearIcon } from "@/components/BoardSettingsWidget";
 import { nightWindowFromSettings } from "@/lib/board-settings";
 import { useBoardSettings } from "@/components/useBoardSettings";
 import { useDisplayTimeZone } from "@/components/useDisplayTimeZone";
@@ -798,7 +796,6 @@ export function Board({
     nest: false,
     hue: false,
     spotify: false,
-    settings: true,
   });
   const nightModeEnabled = boardSettings.settings?.nightMode ?? true;
   const nightWindow = useMemo(
@@ -2408,8 +2405,6 @@ export function Board({
   );
   const hourlyNext18 = weather?.hourlyNext18 as WeatherHourlyPoint[] | undefined;
   const weatherSunByDate = weather?.sunByDate as Record<string, SunTimes> | undefined;
-  const nightSunrise = weatherSunByDate?.[todayDateKey]?.sunrise ?? sunriseToday;
-  const nightSunset = weatherSunByDate?.[todayDateKey]?.sunset ?? sunsetToday;
   const weatherIconIsNight = useMemo(
     () => isNightForWeatherIcon(clockNow, weatherSunByDate),
     [clockNow, weatherSunByDate],
@@ -2961,7 +2956,19 @@ export function Board({
                         widgetArrangeMode ? "Done arranging widgets" : "Arrange widgets"
                       }
                     >
-                      <GearIcon className="h-5 w-5" />
+                      <svg
+                        aria-hidden
+                        viewBox="0 0 24 24"
+                        className="h-5 w-5"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <path d="M4 7h16M4 12h16M4 17h10" />
+                        <circle cx="19" cy="17" r="2" fill="currentColor" stroke="none" />
+                      </svg>
                     </button>
                   </div>,
                   navActionsSlot,
@@ -4513,27 +4520,6 @@ export function Board({
                     </ul>
                   )}
                 </section>
-              ),
-              settings: (
-                <BoardSettingsWidget
-                  collapsed={collapsedWidgets.settings}
-                  onToggleCollapse={() => toggleWidgetCollapse("settings")}
-                  snapshot={boardSettings.snapshot}
-                  error={boardSettings.error}
-                  saving={boardSettings.saving}
-                  onChange={(patch) => void boardSettings.update(patch)}
-                  nightStatus={nightModeStatusText(
-                    clockNow,
-                    nightSunrise,
-                    nightSunset,
-                    nightWindow,
-                    nightModeEnabled,
-                  )}
-                  showPacificToggle={displayTz.showPacificToggle}
-                  preferPacific={displayTz.preferFamily}
-                  onPreferPacificChange={displayTz.setPreferFamily}
-                  displayTimeZoneLabel={clockZoneLabel}
-                />
               ),
               };
 
