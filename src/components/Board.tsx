@@ -929,7 +929,7 @@ export const Board = memo(function Board({
   mobilePane?: BoardMobilePane;
   /**
    * When false (AI tab / Settings), park the widget tree: keep React state, skip
-   * DOM + polls so phone tab switches are not reconciling ~5k Board nodes.
+   * DOM + polls so Board↔AI switches (desktop or phone) are not reconciling ~5k nodes.
    */
   visible?: boolean;
 } = {}) {
