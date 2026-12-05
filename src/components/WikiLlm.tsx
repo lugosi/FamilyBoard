@@ -8,6 +8,10 @@ import {
   useSyncExternalStore,
   type Ref,
 } from "react";
+import {
+  ChatComposer,
+  type ChatComposerHandle,
+} from "@/components/ChatComposer";
 import { ChatMarkdown } from "@/components/ChatMarkdown";
 import { PwaInstallCard } from "@/components/PwaManager";
 import { WikiBrowser } from "@/components/WikiBrowser";
@@ -487,13 +491,14 @@ export function WikiLlm({
       return "";
     }
   });
-  const [input, setInput] = useState("");
   const [pending, setPending] = useState<ChatAttachment[]>([]);
   const [skills, setSkills] = useState<SkillMeta[]>([]);
   const [skillForm, setSkillForm] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const promptRef = useRef<HTMLTextAreaElement | null>(null);
+  const composerRef = useRef<ChatComposerHandle | null>(null);
+  /** Survives chat↔monitors view switches; updated by ChatComposer without parent renders. */
+  const draftRef = useRef("");
   const approvalCardRef = useRef<HTMLDivElement | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -647,7 +652,8 @@ export function WikiLlm({
       setChatStatus(null);
       setSkillForm(null);
       setPending([]);
-      setInput("");
+      draftRef.current = "";
+      composerRef.current?.clear();
       if (changed) {
         // Server getChatSession also sweeps; persist if the client still sees stale turns.
         void (async () => {
@@ -750,7 +756,8 @@ export function WikiLlm({
     setChatStatus(null);
     setSkillForm(null);
     setPending([]);
-    setInput("");
+    draftRef.current = "";
+    composerRef.current?.clear();
     setSessionsOpen(false);
     if (!status || status.chatSessionsEnabled === false) {
       rememberSessionId(null);
@@ -903,15 +910,7 @@ export function WikiLlm({
   // pops the soft keyboard — skip unless the caller opts in (user tapped the box).
   const focusPrompt = useCallback((opts?: { force?: boolean }) => {
     if (!active || view !== "chat" || skillForm !== null) return;
-    if (
-      !opts?.force &&
-      typeof window !== "undefined" &&
-      window.matchMedia("(pointer: coarse)").matches
-    ) {
-      return;
-    }
-    // rAF: wait until the input is re-enabled / remounted after busy clears.
-    requestAnimationFrame(() => promptRef.current?.focus());
+    composerRef.current?.focus(opts);
   }, [active, view, skillForm]);
 
   useEffect(() => {
@@ -940,7 +939,7 @@ export function WikiLlm({
       if (!res.ok) throw new Error(json.error || `Upload failed (${res.status})`);
       setPending((prev) => [...prev, ...(json.attachments ?? [])]);
       if (json.errors?.length) setError(json.errors.join(" "));
-      promptRef.current?.focus();
+      composerRef.current?.focus({ force: true });
     } catch (e) {
       setError(e instanceof Error ? e.message : "upload_error");
     } finally {
@@ -1040,7 +1039,7 @@ export function WikiLlm({
       const base = turnBaseRef.current ?? chatRef.current;
       chatRef.current = base;
       setChat(base);
-      setInput(turnTextRef.current);
+      composerRef.current?.setValue(turnTextRef.current);
       if (turnFilesRef.current.length) setPending(turnFilesRef.current);
     } finally {
       window.clearTimeout(statusTimer);
@@ -1060,14 +1059,16 @@ export function WikiLlm({
     const coarse =
       typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
     if (coarse || !fromComposer) {
-      promptRef.current?.blur();
+      composerRef.current?.blur();
       return;
     }
     focusPrompt();
   }
 
   async function sendPrompt(raw?: string) {
-    const text = (raw ?? input).trim();
+    const draft =
+      composerRef.current?.getValue() ?? draftRef.current;
+    const text = (raw ?? draft).trim();
     const files = raw === undefined ? pending : [];
     if (!text && !files.length) return;
     // Block non-chat busy (approve / scan / …). While thinking, allow steers.
@@ -1096,7 +1097,8 @@ export function WikiLlm({
       ];
       chatRef.current = nextChat;
       setChat(nextChat);
-      setInput("");
+      draftRef.current = "";
+      composerRef.current?.clear();
       if (files.length) setPending([]);
       setSkillForm(null);
       afterSendFocus(fromComposer);
@@ -1115,7 +1117,8 @@ export function WikiLlm({
     ];
     chatRef.current = nextChat;
     setChat(nextChat);
-    setInput("");
+    draftRef.current = "";
+    composerRef.current?.clear();
     if (files.length) setPending([]);
     afterSendFocus(fromComposer);
     await runChatRequest(nextChat);
@@ -2128,21 +2131,26 @@ export function WikiLlm({
                           >
                             Cancel edit
                           </button>
-                        ) : input.trim() ? (
+                        ) : (
                           <button
                             type="button"
                             className="text-sky-300 underline underline-offset-2 hover:text-sky-200"
-                            onClick={() =>
+                            onClick={() => {
+                              const draft = draftRef.current.trim();
+                              if (!draft) {
+                                setNote("Type a chat prompt first, then try again.");
+                                return;
+                              }
                               setMonitorForm((f) => ({
                                 ...f,
-                                prompt: input.trim(),
-                                title: f.title || input.trim().slice(0, 40),
-                              }))
-                            }
+                                prompt: draft,
+                                title: f.title || draft.slice(0, 40),
+                              }));
+                            }}
                           >
                             Use current chat prompt
                           </button>
-                        ) : null}
+                        )}
                       </div>
                       {monitorForm.deliverSlack && status?.slackConfigured ? (
                         <fieldset className="grid gap-1.5 rounded-md border border-slate-800 bg-slate-950/50 px-2.5 py-2">
@@ -2682,99 +2690,27 @@ export function WikiLlm({
                 </div>
               ) : null}
 
-              <form
-                className={`flex shrink-0 items-end gap-1.5 border-t border-slate-800 bg-slate-950/95 px-2 py-2 sm:gap-2.5 sm:px-4 sm:py-3 ${
-                  isOverlay ? "pb-safe" : ""
-                }`}
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void sendPrompt();
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept={ATTACH_ACCEPT}
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files) void attachFiles(e.target.files);
                 }}
-              >
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  multiple
-                  accept={ATTACH_ACCEPT}
-                  className="hidden"
-                  onChange={(e) => {
-                    if (e.target.files) void attachFiles(e.target.files);
-                  }}
-                />
-                <button
-                  type="button"
-                  className="mb-0.5 rounded-full p-2.5 text-slate-400 hover:bg-slate-900 hover:text-slate-200 disabled:opacity-50"
-                  disabled={Boolean(busy) || pending.length >= 3}
-                  onClick={() => fileInputRef.current?.click()}
-                  aria-label="Attach a file"
-                  title="Attach"
-                >
-                  <svg
-                    aria-hidden
-                    viewBox="0 0 24 24"
-                    className="h-5 w-5"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.8"
-                    strokeLinecap="round"
-                  >
-                    <path d="M21.4 11.6l-8.5 8.5a5 5 0 0 1-7.1-7.1l9.2-9.2a3.2 3.2 0 0 1 4.5 4.5l-9.2 9.2a1.4 1.4 0 1 1-2-2l8.1-8.1" />
-                  </svg>
-                </button>
-                <textarea
-                  ref={promptRef}
-                  rows={1}
-                  className="max-h-36 min-h-[2.5rem] min-w-0 flex-1 resize-none rounded-2xl border border-slate-600 bg-slate-900 px-3.5 py-2.5 text-base leading-snug text-white outline-none placeholder:text-slate-500 focus:border-sky-500/60 sm:min-h-[2.75rem]"
-                  placeholder={
-                    busy === "chat"
-                      ? "Add to this reply…"
-                      : pending.length
-                        ? "What should I do with it?"
-                        : "Message FamilyBoard"
-                  }
-                  value={input}
-                  onChange={(e) => {
-                    setInput(e.target.value);
-                    const el = e.currentTarget;
-                    el.style.height = "auto";
-                    el.style.height = `${Math.min(el.scrollHeight, 144)}px`;
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape" && busy === "chat") {
-                      e.preventDefault();
-                      stopChat();
-                      return;
-                    }
-                    if (e.key === "Enter" && !e.shiftKey) {
-                      e.preventDefault();
-                      // While thinking, Enter steers (abort+retry with combined prompt).
-                      if (busy && busy !== "chat") return;
-                      void sendPrompt();
-                    }
-                  }}
-                  aria-label="Ask the family assistant"
-                />
-                {busy === "chat" ? (
-                  <button
-                    type="button"
-                    className="mb-0.5 rounded-full border border-amber-600/70 bg-amber-950/40 px-3.5 py-2.5 text-[15px] font-semibold text-amber-50 hover:border-amber-500 hover:bg-amber-950/70"
-                    onClick={stopChat}
-                    aria-label="Stop generating"
-                  >
-                    Stop
-                  </button>
-                ) : null}
-                <button
-                  type="submit"
-                  className="mb-0.5 rounded-full bg-sky-500 px-4 py-2.5 text-[15px] font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-40"
-                  disabled={
-                    (!input.trim() && !pending.length) ||
-                    (Boolean(busy) && busy !== "chat")
-                  }
-                >
-                  {busy === "chat" ? "Add" : "Send"}
-                </button>
-              </form>
+              />
+              <ChatComposer
+                ref={composerRef}
+                busy={busy}
+                pendingCount={pending.length}
+                draftRef={draftRef}
+                isOverlay={isOverlay}
+                allowAutoFocus={active && view === "chat" && skillForm === null}
+                onAttachClick={() => fileInputRef.current?.click()}
+                onSend={() => void sendPrompt()}
+                onStop={stopChat}
+              />
             </>
           )}
         </section>

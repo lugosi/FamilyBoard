@@ -1,12 +1,15 @@
 "use client";
 
 import {
+  forwardRef,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode,
+  type Ref,
 } from "react";
 import { createPortal } from "react-dom";
 import { useSearchParams } from "next/navigation";
@@ -390,6 +393,303 @@ function ClockTimeTitleIcon({ time }: { time: string }) {
   );
 }
 
+/**
+ * Owns the 1s clock tick so the rest of Board does not re-render every second.
+ */
+function ClockWidget({
+  collapsed,
+  onToggleCollapse,
+  displayTimeZone,
+  sunriseIso,
+  sunsetIso,
+}: {
+  collapsed: boolean;
+  onToggleCollapse: () => void;
+  displayTimeZone: string;
+  sunriseIso?: string;
+  sunsetIso?: string;
+}) {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const clockDate = formatDateInZone(now, displayTimeZone);
+  const clockTime = formatTimeInZone(now, displayTimeZone);
+  const clockZoneLabel = shortTimeZoneName(now, displayTimeZone);
+  const formatSunClock = (iso?: string) => {
+    if (!iso) return "—";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "—";
+    return formatTimeInZone(d, displayTimeZone);
+  };
+  const clockSunrise = formatSunClock(sunriseIso);
+  const clockSunset = formatSunClock(sunsetIso);
+
+  return (
+    <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 shadow-lg shadow-slate-950/40 sm:rounded-2xl sm:p-4">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2.5">
+          {collapsed ? <ClockTimeTitleIcon time={clockTime} /> : null}
+          <h2 className="truncate text-xl font-medium text-white sm:text-2xl">Clock</h2>
+        </div>
+        <button
+          type="button"
+          className="shrink-0 rounded-md p-1.5 text-slate-400 hover:bg-slate-800/70 hover:text-white"
+          onClick={onToggleCollapse}
+          aria-label={collapsed ? "Expand clock" : "Collapse clock"}
+          title={collapsed ? "Expand clock" : "Collapse clock"}
+        >
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            className="h-5 w-5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            {collapsed ? <path d="M6 15l6-6 6 6" /> : <path d="M6 9l6 6 6-6" />}
+          </svg>
+        </button>
+      </div>
+      {!collapsed ? (
+        <div className="mt-3 flex min-h-[2.75rem] items-center justify-between gap-4 sm:min-h-[3rem]">
+          <p className="shrink-0 text-3xl font-semibold leading-none tabular-nums text-white sm:text-4xl">
+            {clockTime}
+            <span className="ml-2 align-baseline text-base font-medium text-slate-400 sm:text-lg">
+              {clockZoneLabel}
+            </span>
+          </p>
+          <div className="flex min-w-0 flex-col items-end justify-center gap-1 text-right leading-tight">
+            <p className="truncate text-sm uppercase tracking-wide text-slate-300 sm:text-base">
+              {clockDate}
+            </p>
+            <div className="flex items-center justify-end gap-3 tabular-nums text-sm font-medium text-slate-200 sm:gap-4 sm:text-base">
+              <span className="inline-flex items-center gap-1.5" title="Sunrise">
+                <svg
+                  aria-hidden
+                  viewBox="0 0 24 24"
+                  className="h-4 w-4 shrink-0 text-amber-300 sm:h-5 sm:w-5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M12 3v4M4.2 10.2l2.8 2.8M19.8 10.2l-2.8 2.8M3 17h18M8 21h8" />
+                  <circle cx="12" cy="14" r="4" />
+                </svg>
+                {clockSunrise}
+              </span>
+              <span className="inline-flex items-center gap-1.5" title="Sunset">
+                <svg
+                  aria-hidden
+                  viewBox="0 0 24 24"
+                  className="h-4 w-4 shrink-0 text-indigo-300 sm:h-5 sm:w-5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M17 18H7M12 9V3M4.2 15.8l2.8-2.8M19.8 15.8l-2.8-2.8" />
+                  <path d="M6 21h12" />
+                </svg>
+                {clockSunset}
+              </span>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+/**
+ * Owns the 500ms Spotify progress tick + seek-draft so Board does not re-render
+ * twice a second while music plays (or on every scrub).
+ */
+function SpotifyProgressSeek({
+  isPlaying,
+  progressMs,
+  durationMs,
+  trackKey,
+  onSeek,
+}: {
+  isPlaying: boolean;
+  progressMs: number;
+  durationMs: number;
+  trackKey: string;
+  onSeek: (positionMs: number) => void | Promise<void>;
+}) {
+  return (
+    <SpotifyProgressSeekInner
+      key={trackKey}
+      isPlaying={isPlaying}
+      progressMs={progressMs}
+      durationMs={durationMs}
+      onSeek={onSeek}
+    />
+  );
+}
+
+function SpotifyProgressSeekInner({
+  isPlaying,
+  progressMs,
+  durationMs,
+  onSeek,
+}: {
+  isPlaying: boolean;
+  progressMs: number;
+  durationMs: number;
+  onSeek: (positionMs: number) => void | Promise<void>;
+}) {
+  const [seekDraft, setSeekDraft] = useState<number | null>(null);
+  const [anchorMs, setAnchorMs] = useState(() => Math.max(0, progressMs));
+  const [anchorAtMs, setAnchorAtMs] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (seekDraft !== null) return;
+    const now = Date.now();
+    queueMicrotask(() => {
+      setAnchorMs(Math.max(0, Number(progressMs) || 0));
+      setAnchorAtMs(now);
+      setNowMs(now);
+    });
+  }, [progressMs, isPlaying, seekDraft]);
+
+  useEffect(() => {
+    if (!isPlaying || seekDraft !== null) return;
+    const id = window.setInterval(() => setNowMs(Date.now()), 500);
+    return () => window.clearInterval(id);
+  }, [isPlaying, seekDraft, anchorAtMs]);
+
+  const displayMs = Math.max(
+    0,
+    Math.min(
+      durationMs || Number.MAX_SAFE_INTEGER,
+      seekDraft !== null
+        ? Number(seekDraft)
+        : isPlaying
+          ? anchorMs + (nowMs - anchorAtMs)
+          : Number(progressMs) || anchorMs,
+    ),
+  );
+
+  return (
+    <div className="mt-2 flex items-center gap-2 text-[11px] text-slate-400 sm:text-xs">
+      <span className="w-10 shrink-0 text-right tabular-nums">
+        {formatMsClock(displayMs)}
+      </span>
+      <input
+        type="range"
+        min={0}
+        max={durationMs}
+        step={1000}
+        value={displayMs}
+        className="min-w-0 flex-1 accent-sky-500"
+        onChange={(e) => setSeekDraft(Number(e.currentTarget.value))}
+        onMouseUp={() => {
+          if (seekDraft === null) return;
+          const clamped = Math.max(
+            0,
+            Math.min(durationMs, Math.round(seekDraft)),
+          );
+          void onSeek(clamped);
+          setSeekDraft(null);
+        }}
+        onTouchEnd={() => {
+          if (seekDraft === null) return;
+          const clamped = Math.max(
+            0,
+            Math.min(durationMs, Math.round(seekDraft)),
+          );
+          void onSeek(clamped);
+          setSeekDraft(null);
+        }}
+      />
+      <span className="w-10 shrink-0 tabular-nums">{formatMsClock(durationMs)}</span>
+    </div>
+  );
+}
+
+/**
+ * Local keystroke state; notifies parent on a debounce so Board (calendar, widgets)
+ * does not re-render on every character. Enter/blur flush immediately.
+ */
+const DebouncedTextInput = forwardRef<
+  HTMLInputElement,
+  {
+    value: string;
+    onDebouncedChange: (value: string) => void;
+    debounceMs?: number;
+    onEnter?: (value: string) => void;
+  } & Omit<ComponentProps<"input">, "value" | "onChange">
+>(function DebouncedTextInput(
+  { value, onDebouncedChange, debounceMs = 200, onEnter, ...props },
+  ref,
+) {
+  const [local, setLocal] = useState(value);
+  const [prevValue, setPrevValue] = useState(value);
+  if (value !== prevValue) {
+    setPrevValue(value);
+    setLocal(value);
+  }
+
+  useEffect(() => {
+    if (local === value) return;
+    const id = window.setTimeout(() => onDebouncedChange(local), debounceMs);
+    return () => window.clearTimeout(id);
+  }, [local, value, onDebouncedChange, debounceMs]);
+
+  return (
+    <input
+      {...props}
+      ref={ref}
+      value={local}
+      onChange={(e) => setLocal(e.target.value)}
+      onBlur={(e) => {
+        if (local !== value) onDebouncedChange(local);
+        props.onBlur?.(e);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          onDebouncedChange(local);
+          onEnter?.(local);
+        }
+        props.onKeyDown?.(e);
+      }}
+    />
+  );
+});
+
+/**
+ * Uncontrolled title field: keystrokes stay local; parent reads via ref on submit.
+ */
+function IsolatedDefaultTextInput({
+  resetKey,
+  initialValue,
+  inputRef,
+  ...props
+}: {
+  resetKey: string | number;
+  initialValue: string;
+  inputRef?: Ref<HTMLInputElement>;
+} & Omit<ComponentProps<"input">, "value" | "defaultValue" | "onChange">) {
+  return (
+    <input
+      key={resetKey}
+      ref={inputRef}
+      defaultValue={initialValue}
+      {...props}
+    />
+  );
+}
+
 function toInputValue(isoOrDate: string): string {
   const d = new Date(isoOrDate);
   if (Number.isNaN(d.getTime())) return "";
@@ -660,13 +960,7 @@ export function Board({
       return [];
     }
   });
-  const [spotifySeekDraft, setSpotifySeekDraft] = useState<number | null>(null);
   const [spotifyVolumePending, setSpotifyVolumePending] = useState<number | null>(null);
-  const [spotifyProgressAnchorMs, setSpotifyProgressAnchorMs] = useState(0);
-  const [spotifyProgressAnchorAtMs, setSpotifyProgressAnchorAtMs] = useState(
-    () => Date.now(),
-  );
-  const [spotifyProgressNowMs, setSpotifyProgressNowMs] = useState(() => Date.now());
   const [spotifyQuery, setSpotifyQuery] = useState("");
   const [spotifySearching, setSpotifySearching] = useState(false);
   const [spotifySearchResults, setSpotifySearchResults] = useState<{
@@ -706,7 +1000,11 @@ export function Board({
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
-  const [newSummary, setNewSummary] = useState("");
+  const newSummaryRef = useRef<HTMLInputElement | null>(null);
+  const [newSummaryKey, setNewSummaryKey] = useState(0);
+  const editSummaryRef = useRef<HTMLInputElement | null>(null);
+  const [editSummaryKey, setEditSummaryKey] = useState(0);
+  const [editSummaryInitial, setEditSummaryInitial] = useState("");
   const [newTimes, setNewTimes] = useState(() => initialNewEventRange());
   const [newAllDay, setNewAllDay] = useState(false);
   const [newRepeat, setNewRepeat] = useState<BoardRepeat>("none");
@@ -719,7 +1017,6 @@ export function Board({
   /** Clicking an event opens details first; Edit switches to the form. */
   const [eventModalMode, setEventModalMode] = useState<"view" | "edit">("view");
   const [editAllDay, setEditAllDay] = useState(false);
-  const [editSummary, setEditSummary] = useState("");
   const [editStart, setEditStart] = useState("");
   const [editEnd, setEditEnd] = useState("");
   const [eventPlaceWeather, setEventPlaceWeather] = useState<{
@@ -782,7 +1079,8 @@ export function Board({
   const [calendars, setCalendars] = useState<CalendarOption[]>([]);
   const [selectedCalendarId, setSelectedCalendarId] = useState("primary");
 
-  const [clockNow, setClockNow] = useState(() => new Date());
+  /** Slow board clock for day-boundary / weather (not the visible 1s clock widget). */
+  const [boardNow, setBoardNow] = useState(() => new Date());
   const [showOtherHueAreas, setShowOtherHueAreas] = useState(false);
   const [hueThemeByArea, setHueThemeByArea] = useState<Record<string, HueThemeKey>>({});
   const [collapsedWidgets, setCollapsedWidgets] = useState<
@@ -856,7 +1154,7 @@ export function Board({
   }, [nightModeEnabled, nightWindow, sunriseToday, sunsetToday, weather]);
 
   useEffect(() => {
-    const id = window.setInterval(() => setClockNow(new Date()), 1000);
+    const id = window.setInterval(() => setBoardNow(new Date()), 60_000);
     return () => window.clearInterval(id);
   }, []);
 
@@ -1094,14 +1392,12 @@ export function Board({
         } else if (pRes.ok) {
           const data = (await pRes.json()) as { playback?: SpotifyPlayback | null };
           setSpotifyPlayback(data.playback ?? null);
-          setSpotifySeekDraft(null);
         }
 
         await fetchSpotifyDevices(signal);
       } else {
         setSpotifyPlayback(null);
         setSpotifyDevices([]);
-        setSpotifySeekDraft(null);
         setSpotifySdkReady(false);
         setSpotifySdkDeviceId(null);
         setSpotifySelectedDeviceId("");
@@ -1226,7 +1522,6 @@ export function Board({
         const deviceChanged = spotifyPollDeviceIdRef.current !== nextId;
         if (deviceChanged) {
           spotifyPollDeviceIdRef.current = nextId;
-          setSpotifySeekDraft(null);
           await fetchSpotifyDevices();
           if (cancelled) return;
         }
@@ -1445,25 +1740,6 @@ export function Board({
   }, []);
 
   useEffect(() => {
-    if (spotifySeekDraft !== null) return;
-    const anchorMs = Math.max(0, Number(spotifyPlayback?.progress_ms ?? 0));
-    const now = Date.now();
-    queueMicrotask(() => {
-      setSpotifyProgressAnchorMs(anchorMs);
-      setSpotifyProgressAnchorAtMs(now);
-      setSpotifyProgressNowMs(now);
-    });
-  }, [spotifyPlayback?.progress_ms, spotifyPlayback?.is_playing, spotifyPlayback?.item?.id, spotifySeekDraft]);
-
-  useEffect(() => {
-    if (!spotifyPlayback?.is_playing || spotifySeekDraft !== null) return;
-    const id = window.setInterval(() => {
-      setSpotifyProgressNowMs(Date.now());
-    }, 500);
-    return () => window.clearInterval(id);
-  }, [spotifyPlayback?.is_playing, spotifySeekDraft, spotifyProgressAnchorAtMs]);
-
-  useEffect(() => {
     if (spotifyVolumePending === null) return;
     const device =
       spotifyDevices.find((d) => d.is_active) ?? spotifyPlayback?.device ?? null;
@@ -1474,7 +1750,7 @@ export function Board({
   }, [spotifyVolumePending, spotifyDevices, spotifyPlayback?.device]);
 
   function openNewEventModal(forDay?: Date) {
-    setNewSummary("");
+    setNewSummaryKey((k) => k + 1);
     setNewAllDay(false);
     setNewTimes(initialNewEventRange(forDay));
     setNewRepeat("none");
@@ -1541,7 +1817,7 @@ export function Board({
       }
       const exclusiveEnd = dateKeyLocal(addDays(lastD, 1));
       payload = {
-        summary: newSummary,
+        summary: newSummaryRef.current?.value ?? "",
         calendarId: selectedCalendarId,
         allDay: true,
         startDate: startKey,
@@ -1549,7 +1825,7 @@ export function Board({
       };
     } else {
       payload = {
-        summary: newSummary,
+        summary: newSummaryRef.current?.value ?? "",
         start: new Date(newTimes.start).toISOString(),
         end: new Date(newTimes.end).toISOString(),
         calendarId: selectedCalendarId,
@@ -1613,7 +1889,8 @@ export function Board({
       const exclusiveEnd =
         ev.end?.date ?? dateKeyLocal(addDays(parseLocalDateKey(startKey), 1));
       setEditAllDay(true);
-      setEditSummary(ev.summary ?? "");
+      setEditSummaryInitial(ev.summary ?? "");
+      setEditSummaryKey((k) => k + 1);
       setEditStart(startKey);
       setEditEnd(inclusiveLastDayFromGoogleAllDayEnd(exclusiveEnd));
       return true;
@@ -1622,7 +1899,8 @@ export function Board({
     const e = ev.end?.dateTime;
     if (!s || !e) return false;
     setEditAllDay(false);
-    setEditSummary(ev.summary ?? "");
+    setEditSummaryInitial(ev.summary ?? "");
+    setEditSummaryKey((k) => k + 1);
     setEditStart(toInputValue(s));
     setEditEnd(toInputValue(e));
     return true;
@@ -1798,7 +2076,7 @@ export function Board({
     [locationWeatherByQuery],
   );
 
-  const todayDateKey = dateKeyInTimeZone(clockNow, displayTz.displayTimeZone);
+  const todayDateKey = dateKeyInTimeZone(boardNow, displayTz.displayTimeZone);
 
   async function saveEdit() {
     if (!editOpen?.id) return;
@@ -1828,14 +2106,14 @@ export function Board({
       }
       const exclusiveEnd = dateKeyLocal(addDays(lastD, 1));
       patchBody = {
-        summary: editSummary,
+        summary: editSummaryRef.current?.value ?? "",
         allDay: true,
         startDate: startKey,
         endDate: exclusiveEnd,
       };
     } else {
       patchBody = {
-        summary: editSummary,
+        summary: editSummaryRef.current?.value ?? "",
         start: new Date(editStart).toISOString(),
         end: new Date(editEnd).toISOString(),
       };
@@ -2197,7 +2475,6 @@ export function Board({
       setMessage(j.warning);
       setSpotifyNotice(j.warning);
     }
-    setSpotifySeekDraft(null);
     await fetchBoard();
     if (action === "play_track" || action === "play_context" || action === "play") {
       const probe = await fetch("/api/spotify/now-playing");
@@ -2232,14 +2509,6 @@ export function Board({
     return action === "set_device" || action === "play" || action === "play_track" || action === "play_context" || action === "queue_track";
   }
 
-  async function commitSpotifySeek() {
-    if (spotifySeekDraft === null) return;
-    const duration = Number(spotifyTrack?.duration_ms ?? 0);
-    if (!Number.isFinite(duration) || duration <= 0) return;
-    const clamped = Math.max(0, Math.min(duration, Math.round(spotifySeekDraft)));
-    await spotifyControl("seek", { positionMs: clamped });
-  }
-
   async function adjustSpotifyVolume(delta: number) {
     const device = spotifyDevices.find((d) => d.is_active) ?? spotifyPlayback?.device;
     if (!device) return;
@@ -2263,8 +2532,8 @@ export function Board({
     return cleanUri || undefined;
   }
 
-  const searchSpotify = useCallback(async () => {
-    const q = spotifyQuery.trim();
+  const searchSpotify = useCallback(async (queryOverride?: string) => {
+    const q = (queryOverride ?? spotifyQuery).trim();
     if (!q) {
       setSpotifySearchResults({ tracks: [], albums: [], playlists: [] });
       setSpotifySearching(false);
@@ -2406,14 +2675,14 @@ export function Board({
   const hourlyNext18 = weather?.hourlyNext18 as WeatherHourlyPoint[] | undefined;
   const weatherSunByDate = weather?.sunByDate as Record<string, SunTimes> | undefined;
   const weatherIconIsNight = useMemo(
-    () => isNightForWeatherIcon(clockNow, weatherSunByDate),
-    [clockNow, weatherSunByDate],
+    () => isNightForWeatherIcon(boardNow, weatherSunByDate),
+    [boardNow, weatherSunByDate],
   );
   const todayForecast =
     calendarDailyForecast[todayDateKey] ?? daily?.[0];
   const weatherDayParts = useMemo(
-    () => summarizeWeatherDayParts(hourlyNext18, clockNow, 3),
-    [hourlyNext18, clockNow],
+    () => summarizeWeatherDayParts(hourlyNext18, boardNow, 3),
+    [hourlyNext18, boardNow],
   );
   const catlinkCatName =
     typeof catlink?.catName === "string" && catlink.catName ? catlink.catName : null;
@@ -2503,27 +2772,6 @@ export function Board({
   }, [spotifyDevices, spotifyKnownDevices]);
   const spotifyIsPlaying = Boolean(spotifyPlayback?.is_playing);
   const spotifyDurationMs = Math.max(0, Number(spotifyTrack?.duration_ms ?? 0));
-  const spotifyProgressBaseMs =
-    spotifySeekDraft !== null
-      ? Number(spotifySeekDraft)
-      : spotifyPlayback?.is_playing
-        ? spotifyProgressAnchorMs + (spotifyProgressNowMs - spotifyProgressAnchorAtMs)
-        : Number(spotifyPlayback?.progress_ms ?? spotifyProgressAnchorMs);
-  const spotifyProgressMs = Math.max(
-    0,
-    Math.min(spotifyDurationMs || Number.MAX_SAFE_INTEGER, Number(spotifyProgressBaseMs)),
-  );
-  const clockDate = formatDateInZone(clockNow, displayTz.displayTimeZone);
-  const clockTime = formatTimeInZone(clockNow, displayTz.displayTimeZone);
-  const clockZoneLabel = shortTimeZoneName(clockNow, displayTz.displayTimeZone);
-  const formatSunClock = (iso?: string) => {
-    if (!iso) return "—";
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return "—";
-    return formatTimeInZone(d, displayTz.displayTimeZone);
-  };
-  const clockSunrise = formatSunClock(sunriseToday);
-  const clockSunset = formatSunClock(sunsetToday);
   const todayAllDayStrip = useMemo(() => {
     const today = new Date();
     return todayEvents
@@ -2977,89 +3225,13 @@ export function Board({
             {(() => {
               const widgetNodes: Record<BoardWidgetKey, ReactNode> = {
               clock: (
-                <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 shadow-lg shadow-slate-950/40 sm:rounded-2xl sm:p-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      {collapsedWidgets.clock ? (
-                        <ClockTimeTitleIcon time={clockTime} />
-                      ) : null}
-                      <h2 className="truncate text-xl font-medium text-white sm:text-2xl">Clock</h2>
-                    </div>
-                    <button
-                      type="button"
-                      className="shrink-0 rounded-md p-1.5 text-slate-400 hover:bg-slate-800/70 hover:text-white"
-                      onClick={() => toggleWidgetCollapse("clock")}
-                      aria-label={collapsedWidgets.clock ? "Expand clock" : "Collapse clock"}
-                      title={collapsedWidgets.clock ? "Expand clock" : "Collapse clock"}
-                    >
-                      <svg
-                        aria-hidden="true"
-                        viewBox="0 0 24 24"
-                        className="h-5 w-5"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.8"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      >
-                        {collapsedWidgets.clock ? (
-                          <path d="M6 15l6-6 6 6" />
-                        ) : (
-                          <path d="M6 9l6 6 6-6" />
-                        )}
-                      </svg>
-                    </button>
-                  </div>
-                  {!collapsedWidgets.clock ? (
-                    <div className="mt-3 flex min-h-[2.75rem] items-center justify-between gap-4 sm:min-h-[3rem]">
-                      <p className="shrink-0 text-3xl font-semibold leading-none tabular-nums text-white sm:text-4xl">
-                        {clockTime}
-                        <span className="ml-2 align-baseline text-base font-medium text-slate-400 sm:text-lg">
-                          {clockZoneLabel}
-                        </span>
-                      </p>
-                      <div className="flex min-w-0 flex-col items-end justify-center gap-1 text-right leading-tight">
-                        <p className="truncate text-sm uppercase tracking-wide text-slate-300 sm:text-base">
-                          {clockDate}
-                        </p>
-                        <div className="flex items-center justify-end gap-3 tabular-nums text-sm font-medium text-slate-200 sm:gap-4 sm:text-base">
-                          <span className="inline-flex items-center gap-1.5" title="Sunrise">
-                            <svg
-                              aria-hidden
-                              viewBox="0 0 24 24"
-                              className="h-4 w-4 shrink-0 text-amber-300 sm:h-5 sm:w-5"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="2"
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                            >
-                              <path d="M12 3v4M4.2 10.2l2.8 2.8M19.8 10.2l-2.8 2.8M3 17h18M8 21h8" />
-                              <circle cx="12" cy="14" r="4" />
-                            </svg>
-                            {clockSunrise}
-                          </span>
-                          <span className="inline-flex items-center gap-1.5" title="Sunset">
-                            <svg
-                              aria-hidden
-                              viewBox="0 0 24 24"
-                              className="h-4 w-4 shrink-0 text-indigo-300 sm:h-5 sm:w-5"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="2"
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                            >
-                              <path d="M17 18H7M12 9V3M4.2 15.8l2.8-2.8M19.8 15.8l-2.8-2.8" />
-                              <path d="M6 21h12" />
-                            </svg>
-                            {clockSunset}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  ) : null}
-                </section>
+                <ClockWidget
+                  collapsed={collapsedWidgets.clock}
+                  onToggleCollapse={() => toggleWidgetCollapse("clock")}
+                  displayTimeZone={displayTz.displayTimeZone}
+                  sunriseIso={sunriseToday}
+                  sunsetIso={sunsetToday}
+                />
               ),
               weather: (
                 <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 shadow-lg shadow-slate-950/40 sm:rounded-2xl sm:p-4">
@@ -3828,27 +4000,15 @@ export function Board({
                               </div>
                             </div>
                             {spotifyTrack && spotifyDurationMs > 0 ? (
-                              <div className="mt-2 flex items-center gap-2 text-[11px] text-slate-400 sm:text-xs">
-                                <span className="w-10 shrink-0 text-right tabular-nums">
-                                  {formatMsClock(spotifyProgressMs)}
-                                </span>
-                                <input
-                                  type="range"
-                                  min={0}
-                                  max={spotifyDurationMs}
-                                  step={1000}
-                                  value={spotifyProgressMs}
-                                  className="min-w-0 flex-1 accent-sky-500"
-                                  onChange={(e) =>
-                                    setSpotifySeekDraft(Number(e.currentTarget.value))
-                                  }
-                                  onMouseUp={() => void commitSpotifySeek()}
-                                  onTouchEnd={() => void commitSpotifySeek()}
-                                />
-                                <span className="w-10 shrink-0 tabular-nums">
-                                  {formatMsClock(spotifyDurationMs)}
-                                </span>
-                              </div>
+                              <SpotifyProgressSeek
+                                isPlaying={spotifyIsPlaying}
+                                progressMs={Number(spotifyPlayback?.progress_ms ?? 0)}
+                                durationMs={spotifyDurationMs}
+                                trackKey={String(spotifyTrack.id ?? spotifyTrack.name ?? "")}
+                                onSeek={async (positionMs) => {
+                                  await spotifyControl("seek", { positionMs });
+                                }}
+                              />
                             ) : (
                               <div className="mt-2 h-[1.125rem]" aria-hidden />
                             )}
@@ -4636,10 +4796,11 @@ export function Board({
             <div className="board-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
               <label className="block text-xs font-medium uppercase tracking-wide text-slate-500">
                 Title
-                <input
+                <IsolatedDefaultTextInput
+                  resetKey={newSummaryKey}
+                  initialValue=""
+                  inputRef={newSummaryRef}
                   className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-base text-white outline-none focus:border-sky-500 sm:text-lg"
-                  value={newSummary}
-                  onChange={(e) => setNewSummary(e.target.value)}
                   placeholder="Event title"
                   autoFocus
                 />
@@ -4960,10 +5121,11 @@ export function Board({
                 <div className="board-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
                   <label className="block text-xs font-medium uppercase tracking-wide text-slate-500">
                     Title
-                    <input
+                    <IsolatedDefaultTextInput
+                      resetKey={editSummaryKey}
+                      initialValue={editSummaryInitial}
+                      inputRef={editSummaryRef}
                       className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-base text-white outline-none focus:border-sky-500 sm:text-lg"
-                      value={editSummary}
-                      onChange={(e) => setEditSummary(e.target.value)}
                     />
                   </label>
                   <EventDateTimePicker
@@ -5058,20 +5220,26 @@ export function Board({
                   <circle cx="11" cy="11" r="7" />
                   <path d="M21 21l-4.3-4.3" />
                 </svg>
-                <input
+                <DebouncedTextInput
                   ref={spotifyPickInputRef}
                   className="min-w-0 flex-1 bg-transparent text-base text-white outline-none placeholder:text-slate-500 sm:text-lg"
                   placeholder="What do you want to play?"
                   value={spotifyQuery}
-                  onChange={(e) => setSpotifyQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") void searchSpotify();
+                  onDebouncedChange={setSpotifyQuery}
+                  debounceMs={200}
+                  onEnter={(q) => {
+                    setSpotifyQuery(q);
+                    void searchSpotify(q);
                   }}
                 />
                 <button
                   type="button"
                   className="shrink-0 rounded-md bg-sky-600 px-3 py-1 text-xs font-semibold text-white hover:bg-sky-500 sm:text-sm"
-                  onClick={() => void searchSpotify()}
+                  onClick={() => {
+                    const q = spotifyPickInputRef.current?.value ?? spotifyQuery;
+                    setSpotifyQuery(q);
+                    void searchSpotify(q);
+                  }}
                 >
                   Search
                 </button>
