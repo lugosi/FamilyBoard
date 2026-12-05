@@ -514,16 +514,19 @@ export function WikiLlm({
   const queryFocusAppliedRef = useRef(false);
 
   let unresolvedApproval: { index: number; pending: PendingApproval } | null = null;
+  let workingUserIndex = -1;
   for (let i = chat.length - 1; i >= 0; i -= 1) {
     const m = chat[i];
+    if (workingUserIndex < 0 && m.role === "user") workingUserIndex = i;
     if (
+      !unresolvedApproval &&
       m.role === "model" &&
       m.pendingApproval &&
       !approvalOutcome(m)
     ) {
       unresolvedApproval = { index: i, pending: m.pendingApproval };
-      break;
     }
+    if (workingUserIndex >= 0 && unresolvedApproval) break;
   }
 
   const unresolvedPendingId = unresolvedApproval?.pending.id ?? null;
@@ -1052,6 +1055,17 @@ export function WikiLlm({
     }
   }
 
+  /** Phones: dismiss soft keyboard after send. Desktop: keep composer focused for typed sends. */
+  function afterSendFocus(fromComposer: boolean) {
+    const coarse =
+      typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
+    if (coarse || !fromComposer) {
+      promptRef.current?.blur();
+      return;
+    }
+    focusPrompt();
+  }
+
   async function sendPrompt(raw?: string) {
     const text = (raw ?? input).trim();
     const files = raw === undefined ? pending : [];
@@ -1085,8 +1099,7 @@ export function WikiLlm({
       setInput("");
       if (files.length) setPending([]);
       setSkillForm(null);
-      if (fromComposer) focusPrompt();
-      else promptRef.current?.blur();
+      afterSendFocus(fromComposer);
       await runChatRequest(nextChat, { steered: true });
       return;
     }
@@ -1104,8 +1117,7 @@ export function WikiLlm({
     setChat(nextChat);
     setInput("");
     if (files.length) setPending([]);
-    if (fromComposer) focusPrompt();
-    else promptRef.current?.blur();
+    afterSendFocus(fromComposer);
     await runChatRequest(nextChat);
   }
 
@@ -2467,89 +2479,107 @@ export function WikiLlm({
                     </div>
                   </div>
                 ) : (
-                  chat.map((m, i) => (
-                    <div
-                      key={`${m.role}-${i}`}
-                      className={`mx-auto flex w-full max-w-3xl ${m.role === "user" ? "justify-end" : "justify-start"}`}
-                    >
+                  chat.map((m, i) => {
+                    // Same cue as Slack: eyes on the in-flight question until the reply lands.
+                    const workingOnThis =
+                      busy === "chat" && m.role === "user" && i === workingUserIndex;
+                    return (
                       <div
-                        className={`max-w-[min(100%,36rem)] font-sans text-[15px] leading-[1.55] sm:max-w-[min(100%,40rem)] ${
-                          m.role === "user"
-                            ? "rounded-2xl rounded-br-md bg-sky-800/90 px-3.5 py-2.5 text-white whitespace-pre-wrap"
-                            : "rounded-2xl rounded-bl-md bg-slate-900/80 px-3.5 py-2.5 text-slate-50 ring-1 ring-slate-800/80"
-                        }`}
+                        key={`${m.role}-${i}`}
+                        className={`mx-auto flex w-full max-w-3xl ${m.role === "user" ? "justify-end" : "justify-start"}`}
                       >
-                        {m.actions?.length ? (
-                          <ul className="mb-2 flex flex-wrap gap-1.5">
-                            {m.actions.map((a, j) => (
-                              <li
-                                key={j}
-                                className={`rounded-md border px-2 py-0.5 text-sm ${
-                                  a.ok
-                                    ? "border-sky-800/60 bg-sky-950/35 text-sky-100"
-                                    : "border-red-800/60 bg-red-950/35 text-red-100"
-                                }`}
-                              >
-                                {a.label}
-                              </li>
-                            ))}
-                          </ul>
-                        ) : null}
-                        {m.attachments?.length ? (
-                          <ul className="mb-2 flex flex-wrap justify-end gap-2 whitespace-normal">
-                            {m.attachments.map((a, j) => (
-                              <AttachmentChip key={j} a={a} />
-                            ))}
-                          </ul>
-                        ) : null}
-                        {m.role === "model" ? <ChatMarkdown>{m.content}</ChatMarkdown> : m.content}
-                        {m.role === "model" && m.quickActions?.length ? (
-                          <div className="mt-3 flex flex-wrap gap-2">
-                            {m.quickActions.map((qa) => (
-                              <button
-                                key={qa.id}
-                                type="button"
-                                className="rounded-md border border-amber-700/60 bg-amber-950/35 px-3.5 py-1.5 text-sm font-medium text-amber-50 hover:border-amber-500 disabled:opacity-50 sm:text-base"
-                                disabled={Boolean(busy)}
-                                onClick={() => void sendPrompt(qa.prompt)}
-                              >
-                                {qa.label}
-                              </button>
-                            ))}
+                        <div
+                          className={`flex max-w-[min(100%,36rem)] flex-col sm:max-w-[min(100%,40rem)] ${
+                            m.role === "user" ? "items-end" : "items-start"
+                          }`}
+                        >
+                          <div
+                            className={`w-full font-sans text-[15px] leading-[1.55] ${
+                              m.role === "user"
+                                ? "rounded-2xl rounded-br-md bg-sky-800/90 px-3.5 py-2.5 text-white whitespace-pre-wrap"
+                                : "rounded-2xl rounded-bl-md bg-slate-900/80 px-3.5 py-2.5 text-slate-50 ring-1 ring-slate-800/80"
+                            }`}
+                          >
+                            {m.actions?.length ? (
+                              <ul className="mb-2 flex flex-wrap gap-1.5">
+                                {m.actions.map((a, j) => (
+                                  <li
+                                    key={j}
+                                    className={`rounded-md border px-2 py-0.5 text-sm ${
+                                      a.ok
+                                        ? "border-sky-800/60 bg-sky-950/35 text-sky-100"
+                                        : "border-red-800/60 bg-red-950/35 text-red-100"
+                                    }`}
+                                  >
+                                    {a.label}
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : null}
+                            {m.attachments?.length ? (
+                              <ul className="mb-2 flex flex-wrap justify-end gap-2 whitespace-normal">
+                                {m.attachments.map((a, j) => (
+                                  <AttachmentChip key={j} a={a} />
+                                ))}
+                              </ul>
+                            ) : null}
+                            {m.role === "model" ? <ChatMarkdown>{m.content}</ChatMarkdown> : m.content}
+                            {m.role === "model" && m.quickActions?.length ? (
+                              <div className="mt-3 flex flex-wrap gap-2">
+                                {m.quickActions.map((qa) => (
+                                  <button
+                                    key={qa.id}
+                                    type="button"
+                                    className="rounded-md border border-amber-700/60 bg-amber-950/35 px-3.5 py-1.5 text-sm font-medium text-amber-50 hover:border-amber-500 disabled:opacity-50 sm:text-base"
+                                    disabled={Boolean(busy)}
+                                    onClick={() => void sendPrompt(qa.prompt)}
+                                  >
+                                    {qa.label}
+                                  </button>
+                                ))}
+                              </div>
+                            ) : null}
+                            {m.role === "model" && m.pendingApproval ? (
+                              <ApprovalCard
+                                pending={m.pendingApproval}
+                                outcome={approvalOutcome(m)}
+                                busy={busy}
+                                scrollRef={
+                                  unresolvedApproval?.index === i ? approvalCardRef : undefined
+                                }
+                                onApprove={() =>
+                                  void resolveApproval(i, "approve", m.pendingApproval!)
+                                }
+                                onDeny={() =>
+                                  void resolveApproval(i, "reject", m.pendingApproval!)
+                                }
+                              />
+                            ) : null}
                           </div>
-                        ) : null}
-                        {m.role === "model" && m.pendingApproval ? (
-                          <ApprovalCard
-                            pending={m.pendingApproval}
-                            outcome={approvalOutcome(m)}
-                            busy={busy}
-                            scrollRef={
-                              unresolvedApproval?.index === i ? approvalCardRef : undefined
-                            }
-                            onApprove={() =>
-                              void resolveApproval(i, "approve", m.pendingApproval!)
-                            }
-                            onDeny={() =>
-                              void resolveApproval(i, "reject", m.pendingApproval!)
-                            }
-                          />
-                        ) : null}
+                          {workingOnThis ? (
+                            <div className="mt-1.5 flex items-center gap-2 self-start">
+                              <span
+                                className="inline-flex items-center gap-1 rounded-full border border-slate-700/80 bg-slate-900/90 px-2 py-0.5 text-[13px] text-slate-200 shadow-sm"
+                                title="Working on this"
+                                aria-label="Working on this"
+                              >
+                                <span aria-hidden="true">👀</span>
+                                <span className="tabular-nums text-slate-400">1</span>
+                              </span>
+                              <button
+                                type="button"
+                                className="rounded-md border border-slate-600 px-2.5 py-0.5 text-sm font-medium text-slate-100 hover:bg-slate-800 hover:text-white"
+                                onClick={stopChat}
+                              >
+                                Stop
+                              </button>
+                            </div>
+                          ) : null}
+                        </div>
                       </div>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
-                {busy === "chat" ? (
-                  <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-3 text-slate-400">
-                    <p>Thinking… you can add to this reply below.</p>
-                    <button
-                      type="button"
-                      className="rounded-md border border-slate-600 px-3 py-1 text-sm font-medium text-slate-100 hover:bg-slate-800 hover:text-white"
-                      onClick={stopChat}
-                    >
-                      Stop
-                    </button>
-                  </div>
-                ) : null}
                 <div ref={chatEndRef} />
               </div>
 

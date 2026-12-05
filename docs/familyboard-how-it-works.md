@@ -8,7 +8,7 @@ last_reviewed: 2026-12-05
 
 # How FamilyBoard and its assistant work
 
-**Last reviewed: 2026-12-05** (against the code at that date; includes Google Sign-In–only unlock with no shared passphrase, AI-first mobile bottom nav and Slack-like web chat typography, personal `.context` on the board when a people page has matching `email:` + `slack: U…`, saved web chat sessions for the shared wall account `teslaziggy@gmail.com` only, per-user theme/night/widget layout for other Sign-In emails with household-shared Gemini + Who’s-home IP maps, Settings as a top-nav full pane, public FamilyBoard landing / privacy / terms / FamilyBoard cat-and-gear logo for Google branding, locked `/` → `/familyboard`, and ungated Google Search Console HTML verification at `/google58e5344c7c1b7fdc.html`). Source of truth is `docs/familyboard-how-it-works.md` in the FamilyBoard repo; the wiki copy at `familyboard/how-it-works.md` is published from it, so edit the repo file, not the wiki page.
+**Last reviewed: 2026-12-05** (against the code at that date; includes Google Sign-In–only unlock with no shared passphrase, AI-first mobile bottom nav and Slack-like web chat typography with 👀-while-working and phone keyboard dismiss after send, personal `.context` on the board when a people page has matching `email:` + `slack: U…`, saved web chat sessions for the shared wall account `teslaziggy@gmail.com` only, per-user theme/night/widget layout for other Sign-In emails with household-shared Gemini + Who’s-home IP maps, Settings as a top-nav full pane, public FamilyBoard landing / privacy / terms / FamilyBoard cat-and-gear logo for Google branding, locked `/` → `/familyboard`, and ungated Google Search Console HTML verification at `/google58e5344c7c1b7fdc.html`). Source of truth is `docs/familyboard-how-it-works.md` in the FamilyBoard repo; the wiki copy at `familyboard/how-it-works.md` is published from it, so edit the repo file, not the wiki page.
 
 Written so Caroline can skim it and brainstorm what to build next. Snapshot of the code as of early December 2026. If something here disagrees with the app, the app wins.
 
@@ -50,8 +50,8 @@ Widgets can be collapsed, reordered, hidden, or expanded to full size. **Setting
 
 ### Where it runs
 
-- **Web**: the AI tab (and an "Ask" overlay opened from the Board). One prompt box. The shared wall account (`teslaziggy@gmail.com` by default) keeps many saved conversations; other signed-in people use a single ephemeral chat and personal `.context` memory instead. If you send another message while it is thinking, it folds the new text into the same question and answers once.
-- **Slack**: the same assistant answers DMs and @mentions, replies in threads, and sends scheduled messages. It is open to the whole family Slack workspace. It connects outward to Slack, so the board does not have to be exposed.
+- **Web**: the AI tab (and an "Ask" overlay opened from the Board). One prompt box. The shared wall account (`teslaziggy@gmail.com` by default) keeps many saved conversations; other signed-in people use a single ephemeral chat and personal `.context` memory instead. If you send another message while it is thinking, it folds the new text into the same question and answers once. While it works, the board puts 👀 on your question (same cue as Slack) and clears it when the reply lands; on phones the soft keyboard dismisses after send and does not pop open from quick-prompt chips.
+- **Slack**: the same assistant answers DMs and @mentions, replies in threads, and sends scheduled messages. It adds 👀 while working and removes it when the answer is posted. It is open to the whole family Slack workspace. It connects outward to Slack, so the board does not have to be exposed.
 
 Same brain, same tools, same wiki in both places.
 
