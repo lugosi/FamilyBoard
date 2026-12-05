@@ -9,6 +9,9 @@ import {
   existingWikiPath,
   isWikiCatalogPath,
   newWikiPath,
+  extractEmailFromPage,
+  findSlackUserIdForEmail,
+  normalizePersonEmail,
   parseFrontmatter,
   pathForNewPage,
   searchPages,
@@ -54,6 +57,27 @@ test("parses frontmatter and keeps unknown keys", () => {
   assert.deepEqual(p.meta.tags, ["kids", "school"]);
   assert.deepEqual(p.extra, ["owner: mom"]);
   assert.match(p.body, /^\n# Maya/);
+});
+
+test("maps Google email on a people page to slack: U…", () => {
+  const page = `---
+title: Caroline
+slack: U012ABCDEF
+email: Caroline.Hurabielle@gmail.com
+---
+
+# Caroline
+`;
+  assert.equal(normalizePersonEmail(" Caroline.Hurabielle@gmail.com "), "caroline.hurabielle@gmail.com");
+  assert.equal(extractEmailFromPage(page), "caroline.hurabielle@gmail.com");
+  assert.deepEqual(
+    findSlackUserIdForEmail([{ path: "people/caroline.md", content: page }], "caroline.hurabielle@gmail.com"),
+    { slackUserId: "U012ABCDEF", peoplePath: "people/caroline.md" },
+  );
+  assert.equal(
+    findSlackUserIdForEmail([{ path: "people/caroline.md", content: page }], "other@gmail.com"),
+    null,
+  );
 });
 
 test("parses block-style tag lists", () => {

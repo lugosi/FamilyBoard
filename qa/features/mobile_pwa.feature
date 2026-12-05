@@ -13,14 +13,15 @@ Feature: Mobile web experience and installable PWA
   Scenario: Phone viewport uses bottom navigation and separated panes
     Given the viewport is 390x844
     When I open "/"
-    Then I see the mobile bottom navigation bar with Calendar, Home, Todos, AI, and Wiki
+    Then I see the mobile bottom navigation bar with AI, Calendar, Home, Todos, and Wiki (AI first)
+    And the Assistant / AI tab is the default on first visit
     And there is no horizontal page overflow
     When I tap "Home" in the mobile navigation bar
     Then I see the home widgets without scrolling past the calendar
     When I tap "Todos" in the mobile navigation bar
     Then I see the interactive Todos view directly
     When I tap "AI" in the mobile navigation bar
-    Then I see the assistant chat with a readable mobile composer
+    Then I see the assistant chat with a readable Slack-like mobile composer (~15px body text)
     When I tap "Wiki" in the mobile navigation bar
     Then I see the full-screen wiki browser index
 

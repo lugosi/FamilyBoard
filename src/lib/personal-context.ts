@@ -7,6 +7,8 @@
 import { getDefaultTimeZone } from "./google";
 import {
   extractSlackUserIdFromPage,
+  findSlackUserIdForEmail,
+  normalizePersonEmail,
   normalizeSlackUserId,
 } from "./wiki-format";
 import {
@@ -102,17 +104,14 @@ function findPeoplePathForSlack(
   return null;
 }
 
-/**
- * Seed missing starter pages under `.context/<SlackUserId>/`, return index for the prompt.
- * Best-effort: wiki failures return null so Slack chat still works.
- */
-export async function preparePersonalContextForSlack(input: {
+async function preparePersonalContextBundle(input: {
   slackUserId: string;
   displayName?: string | null;
   depth: PersonalContextDepth;
   ensureStrava?: boolean;
-  /** Seed pets.md when CatLink / Petlibro (or similar) is configured. */
   ensurePets?: boolean;
+  /** When already known (board email lookup), skip a second people-page scan. */
+  peoplePath?: string | null;
 }): Promise<PersonalContextBundle | null> {
   if (!isWikilmGithubConfigured()) return null;
   const slackUserId = normalizeSlackUserId(input.slackUserId);
@@ -121,7 +120,10 @@ export async function preparePersonalContextForSlack(input: {
   try {
     const today = todayInFamilyZone();
     const pages = await loadWikiPages({ bypassCache: true });
-    const peoplePath = findPeoplePathForSlack(pages, slackUserId);
+    const peoplePath =
+      input.peoplePath !== undefined
+        ? input.peoplePath
+        : findPeoplePathForSlack(pages, slackUserId);
     const paths = personalContextPaths(slackUserId);
     const displayName = input.displayName?.trim() || slackUserId;
     const seeded: string[] = [];
@@ -178,6 +180,61 @@ export async function preparePersonalContextForSlack(input: {
   } catch (e) {
     console.warn(
       "[personal-context] prepare failed:",
+      e instanceof Error ? e.message : e,
+    );
+    return null;
+  }
+}
+
+/**
+ * Seed missing starter pages under `.context/<SlackUserId>/`, return index for the prompt.
+ * Best-effort: wiki failures return null so Slack chat still works.
+ */
+export async function preparePersonalContextForSlack(input: {
+  slackUserId: string;
+  displayName?: string | null;
+  depth: PersonalContextDepth;
+  ensureStrava?: boolean;
+  /** Seed pets.md when CatLink / Petlibro (or similar) is configured. */
+  ensurePets?: boolean;
+}): Promise<PersonalContextBundle | null> {
+  return preparePersonalContextBundle(input);
+}
+
+/**
+ * Board / PWA chat: map Google Sign-In email → people page `email:` + `slack: U…`,
+ * then reuse the same `.context/<U…>/` folder Slack already uses (no second store).
+ */
+export async function preparePersonalContextForBoard(input: {
+  email: string;
+  displayName?: string | null;
+  ensureStrava?: boolean;
+  ensurePets?: boolean;
+}): Promise<PersonalContextBundle | null> {
+  if (!isWikilmGithubConfigured()) return null;
+  const email = normalizePersonEmail(input.email);
+  if (!email) return null;
+
+  try {
+    const pages = await loadWikiPages({ bypassCache: true });
+    const match = findSlackUserIdForEmail(pages, email);
+    if (!match) {
+      console.warn(
+        `[personal-context] board: no people page with email: ${email} and slack: U…`,
+      );
+      return null;
+    }
+    return preparePersonalContextBundle({
+      slackUserId: match.slackUserId,
+      displayName: input.displayName,
+      depth: "dm",
+      ensureStrava: input.ensureStrava,
+      ensurePets: input.ensurePets,
+      peoplePath: match.peoplePath,
+    });
+  } catch (e) {
+    console.warn(
+      "[personal-context] board prepare failed:",
       e instanceof Error ? e.message : e,
     );
     return null;

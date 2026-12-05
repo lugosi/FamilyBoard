@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  MOBILE_NAV_ORDER,
   TODOS_WIKI_PATH,
   activeMobileNavDestination,
+  defaultAppTab,
   isPwaPublicPath,
   mobileTopBarTitle,
   parseAiSubView,
@@ -75,6 +77,12 @@ test("parseBoardMobilePane and parseAiSubView reject invalid values", () => {
   assert.equal(parseAiSubView("wiki"), "wiki");
   assert.equal(parseAiSubView("tools"), "tools");
   assert.equal(parseAiSubView("invalid"), null);
+});
+
+test("mobile nav puts AI first; phones default to AI tab", () => {
+  assert.deepEqual([...MOBILE_NAV_ORDER], ["ai", "calendar", "home", "todos", "wiki"]);
+  assert.equal(defaultAppTab(true), "ai");
+  assert.equal(defaultAppTab(false), "board");
 });
 
 test("activeMobileNavDestination and mobileTopBarTitle stay consistent", () => {

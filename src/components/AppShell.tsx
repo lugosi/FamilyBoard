@@ -6,8 +6,10 @@ import { OnekoCat } from "@/components/OnekoCat";
 import { GearIcon, SettingsPane } from "@/components/SettingsPane";
 import { WikiLlm, type AiViewIntent } from "@/components/WikiLlm";
 import {
+  MOBILE_NAV_ORDER,
   TODOS_WIKI_PATH,
   activeMobileNavDestination,
+  defaultAppTab,
   mobileTopBarTitle,
   parseBoardMobilePane,
   parseInitialAppDeepLink,
@@ -39,10 +41,15 @@ function readInitialTab(): AppTab {
     /* ignore */
   }
   try {
-    return parseTab(localStorage.getItem(TAB_STORAGE_KEY)) ?? "board";
+    const stored = parseTab(localStorage.getItem(TAB_STORAGE_KEY));
+    if (stored) return stored;
   } catch {
-    return "board";
+    /* ignore */
   }
+  const mobile =
+    typeof window !== "undefined" &&
+    window.matchMedia("(max-width: 767px)").matches;
+  return defaultAppTab(mobile);
 }
 
 function readInitialMobilePane(): BoardMobilePane {
@@ -435,20 +442,23 @@ export function AppShell() {
         </div>
       </div>
 
-      {/* Mobile thumb-reachable bottom navigation bar */}
+      {/* Mobile thumb-reachable bottom navigation bar — AI first */}
       <nav
         className="pb-safe relative z-40 grid shrink-0 grid-cols-5 border-t border-slate-800/90 bg-slate-950/95 backdrop-blur-md md:hidden"
         aria-label="Mobile navigation"
       >
-        {(
-          [
-            { id: "calendar", label: "Calendar", Icon: CalendarNavIcon },
-            { id: "home", label: "Home", Icon: HomeNavIcon },
-            { id: "todos", label: "Todos", Icon: TodosNavIcon },
-            { id: "ai", label: "AI", Icon: RobotIcon },
-            { id: "wiki", label: "Wiki", Icon: WikiNavIcon },
-          ] as const
-        ).map(({ id, label, Icon }) => {
+        {MOBILE_NAV_ORDER.map((id) => {
+          const Meta =
+            id === "ai"
+              ? { label: "AI", Icon: RobotIcon }
+              : id === "calendar"
+                ? { label: "Calendar", Icon: CalendarNavIcon }
+                : id === "home"
+                  ? { label: "Home", Icon: HomeNavIcon }
+                  : id === "todos"
+                    ? { label: "Todos", Icon: TodosNavIcon }
+                    : { label: "Wiki", Icon: WikiNavIcon };
+          const { label, Icon } = Meta;
           const active = activeMobileDest === id;
           const showBadge =
             id === "todos" && todoCounts && todoCounts.open > 0;
