@@ -13,6 +13,12 @@ import {
   normalizeSlackUserId,
 } from "./wiki-format";
 import {
+  boardCandidateIdsForPerson,
+  emailAccountKey,
+  ensureEmailCanonicalStravaAccount,
+  type StravaAccountKey,
+} from "./strava";
+import {
   buildPersonalContextIndex,
   bumpFactOnRecurrence,
   extractContextFacts,
@@ -199,6 +205,73 @@ export async function preparePersonalContextForSlack(input: {
   ensurePets?: boolean;
 }): Promise<PersonalContextBundle | null> {
   return preparePersonalContextBundle(input);
+}
+
+/**
+ * Prefer Google email as the web Strava / tool actor key.
+ * Migrates existing `slack:` / `board:` tokens onto `email:…` with aliases when
+ * the people page (or email local-part) makes the match obvious — no re-OAuth.
+ */
+export async function resolveStravaActorForGoogleEmail(input: {
+  email: string;
+  displayName?: string | null;
+}): Promise<{
+  accountKey: StravaAccountKey;
+  displayName: string;
+  migratedFrom: StravaAccountKey[];
+  linked: boolean;
+  slackUserId: string | null;
+  peoplePath: string | null;
+}> {
+  const email = normalizePersonEmail(input.email);
+  if (!email) throw new Error("email_required");
+  const displayName = input.displayName?.trim() || email;
+
+  let slackUserId: string | null = null;
+  let peoplePath: string | null = null;
+  let title: string | null = null;
+  if (isWikilmGithubConfigured()) {
+    try {
+      const pages = await loadWikiPages();
+      const identities = listPeopleIdentities(pages);
+      const row = identities.find((p) => p.email === email) ?? null;
+      if (row) {
+        slackUserId = row.slackUserId;
+        peoplePath = row.peoplePath;
+        title = row.title;
+      }
+    } catch (e) {
+      console.warn(
+        "[strava-identity] people lookup failed:",
+        e instanceof Error ? e.message : e,
+      );
+    }
+  }
+
+  const ensured = await ensureEmailCanonicalStravaAccount({
+    email,
+    displayName,
+    slackUserId,
+    boardCandidates: boardCandidateIdsForPerson({ email, title, peoplePath }),
+  });
+  if (ensured.migratedFrom.length) {
+    console.log(
+      `[strava-identity] aliased ${ensured.migratedFrom.join(", ")} → ${ensured.accountKey}`,
+    );
+  }
+  return {
+    accountKey: ensured.accountKey,
+    displayName,
+    migratedFrom: ensured.migratedFrom,
+    linked: ensured.linked,
+    slackUserId,
+    peoplePath,
+  };
+}
+
+/** Stable web actor key from Google email (no wiki / migrate side effects). */
+export function googleEmailStravaAccountKey(email: string): StravaAccountKey {
+  return emailAccountKey(email);
 }
 
 /**

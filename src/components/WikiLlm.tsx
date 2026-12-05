@@ -99,6 +99,8 @@ type Status = {
   slackConfigured?: boolean;
   stravaConfigured?: boolean;
   stravaAccounts?: { accountKey: string; displayName: string; athleteName?: string }[];
+  stravaActor?: { accountKey: string; linked: boolean; migratedFrom: string[] } | null;
+  stravaAliases?: Record<string, string>;
   stravaRedirectUri?: string;
   stravaCallbackDomain?: string;
   stravaTrainingSkillInWiki?: boolean;
@@ -1637,7 +1639,9 @@ export const WikiLlm = memo(function WikiLlm({
                     <section className="rounded-md border border-slate-800 bg-slate-900/40 p-3">
                       <h3 className="text-base font-semibold text-white">Strava</h3>
                       <p className="mt-1 text-sm leading-relaxed text-slate-400">
-                        Each person links their own account. Pick who you are on this display, then connect.
+                        {status.signedInGoogle
+                          ? "Signed-in accounts use your Google email as the Strava key. Existing Slack or board links are aliased so you do not need to re-authorize."
+                          : "Each person links their own account. Pick who you are on this display, then connect."}
                       </p>
                       {status.stravaCallbackDomain ? (
                         <p className="mt-2 text-xs leading-relaxed text-slate-500">
@@ -1660,74 +1664,147 @@ export const WikiLlm = memo(function WikiLlm({
                           ) : null}
                         </p>
                       ) : null}
-                      <label className="mt-3 block text-sm text-slate-300">
-                        Who am I?
-                        <input
-                          className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-base text-white outline-none focus:border-slate-400"
-                          placeholder="e.g. maya"
-                          value={stravaMember}
-                          onChange={(e) => {
-                            const v = e.target.value;
-                            setStravaMember(v);
-                            try {
-                              if (v.trim()) localStorage.setItem(STRAVA_MEMBER_KEY, v.trim());
-                              else localStorage.removeItem(STRAVA_MEMBER_KEY);
-                            } catch {
-                              /* ignore */
-                            }
-                          }}
-                          list="strava-member-suggestions"
-                        />
-                      </label>
-                      <datalist id="strava-member-suggestions">
-                        {(status.stravaAccounts ?? [])
-                          .filter((a) => a.accountKey.startsWith("board:"))
-                          .map((a) => (
-                            <option key={a.accountKey} value={a.accountKey.slice(6)} />
-                          ))}
-                      </datalist>
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        <a
-                          className={`${sideBtn} inline-flex no-underline`}
-                          href={
-                            stravaMember.trim()
-                              ? `/api/auth/strava?member=${encodeURIComponent(stravaMember.trim())}&name=${encodeURIComponent(stravaMember.trim())}&return=${encodeURIComponent("/?tab=ai")}`
-                              : undefined
-                          }
-                          aria-disabled={!stravaMember.trim()}
-                          onClick={(e) => {
-                            if (!stravaMember.trim()) e.preventDefault();
-                          }}
-                        >
-                          Link Strava
-                        </a>
-                        {stravaMember.trim() &&
-                        (status.stravaAccounts ?? []).some(
-                          (a) => a.accountKey === `board:${stravaMember.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")}`,
-                        ) ? (
-                          <button
-                            type="button"
-                            className={sideBtn}
-                            onClick={() => {
-                              const id = stravaMember
-                                .trim()
-                                .toLowerCase()
-                                .replace(/[^a-z0-9]+/g, "-")
-                                .replace(/^-+|-+$/g, "");
-                              void (async () => {
-                                await fetch("/api/auth/strava/logout", {
-                                  method: "POST",
-                                  headers: { "Content-Type": "application/json" },
-                                  body: JSON.stringify({ account: `board:${id}` }),
-                                });
-                                void refresh();
-                              })();
-                            }}
-                          >
-                            Unlink
-                          </button>
-                        ) : null}
-                      </div>
+                      {status.signedInGoogle ? (
+                        <>
+                          <p className="mt-3 text-sm text-slate-300">
+                            Your key:{" "}
+                            <code className="rounded bg-slate-950 px-1 text-sky-200">
+                              {status.stravaActor?.accountKey ??
+                                `email:${status.signedInGoogle.email.toLowerCase()}`}
+                            </code>
+                            {status.stravaActor?.linked ? (
+                              <span className="ml-2 text-emerald-400">linked</span>
+                            ) : (
+                              <span className="ml-2 text-slate-500">not linked</span>
+                            )}
+                          </p>
+                          {(status.stravaActor?.migratedFrom?.length ?? 0) > 0 ? (
+                            <p className="mt-1 text-xs text-slate-500">
+                              Aliased from{" "}
+                              {status.stravaActor!.migratedFrom.map((k) => (
+                                <code key={k} className="mr-1 rounded bg-slate-950 px-1">
+                                  {k}
+                                </code>
+                              ))}
+                            </p>
+                          ) : null}
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            <a
+                              className={`${sideBtn} inline-flex no-underline`}
+                              href={`/api/auth/strava?email=${encodeURIComponent(status.signedInGoogle.email)}&name=${encodeURIComponent(status.signedInGoogle.name || status.signedInGoogle.email)}&return=${encodeURIComponent("/?tab=ai")}`}
+                            >
+                              {status.stravaActor?.linked ? "Re-link Strava" : "Link Strava"}
+                            </a>
+                            {status.stravaActor?.linked ? (
+                              <button
+                                type="button"
+                                className={sideBtn}
+                                onClick={() => {
+                                  const account =
+                                    status.stravaActor?.accountKey ??
+                                    `email:${status.signedInGoogle!.email.toLowerCase()}`;
+                                  void (async () => {
+                                    await fetch("/api/auth/strava/logout", {
+                                      method: "POST",
+                                      headers: { "Content-Type": "application/json" },
+                                      body: JSON.stringify({ account }),
+                                    });
+                                    void refresh();
+                                  })();
+                                }}
+                              >
+                                Unlink
+                              </button>
+                            ) : null}
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <label className="mt-3 block text-sm text-slate-300">
+                            Who am I?
+                            <input
+                              className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-base text-white outline-none focus:border-slate-400"
+                              placeholder="e.g. maya"
+                              value={stravaMember}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                setStravaMember(v);
+                                try {
+                                  if (v.trim()) localStorage.setItem(STRAVA_MEMBER_KEY, v.trim());
+                                  else localStorage.removeItem(STRAVA_MEMBER_KEY);
+                                } catch {
+                                  /* ignore */
+                                }
+                              }}
+                              list="strava-member-suggestions"
+                            />
+                          </label>
+                          <datalist id="strava-member-suggestions">
+                            {(status.stravaAccounts ?? [])
+                              .filter((a) => a.accountKey.startsWith("board:"))
+                              .map((a) => (
+                                <option key={a.accountKey} value={a.accountKey.slice(6)} />
+                              ))}
+                          </datalist>
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            <a
+                              className={`${sideBtn} inline-flex no-underline`}
+                              href={
+                                stravaMember.trim()
+                                  ? `/api/auth/strava?member=${encodeURIComponent(stravaMember.trim())}&name=${encodeURIComponent(stravaMember.trim())}&return=${encodeURIComponent("/?tab=ai")}`
+                                  : undefined
+                              }
+                              aria-disabled={!stravaMember.trim()}
+                              onClick={(e) => {
+                                if (!stravaMember.trim()) e.preventDefault();
+                              }}
+                            >
+                              Link Strava
+                            </a>
+                            {stravaMember.trim() &&
+                            ((status.stravaAccounts ?? []).some(
+                              (a) =>
+                                a.accountKey ===
+                                `board:${stravaMember
+                                  .trim()
+                                  .toLowerCase()
+                                  .replace(/[^a-z0-9]+/g, "-")
+                                  .replace(/^-+|-+$/g, "")}`,
+                            ) ||
+                              Boolean(
+                                status.stravaAliases?.[
+                                  `board:${stravaMember
+                                    .trim()
+                                    .toLowerCase()
+                                    .replace(/[^a-z0-9]+/g, "-")
+                                    .replace(/^-+|-+$/g, "")}`
+                                ],
+                              )) ? (
+                              <button
+                                type="button"
+                                className={sideBtn}
+                                onClick={() => {
+                                  const id = stravaMember
+                                    .trim()
+                                    .toLowerCase()
+                                    .replace(/[^a-z0-9]+/g, "-")
+                                    .replace(/^-+|-+$/g, "");
+                                  void (async () => {
+                                    await fetch("/api/auth/strava/logout", {
+                                      method: "POST",
+                                      headers: { "Content-Type": "application/json" },
+                                      body: JSON.stringify({ account: `board:${id}` }),
+                                    });
+                                    void refresh();
+                                  })();
+                                }}
+                              >
+                                Unlink
+                              </button>
+                            ) : null}
+                          </div>
+                        </>
+                      )}
                       {status.wikilmGithubConfigured ? (
                         <div className="mt-3 rounded-md border border-slate-800 bg-slate-950/50 px-3 py-2 text-sm text-slate-400">
                           {status.stravaTrainingSkillInWiki ? (

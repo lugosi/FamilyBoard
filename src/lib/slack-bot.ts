@@ -378,7 +378,12 @@ async function handle(msg: Incoming): Promise<void> {
     };
     const turns: GeminiMessage[] = [...(await getChatHistory(key)), userTurn];
 
-    const { isStravaConfigured, slackAccountKey } = await import("./strava");
+    const {
+      boardCandidateIdsForPerson,
+      ensureEmailCanonicalStravaAccount,
+      isStravaConfigured,
+      slackAccountKey,
+    } = await import("./strava");
     // Layer A.5: `.context/<SlackUserId>/` wiki folder for continuity past chat TTL.
     let personalContext: {
       slackUserId: string;
@@ -388,7 +393,7 @@ async function handle(msg: Incoming): Promise<void> {
     } | null = null;
     try {
       const { preparePersonalContextForSlack } = await import("./personal-context");
-      const { isWikilmGithubConfigured } = await import("./wikilm-github");
+      const { isWikilmGithubConfigured, loadWikiPages } = await import("./wikilm-github");
       if (isWikilmGithubConfigured()) {
         const prepared = await preparePersonalContextForSlack({
           slackUserId: msg.user,
@@ -407,6 +412,35 @@ async function handle(msg: Incoming): Promise<void> {
           if (prepared.seeded.length) {
             console.log(
               `[personal-context] seeded for ${prepared.slackUserId}: ${prepared.seeded.join(", ")}`,
+            );
+          }
+        }
+        // Share Strava tokens with web: alias slack: ↔ email: when people page has email.
+        if (isStravaConfigured()) {
+          try {
+            const { findPeopleIdentityBySlack } = await import("./wiki-format");
+            const row = findPeopleIdentityBySlack(await loadWikiPages(), msg.user);
+            if (row?.email) {
+              const ensured = await ensureEmailCanonicalStravaAccount({
+                email: row.email,
+                displayName: name || row.title,
+                slackUserId: msg.user,
+                boardCandidates: boardCandidateIdsForPerson({
+                  email: row.email,
+                  title: row.title,
+                  peoplePath: row.peoplePath,
+                }),
+              });
+              if (ensured.migratedFrom.length) {
+                console.log(
+                  `[strava-identity] slack aliased ${ensured.migratedFrom.join(", ")} → ${ensured.accountKey}`,
+                );
+              }
+            }
+          } catch (e) {
+            console.warn(
+              "[strava-identity] slack alias skipped:",
+              e instanceof Error ? e.message : e,
             );
           }
         }

@@ -33,7 +33,8 @@ export async function GET(request: Request) {
     await exchangeStravaCode({
       code,
       accountKey: state.accountKey,
-      displayName: state.displayName || state.accountKey.replace(/^(board|slack):/, ""),
+      displayName:
+        state.displayName || state.accountKey.replace(/^(email|board|slack):/, ""),
     });
   } catch (e) {
     const message = e instanceof Error ? e.message : "strava_callback_failed";

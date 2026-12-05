@@ -12,7 +12,7 @@ Someone asks how training is going, for mileage/load, form/freshness, a weekly o
 
 ## Inputs
 
-- Linked Strava for the current speaker (Board: pick member in AI → Tools; Slack: that Slack user).
+- Linked Strava for the current speaker (Board: signed-in Google email, or pick a member in AI → Tools when unlocked; Slack: that Slack user).
 - Optional: preferred units (km vs miles). Default **km** unless they ask for miles.
 - Optional: goal (race date/distance, "base building", "recovery week") — ask once if missing and it matters.
 

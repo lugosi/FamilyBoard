@@ -34,7 +34,7 @@ async function notLinkedResponse(ctx: AgentToolContext, accountKey: StravaAccoun
         hint:
           ctx.channel === "slack"
             ? "I couldn't tell who is asking in Slack."
-            : "Pick who you are in the AI tab (Strava member), then try again.",
+            : "Sign in with Google (or pick who you are under AI → Tools → Strava), then try again.",
       },
       label: "Strava needs a person",
     };

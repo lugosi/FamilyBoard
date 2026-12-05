@@ -15,6 +15,7 @@ import { getGoogleSignInSession } from "@/lib/google-signin-sessions";
 import { getUserSessionCookieName } from "@/lib/security-gate";
 import { boardAccountKey, isStravaConfigured, normalizeBoardMemberId } from "@/lib/strava";
 import { isWikilmGithubConfigured } from "@/lib/wikilm-github";
+import type { StravaAccountKey } from "@/lib/strava";
 
 type ChatMessage = {
   role?: "user" | "model" | "assistant" | "system";
@@ -31,11 +32,6 @@ type ChatBody = {
 };
 
 const MAX_HISTORY = 20;
-
-function googleActorMemberId(email: string, name: string): string {
-  const local = email.split("@")[0] || "";
-  return normalizeBoardMemberId(local) || normalizeBoardMemberId(name) || "google-user";
-}
 
 export async function POST(request: NextRequest) {
   if (!isGeminiConfigured()) {
@@ -91,20 +87,46 @@ export async function POST(request: NextRequest) {
   );
 
   const memberId = body.actorMember ? normalizeBoardMemberId(body.actorMember) : "";
-  const actor = signIn
-    ? {
-        accountKey: boardAccountKey(
-          googleActorMemberId(signIn.email, signIn.name),
-        ),
+  let actor:
+    | {
+        accountKey: StravaAccountKey;
+        displayName: string;
+        google?: { sub: string; email: string };
+      }
+    | undefined;
+
+  if (signIn) {
+    // Canonical web actor = Google email; alias/migrate legacy slack:/board: Strava tokens.
+    try {
+      const { resolveStravaActorForGoogleEmail } = await import("@/lib/personal-context");
+      const resolved = await resolveStravaActorForGoogleEmail({
+        email: signIn.email,
+        displayName: signIn.name || signIn.email,
+      });
+      actor = {
+        accountKey: resolved.accountKey,
+        displayName: resolved.displayName,
+        google: { sub: signIn.sub, email: signIn.email },
+      };
+    } catch (e) {
+      console.warn(
+        "[strava-identity] board actor fallback:",
+        e instanceof Error ? e.message : e,
+      );
+      const { emailAccountKey } = await import("@/lib/strava");
+      actor = {
+        accountKey: emailAccountKey(signIn.email),
         displayName: signIn.name || signIn.email,
         google: { sub: signIn.sub, email: signIn.email },
-      }
-    : memberId.length > 0
-      ? {
-          accountKey: boardAccountKey(memberId),
-          displayName: body.actorName?.trim() || memberId,
-        }
-      : undefined;
+      };
+    }
+  } else if (memberId.length > 0) {
+    // Unlocked / no Sign-In: legacy Tools “Who am I?” board: key.
+    actor = {
+      accountKey: boardAccountKey(memberId),
+      displayName: body.actorName?.trim() || memberId,
+    };
+  }
 
   // Phase 2: reuse Slack `.context/<U…>/` when people page has email: + slack: U…
   let personalContext: {
