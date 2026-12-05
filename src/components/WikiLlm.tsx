@@ -896,9 +896,17 @@ export function WikiLlm({
     chatEndRef.current?.scrollIntoView({ block: "end" });
   }, [chat, busy]);
 
-  // Keep the prompt ready for the next turn in a conversation (Enter → reply → type again).
-  const focusPrompt = useCallback(() => {
+  // Keep the prompt ready for the next turn (desktop). On phones, auto-focus
+  // pops the soft keyboard — skip unless the caller opts in (user tapped the box).
+  const focusPrompt = useCallback((opts?: { force?: boolean }) => {
     if (!active || view !== "chat" || skillForm !== null) return;
+    if (
+      !opts?.force &&
+      typeof window !== "undefined" &&
+      window.matchMedia("(pointer: coarse)").matches
+    ) {
+      return;
+    }
     // rAF: wait until the input is re-enabled / remounted after busy clears.
     requestAnimationFrame(() => promptRef.current?.focus());
   }, [active, view, skillForm]);
@@ -1050,6 +1058,8 @@ export function WikiLlm({
     if (!text && !files.length) return;
     // Block non-chat busy (approve / scan / …). While thinking, allow steers.
     if (busy && busy !== "chat") return;
+    // Chip / quick-action sends pass `raw` — don't steal focus (opens phone keyboard).
+    const fromComposer = raw === undefined;
 
     if (busy === "chat") {
       // Mid-turn steer: merge into the in-flight user bubble, abort, retry once.
@@ -1075,7 +1085,8 @@ export function WikiLlm({
       setInput("");
       if (files.length) setPending([]);
       setSkillForm(null);
-      focusPrompt();
+      if (fromComposer) focusPrompt();
+      else promptRef.current?.blur();
       await runChatRequest(nextChat, { steered: true });
       return;
     }
@@ -1093,7 +1104,8 @@ export function WikiLlm({
     setChat(nextChat);
     setInput("");
     if (files.length) setPending([]);
-    focusPrompt();
+    if (fromComposer) focusPrompt();
+    else promptRef.current?.blur();
     await runChatRequest(nextChat);
   }
 
@@ -2445,8 +2457,8 @@ export function WikiLlm({
                           title={sk.summary}
                           className="rounded-md border border-emerald-800/50 bg-emerald-950/25 px-3 py-1.5 text-[15px] text-emerald-100 hover:border-emerald-600"
                           onClick={() => {
-                            setInput(`Use the “${sk.title}” skill`);
-                            promptRef.current?.focus();
+                            // Send like other chips — focusing the composer opens the phone keyboard.
+                            void sendPrompt(`Use the “${sk.title}” skill`);
                           }}
                         >
                           {sk.title}
