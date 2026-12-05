@@ -29,6 +29,9 @@ function isPublicPath(pathname: string): boolean {
     pathname === "/api/presence/report" ||
     pathname.startsWith("/_next/") ||
     isPwaPublicPath(pathname) ||
+    // Public OAuth consent policy pages (Google Cloud Console links).
+    pathname === "/familyboard" ||
+    pathname.startsWith("/familyboard/") ||
     pathname === "/favicon.ico" ||
     pathname === "/robots.txt" ||
     pathname === "/sitemap.xml"

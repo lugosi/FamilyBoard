@@ -8,7 +8,7 @@ last_reviewed: 2026-12-04
 
 # How FamilyBoard and its assistant work
 
-**Last reviewed: 2026-12-04** (against the code at that date; includes Google Sign-In unlock and Settings Sign out). Source of truth is `docs/familyboard-how-it-works.md` in the FamilyBoard repo; the wiki copy at `familyboard/how-it-works.md` is published from it, so edit the repo file, not the wiki page.
+**Last reviewed: 2026-12-04** (against the code at that date; includes Google Sign-In unlock, Settings Sign out, and public OAuth privacy/terms pages). Source of truth is `docs/familyboard-how-it-works.md` in the FamilyBoard repo; the wiki copy at `familyboard/how-it-works.md` is published from it, so edit the repo file, not the wiki page.
 
 Written so Caroline can skim it and brainstorm what to build next. Snapshot of the code as of early December 2026. If something here disagrees with the app, the app wins.
 
@@ -127,6 +127,7 @@ When you upload a photo, the assistant reads it once and stores only the **text 
 - **Planned ("Layer B")**: a separate private GitHub repo per person for personal context. Not built yet.
 - Slack is open to the whole workspace. The board can be locked with Google Sign-In for allowlisted emails (preferred) and/or an optional shared access code.
 - Device passwords and login tokens are stored on the server's data disk, not in the wiki. Google Sign-In sessions are stored separately from household Google calendar tokens.
+- **Public policy pages** (no unlock required) for Google OAuth consent: [Privacy](/familyboard/privacy) and [Terms](/familyboard/terms) on the board host. Short household wording, not a commercial product. Preferred long-term host is `lutin.org` GitHub Pages when that repo can be updated.
 
 ## 3. Current limits and known gaps
 
@@ -150,6 +151,7 @@ When you upload a photo, the assistant reads it once and stores only the **text 
 - **One day of a repeating event**: the board and the assistant can create a series. Changing or deleting a single day does not change the rest of the series.
 - **Who's home is LAN Wi‑Fi, not room sensors**: phone IPs are mapped in Settings and probed by the board itself (`docs/presence-wifi.md`). Sleeping phones and Private Wi‑Fi Address can look "away" until the debounce window or the reservation is fixed. Not room-level presence.
 - **Display timezone is per browser**: the Pacific stick-toggle lives in that device’s local storage. New calendar events still save in Pacific wall-clock for the family calendar.
+- **OAuth policy host**: privacy/terms are served ungated on `app.lutin.org/familyboard/…` for Google Console today; moving the canonical copy to `lutin.org` GitHub Pages is still pending push access to that repo.
 
 ## 4. Idea starters
 
