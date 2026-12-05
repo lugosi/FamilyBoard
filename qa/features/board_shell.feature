@@ -62,6 +62,6 @@ Feature: Board shell and access gate
     When I open "/familyboard/terms"
     Then I am not redirected to "/unlock"
     And I see the heading "FamilyBoard Terms of Service"
-    When I open "/google326062b3431ae315.html"
+    When I open "/google58e5344c7c1b7fdc.html"
     Then I am not redirected to "/unlock"
-    And the response body is exactly "google-site-verification: google326062b3431ae315.html"
+    And the response body is exactly "google-site-verification: google58e5344c7c1b7fdc.html"

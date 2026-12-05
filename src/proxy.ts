@@ -35,7 +35,7 @@ function isPublicPath(pathname: string): boolean {
     pathname === "/about" ||
     pathname === "/about/" ||
     // Google Search Console HTML ownership file (exact root path Google asked for).
-    pathname === "/google326062b3431ae315.html" ||
+    pathname === "/google58e5344c7c1b7fdc.html" ||
     pathname === "/favicon.ico" ||
     pathname === "/robots.txt" ||
     pathname === "/sitemap.xml"
