@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { Board } from "@/components/Board";
 import { OnekoCat } from "@/components/OnekoCat";
+import { GearIcon, SettingsPane } from "@/components/SettingsPane";
 import { WikiLlm, type AiViewIntent } from "@/components/WikiLlm";
 import {
   TODOS_WIKI_PATH,
@@ -188,6 +189,7 @@ export function AppShell() {
   const mobilePane = pickedMobilePane ?? storedMobilePane;
 
   const [boardChatOpen, setBoardChatOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [navActionsSlot, setNavActionsSlot] = useState<HTMLElement | null>(null);
   const [aiIntent, setAiIntent] = useState<AiViewIntent | null>(null);
   const [aiState, setAiState] = useState<{
@@ -241,6 +243,11 @@ export function AppShell() {
 
   const openBoardChat = useCallback(() => setBoardChatOpen(true), []);
   const closeBoardChat = useCallback(() => setBoardChatOpen(false), []);
+  const openSettings = useCallback(() => {
+    setBoardChatOpen(false);
+    setSettingsOpen(true);
+  }, []);
+  const closeSettings = useCallback(() => setSettingsOpen(false), []);
 
   // Light initial fetch for the mobile bottom-bar Todos badge.
   useEffect(() => {
@@ -263,21 +270,24 @@ export function AppShell() {
   }, []);
 
   useEffect(() => {
-    if (!boardChatOpen) return;
+    if (!boardChatOpen && !settingsOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setBoardChatOpen(false);
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      if (settingsOpen) {
+        setSettingsOpen(false);
+        return;
       }
+      setBoardChatOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [boardChatOpen]);
+  }, [boardChatOpen, settingsOpen]);
 
-  const showAiPage = tab === "ai";
-  const showAiOverlay = tab === "board" && boardChatOpen;
+  const showAiPage = tab === "ai" && !settingsOpen;
+  const showAiOverlay = tab === "board" && boardChatOpen && !settingsOpen;
   const wikiActive = showAiPage || showAiOverlay;
-  const showBoardAsk = tab === "board";
+  const showBoardAsk = tab === "board" && !settingsOpen;
 
   const activeMobileDest = activeMobileNavDestination({
     tab,
@@ -285,7 +295,9 @@ export function AppShell() {
     aiView: aiState.view,
     wikiShowingTodos: aiState.wikiShowingTodos,
   });
-  const mobileTitle = mobileTopBarTitle(activeMobileDest, aiState.view);
+  const mobileTitle = settingsOpen
+    ? "Settings"
+    : mobileTopBarTitle(activeMobileDest, aiState.view);
 
   return (
     <div className="flex h-dvh max-h-dvh min-h-0 flex-col overflow-hidden bg-slate-950 text-slate-100">
@@ -338,33 +350,60 @@ export function AppShell() {
             <span>Ask</span>
           </button>
         ) : null}
-        <div ref={setNavActionsSlot} className="ml-auto flex items-center" />
+        <div className="ml-auto flex items-center gap-2">
+          {!settingsOpen ? (
+            <div ref={setNavActionsSlot} className="flex items-center" />
+          ) : null}
+          <button
+            type="button"
+            className={`inline-flex h-9 w-9 items-center justify-center rounded-md border ${
+              settingsOpen
+                ? "border-sky-500 bg-sky-600 text-white hover:bg-sky-500"
+                : "border-slate-700 bg-slate-900/80 text-slate-300 hover:border-slate-500 hover:text-white"
+            }`}
+            onClick={() => (settingsOpen ? closeSettings() : openSettings())}
+            aria-pressed={settingsOpen}
+            aria-label={settingsOpen ? "Close settings" : "Open settings"}
+            title="Settings"
+          >
+            <GearIcon className="h-5 w-5" />
+          </button>
+        </div>
       </nav>
 
       <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+        {settingsOpen ? (
+          <div className="absolute inset-0 z-50 h-full min-h-0">
+            <SettingsPane onClose={closeSettings} />
+          </div>
+        ) : null}
         <div
           className={
-            tab === "board"
+            tab === "board" && !settingsOpen
               ? "h-full min-h-0"
               : "pointer-events-none invisible absolute inset-0 h-full min-h-0"
           }
-          aria-hidden={tab !== "board"}
+          aria-hidden={tab !== "board" || settingsOpen}
         >
           <Board
-            navActionsSlot={tab === "board" ? navActionsSlot : null}
+            navActionsSlot={
+              tab === "board" && !settingsOpen ? navActionsSlot : null
+            }
             mobilePane={mobilePane}
           />
         </div>
 
         <div
           className={
-            showAiPage
-              ? "h-full min-h-0"
-              : showAiOverlay
-                ? "absolute inset-0 z-50 flex items-stretch justify-center p-0 sm:items-center sm:p-4"
-                : "pointer-events-none invisible absolute inset-0 h-full min-h-0"
+            settingsOpen
+              ? "pointer-events-none invisible absolute inset-0 h-full min-h-0"
+              : showAiPage
+                ? "h-full min-h-0"
+                : showAiOverlay
+                  ? "absolute inset-0 z-50 flex items-stretch justify-center p-0 sm:items-center sm:p-4"
+                  : "pointer-events-none invisible absolute inset-0 h-full min-h-0"
           }
-          aria-hidden={!wikiActive}
+          aria-hidden={!wikiActive || settingsOpen}
         >
           {showAiOverlay ? (
             <button

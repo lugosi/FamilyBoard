@@ -18,8 +18,9 @@ Feature: Right-column widgets
     And expanding shows every widget in a multi-column scrolling layout
     And the same control collapses back to the board column
 
-  Scenario: Settings widget configures model, night mode, theme, and who's-home IPs
-    Then the "Settings" widget is present (collapsed by default)
+  Scenario: Settings pane configures model, night mode, theme, and who's-home IPs
+    Then the top nav has a Settings gear control
+    And opening Settings shows a full Settings pane (not a board widget)
     And GET "/api/settings" returns settings, geminiModels, and themes
     And GET "/api/presence/devices" returns people from people/members.md with IP or null
     And choosing a theme sets html[data-theme] and persists across reload
@@ -27,7 +28,7 @@ Feature: Right-column widgets
 
   Scenario: Settings Sign out clears unlock session
     Given Google Sign-In and/or BOARD_ACCESS unlock is configured
-    When I open Settings and tap "Sign out"
+    When I open Settings from the top nav gear and tap "Sign out"
     Then POST "/api/auth/signout" clears fb_user and fb_gate cookies for this browser
     And I am sent to "/unlock"
     And household Link Google tokens stay linked

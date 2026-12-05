@@ -1,7 +1,7 @@
 import { readBoardSettings } from "./board-settings-store";
 import { DEFAULT_GEMINI_MODEL, resolveGeminiModelId } from "./board-settings";
 
-/** Gemini 3.5 Flash-Lite by default. Picked in the Settings widget or overridden with GEMINI_MODEL. */
+/** Gemini 3.5 Flash-Lite by default. Picked in Settings or overridden with GEMINI_MODEL. */
 const DEFAULT_MODEL = DEFAULT_GEMINI_MODEL;
 /**
  * Prefer cheap models that still offer Google Search grounding when the key allows them.
@@ -29,12 +29,12 @@ export function isGeminiConfigured(): boolean {
   return Boolean(getGeminiApiKey());
 }
 
-/** Env/default model only; prefer resolveGeminiModel() so the Settings widget choice applies. */
+/** Env/default model only; prefer resolveGeminiModel() so the Settings choice applies. */
 export function getGeminiModel(): string {
   return process.env.GEMINI_MODEL?.trim() || DEFAULT_MODEL;
 }
 
-/** Settings widget choice → GEMINI_MODEL → default. */
+/** Settings choice → GEMINI_MODEL → default. */
 export async function resolveGeminiModel(): Promise<string> {
   return resolveGeminiModelId(
     await readBoardSettings(),

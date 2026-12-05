@@ -24,7 +24,7 @@ You are working on **FamilyBoard**: a Next.js 16 family dashboard (calendar + ri
 | Concern | Pattern |
 |---------|---------|
 | UI | Almost all dashboard UX lives in `src/components/Board.tsx` (AppShell tabs: Board / AI) |
-| Settings widget | `board-settings.ts` (client-safe: model list, themes, normalize) + `board-settings-store.ts` (`DATA_DIR/board-settings.json`) + `GET/PUT /api/settings`; `useBoardSettings` + `BoardSettingsWidget`. Night mode schedule only gates the greyscale (`isNightGreyscaleActive`), not weather-icon night. Themes are `html[data-theme]` slate/sky variable overrides in `globals.css` (root layout reads the theme server-side to avoid a flash) |
+| Settings pane | `board-settings.ts` (client-safe: model list, themes, normalize) + `board-settings-store.ts` (`DATA_DIR/board-settings.json`) + `GET/PUT /api/settings`; `useBoardSettings` + `SettingsPane` (top-nav gear in `AppShell`, not a board widget). Night mode schedule only gates the greyscale (`isNightGreyscaleActive`), not weather-icon night. Themes are `html[data-theme]` slate/sky variable overrides in `globals.css` (root layout reads the theme server-side to avoid a flash) |
 | Widget layout | `board-widget-layout.ts` + `GET/PUT /api/board/widgets` — order + enabled; Arrange on column + expanded view; expand all via divider (desktop) / top control (mobile) over calendar |
 | Logic | `src/lib/<integration>.ts` |
 | HTTP | Thin `src/app/api/**/route.ts` |
@@ -57,7 +57,7 @@ Design: slate-dark, dense home-display type, tabular nums. Widgets are interacti
 
 | Feature | Helper | Rule |
 |---------|--------|------|
-| Board greyscale | `isNightGreyscaleActive` / `isNightAt` | Settings widget schedule. Default starts at **max(sunset, 10pm)** and ends **min(sunrise, 7am)**. Sun times from another calendar day are ignored (clock fallback) so a UTC server cannot push night start to tomorrow's sunset. |
+| Board greyscale | `isNightGreyscaleActive` / `isNightAt` | Settings pane schedule. Default starts at **max(sunset, 10pm)** and ends **min(sunrise, 7am)**. Sun times from another calendar day are ignored (clock fallback) so a UTC server cannot push night start to tomorrow's sunset. |
 | Weather icons | `isNightForWeatherIcon` / `isNightForWeatherIconAt` | True **sunset → sunrise** (use `sunByDate` for hourly) |
 
 Never conflate these.
@@ -97,7 +97,7 @@ Read [integrations.md](integrations.md) before touching CatLink, Petlibro, Spoti
 - **Photo readings:** images are vision-read once at upload (`cacheImageReadings`, `src/lib/image-extractions.ts`; pure logic in `image-extraction-format.ts`) and the text is cached in `DATA_DIR/image-extractions.json` for 24h, scoped `board` or `slack:<conversationKey>`. Image bytes are never stored. After the upload turn the bytes are dropped and the reading text stands in; `correct_image_reading` (anyone in the chat) overwrites it and marks it corrected. Photos are for filling records only: the system prompt forbids quoting them, and `sanitizeTurnsForStorage` / Slack history replace the model reply to an image turn with a placeholder.
 - **Write approval:** calendar + wiki mutations are staged (`src/lib/agent-pending-writes.ts`) until the family taps **Approve** / **Deny** in chat (`POST /api/agent/approve`) or uses the same buttons (or `approve`/`deny` text) in Slack. Exception: writes under `.context/<SlackUserId>/` apply immediately (silent Slack continuity). Reads and todos still run immediately.
 - Agent times are local wall-clock in `DEFAULT_TIMEZONE` with no offset; `src/lib/calendar.ts` attaches `timeZone`. Never hand the model UTC. New events default via `resolveDefaultCalendarId` (`GOOGLE_CALENDAR_ID`, else "berkeley", else primary) so they match the board.
-- Gemini tool loops must pass model parts back verbatim (Gemini 4 `thoughtSignature`). Use `generateGeminiContent`, not `generateGeminiText`, for tools. Default model is `gemini-3.5-flash-lite`; resolve it with `resolveGeminiModel()` (Settings widget → `GEMINI_MODEL` → default), never read `GEMINI_MODEL` directly. Hydrogen-only request fields (`prefixMismatchBehavior`) are gated on `gemini-4*` ids.
+- Gemini tool loops must pass model parts back verbatim (Gemini 4 `thoughtSignature`). Use `generateGeminiContent`, not `generateGeminiText`, for tools. Default model is `gemini-3.5-flash-lite`; resolve it with `resolveGeminiModel()` (Settings pane → `GEMINI_MODEL` → default), never read `GEMINI_MODEL` directly. Hydrogen-only request fields (`prefixMismatchBehavior`) are gated on `gemini-4*` ids.
 - Knowledge base: **private GitHub markdown only** (`WIKILM_GITHUB_*`) via `src/lib/wikilm-github.ts`. Never store wiki pages in `DATA_DIR`. Layout + template: `docs/WIKI.md`.
   - Prompt gets an **index** (`buildWikiIndex`, ~20k chars; packs path+title first by folder priority, then summaries/tags; skips `INDEX.md` and `.context/`), never page bodies; the model calls `search_wiki` / `read_wiki_page`. `searchPages` uses whole-token matching and soft path/title tags when front matter is thin.
   - Writes: `edit_wiki_section` (server-side append/replace on the latest version), `create_wiki_page` (template, refuses near-duplicates), `rewrite_wiki_page` (only after `read_wiki_page` in the same request; sha-checked), `move_wiki_page`, `delete_wiki_page`. Every write is a GitHub contents PUT/DELETE with the file `sha` → 409 on conflict.

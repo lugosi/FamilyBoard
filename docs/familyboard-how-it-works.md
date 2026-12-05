@@ -8,7 +8,7 @@ last_reviewed: 2026-12-05
 
 # How FamilyBoard and its assistant work
 
-**Last reviewed: 2026-12-05** (against the code at that date; includes Google Sign-In unlock, Settings Sign out, public FamilyBoard landing / privacy / terms / FamilyBoard cat-and-gear logo for Google branding, locked `/` → `/familyboard`, and ungated Google Search Console HTML verification at `/google58e5344c7c1b7fdc.html`). Source of truth is `docs/familyboard-how-it-works.md` in the FamilyBoard repo; the wiki copy at `familyboard/how-it-works.md` is published from it, so edit the repo file, not the wiki page.
+**Last reviewed: 2026-12-05** (against the code at that date; includes Google Sign-In unlock, Settings as a top-nav full pane (not a widget), public FamilyBoard landing / privacy / terms / FamilyBoard cat-and-gear logo for Google branding, locked `/` → `/familyboard`, and ungated Google Search Console HTML verification at `/google58e5344c7c1b7fdc.html`). Source of truth is `docs/familyboard-how-it-works.md` in the FamilyBoard repo; the wiki copy at `familyboard/how-it-works.md` is published from it, so edit the repo file, not the wiki page.
 
 Written so Caroline can skim it and brainstorm what to build next. Snapshot of the code as of early December 2026. If something here disagrees with the app, the app wins.
 
@@ -38,9 +38,7 @@ An optional unlock gate can protect it if it is reachable from the internet (PWA
 | **Spotify** | Now playing, devices, play/pause/skip/volume, and a built-in web player. Needs Spotify Premium. |
 | **Catlink** | Litter box: Clean, Refill, Change bag, Reset; cat weight, pee and poop counts today; red blinking alert when the waste bin is full. |
 | **Petlibro** | Cat feeder and water fountain: portions eaten, water drunk, food and water level. Feeds long-term diet history. |
-| **Settings** | Pick the AI model, colour theme, night mode (on/off, plus when greyscale starts and ends), optionally stick the clock and calendar to Pacific when browsing away from home, map phone IPs for Who's home from wiki `people/members.md`, install the app on your phone, and **Sign out** of the board unlock session (back to `/unlock`). Reorder or hide widgets from Arrange. |
-
-Widgets can be collapsed, reordered, hidden, or expanded to full size.
+Widgets can be collapsed, reordered, hidden, or expanded to full size. **Settings** is not a widget: open it from the **gear** in the top nav (full pane). There you pick the AI model, colour theme, night mode (on/off, plus when greyscale starts and ends), optionally stick the clock and calendar to Pacific when browsing away from home, map phone IPs for Who's home from wiki `people/members.md`, install the app on your phone, and **Sign out** of the board unlock session (back to `/unlock`). Reorder or hide widgets with **Arrange** on the Home column.
 
 ### Other places
 
@@ -59,7 +57,7 @@ Same brain, same tools, same wiki in both places.
 
 ### The model
 
-Google **Gemini**, via an API key. Default is the cheapest, **Gemini 3.5 Flash-Lite**. The Settings widget can switch to 3.6 Flash, 3.8 Flash, Gemini 4 Hydrogen (most capable, most expensive) or the legacy 2.5 Flash. The Settings choice beats the environment variable, which beats the default. The assistant works by "function calling": the model decides which tool to call, the server runs it, and the result goes back to the model, repeating until it can answer.
+Google **Gemini**, via an API key. Default is the cheapest, **Gemini 3.5 Flash-Lite**. Settings (top-nav gear) can switch to 3.6 Flash, 3.8 Flash, Gemini 4 Hydrogen (most capable, most expensive) or the legacy 2.5 Flash. The Settings choice beats the environment variable, which beats the default. The assistant works by "function calling": the model decides which tool to call, the server runs it, and the result goes back to the model, repeating until it can answer.
 
 Built-in rules: only state facts from tool results, attached files or wiki pages it actually read; say "I couldn't find it" instead of guessing; the latest message is the task, and earlier messages are only background. A soft acknowledgment like “Cool” or “Thanks” stays on the last subject with a brief reply — the server blocks tools for that turn and does not inject personal open-loops, so an older calendar item cannot jump back in. The same Cool/Thanks also records a short personal “worked well” gist for **future** turns (below). Asking “what do you know about me” (or similar profile / personal-context summaries) gets durable personal facts only: the server strips open-loops from that turn’s personal index, blocks calendar lookups and open-loops reads, and the prompt forbids brunch-style leftovers or “if you meant the screenshot” hedges. Open loops still surface when someone asks about tasks, plans, or what’s coming up. The server rejects a wiki write that is about a different topic than the latest message. For a vague follow-up like “update wiki” or “save that”, it checks the write against the recent conversation instead. If a wiki write is blocked or fails, the reply ends with a plain “Not saved” note.
 
