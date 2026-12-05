@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  memo,
   useCallback,
   useEffect,
   useRef,
@@ -457,7 +458,7 @@ export type AiViewIntent = {
   nonce: number;
 };
 
-export function WikiLlm({
+export const WikiLlm = memo(function WikiLlm({
   active = true,
   variant = "page",
   onClose,
@@ -1295,6 +1296,9 @@ export function WikiLlm({
       else await startNewSession();
     }
   }
+
+  // Parked on Board (no Ask overlay): keep chat/session state, skip reconciling the AI DOM.
+  if (!active) return null;
 
   return (
     <div className="relative flex h-full min-h-0 flex-col overflow-hidden bg-slate-950 font-sans text-[15px] leading-relaxed text-slate-50 sm:text-base">
@@ -2718,4 +2722,4 @@ export function WikiLlm({
       </div>
     </div>
   );
-}
+});
