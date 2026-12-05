@@ -17,6 +17,7 @@ import {
   stravaTrainingSkillPresentInWiki,
 } from "@/lib/wiki-skill-seeds";
 import { presenceConfigured } from "@/lib/presence";
+import { canPersistSharedChatSessions } from "@/lib/board-wall-google";
 import {
   isGoogleSignInConfigured,
   parseGoogleAllowlist,
@@ -106,6 +107,13 @@ export async function GET(request: NextRequest) {
           picture: signInSession.picture ?? null,
         }
       : null,
+    /**
+     * Shared multi-session chat history (wall / unlocked). Personal Sign-In
+     * users get false and rely on `.context` instead.
+     */
+    chatSessionsEnabled: canPersistSharedChatSessions(
+      signInSession?.email ?? null,
+    ),
     spotifyLinked: Boolean(spotify?.refresh_token),
     spotifyConfigured: Boolean(
       process.env.SPOTIFY_CLIENT_ID && process.env.SPOTIFY_CLIENT_SECRET,

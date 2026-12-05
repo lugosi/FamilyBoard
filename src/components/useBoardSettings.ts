@@ -19,6 +19,8 @@ export type BoardSettingsSnapshot = {
     label: string;
     swatch: { surface: string; accent: string };
   }[];
+  /** shared = wall/unlocked household; personal = this Google Sign-In user. */
+  settingsScope?: "shared" | "personal";
 };
 
 const REFRESH_MS = 60_000;

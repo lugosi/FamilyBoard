@@ -97,6 +97,9 @@ type Status = {
   stravaCallbackDomain?: string;
   stravaTrainingSkillInWiki?: boolean;
   shoppingListsSkillInWiki?: boolean;
+  /** Wall / unlocked board keeps multi-session history; personal Sign-In does not. */
+  chatSessionsEnabled?: boolean;
+  signedInGoogle?: { email: string; name: string; picture?: string | null } | null;
   dailyBrief?: {
     enabled: boolean;
     webAgent: boolean;
@@ -662,8 +665,12 @@ export function WikiLlm({
     [rememberSessionId],
   );
 
+  const chatSessionsEnabled = Boolean(status?.chatSessionsEnabled);
+
   const persistSession = useCallback(
     async (turns: ChatTurn[]) => {
+      // Wait until auth/status says sessions are allowed (wall / unlocked).
+      if (!status || status.chatSessionsEnabled === false) return;
       const stored = turns as StoredChatTurn[];
       let id = sessionIdRef.current;
       try {
@@ -699,7 +706,7 @@ export function WikiLlm({
         /* persistence is best-effort */
       }
     },
-    [rememberSessionId],
+    [rememberSessionId, status],
   );
 
   // Clear the sticky approval banner when TTL elapses without Approve/Deny.
@@ -742,6 +749,11 @@ export function WikiLlm({
     setPending([]);
     setInput("");
     setSessionsOpen(false);
+    if (!status || status.chatSessionsEnabled === false) {
+      rememberSessionId(null);
+      setSessions([]);
+      return;
+    }
     try {
       const res = await fetch("/api/agent/sessions", {
         method: "POST",
@@ -760,7 +772,7 @@ export function WikiLlm({
       /* fall through */
     }
     rememberSessionId(null);
-  }, [rememberSessionId]);
+  }, [rememberSessionId, status]);
 
   const refreshMonitors = useCallback(async (signalArg?: AbortSignal) => {
     try {
@@ -844,7 +856,15 @@ export function WikiLlm({
   }, [active, refresh]);
 
   useEffect(() => {
-    if (!active || sessionsLoadedRef.current) return;
+    if (!active || !status) return;
+    if (status.chatSessionsEnabled === false) {
+      sessionsLoadedRef.current = true;
+      setSessions([]);
+      rememberSessionId(null);
+      setSessionsOpen(false);
+      return;
+    }
+    if (sessionsLoadedRef.current) return;
     sessionsLoadedRef.current = true;
     const ac = new AbortController();
     void (async () => {
@@ -867,7 +887,7 @@ export function WikiLlm({
       }
     })();
     return () => ac.abort();
-  }, [active, loadSession, refreshSessionList]);
+  }, [active, loadSession, refreshSessionList, rememberSessionId, status]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ block: "end" });
@@ -1284,59 +1304,68 @@ export function WikiLlm({
         <div className="relative ml-auto flex min-w-0 items-center gap-1.5">
           {view === "chat" ? (
             <>
-              {/* Compact session menu — always on overlay; mobile fallback on AI tab. */}
-              <button
-                type="button"
-                className={`max-w-[10.5rem] truncate rounded-md border border-slate-700 px-2.5 py-1.5 text-sm text-slate-200 hover:border-slate-500 hover:bg-slate-900 sm:max-w-[18rem] md:px-3 md:py-2 md:text-lg ${
-                  isOverlay ? "" : "md:hidden"
-                }`}
-                onClick={() => setSessionsOpen((o) => !o)}
-                aria-expanded={sessionsOpen}
-                aria-haspopup="listbox"
-                title={activeSessionTitle}
-              >
-                {activeSessionTitle}
-              </button>
-              {sessionsOpen ? (
-                <div className="absolute right-0 top-full z-20 mt-1 flex w-[min(100vw-2rem,24rem)] flex-col overflow-hidden rounded-md border border-slate-700 bg-slate-950 shadow-xl">
+              {/* Session picker only for wall / unlocked shared board. */}
+              {chatSessionsEnabled ? (
+                <>
                   <button
                     type="button"
-                    className="block w-full border-b border-slate-800 px-3.5 py-3 text-left text-base font-medium text-sky-200 hover:bg-slate-900 md:text-lg"
-                    onClick={() => void startNewSession()}
+                    className={`max-w-[10.5rem] truncate rounded-md border border-slate-700 px-2.5 py-1.5 text-sm text-slate-200 hover:border-slate-500 hover:bg-slate-900 sm:max-w-[18rem] md:px-3 md:py-2 md:text-lg ${
+                      isOverlay ? "" : "md:hidden"
+                    }`}
+                    onClick={() => setSessionsOpen((o) => !o)}
+                    aria-expanded={sessionsOpen}
+                    aria-haspopup="listbox"
+                    title={activeSessionTitle}
                   >
-                    + New chat
+                    {activeSessionTitle}
                   </button>
-                  <ChatSessionList
-                    className="max-h-72"
-                    sessions={sessions}
-                    sessionId={sessionId}
-                    onSelect={(id) => {
-                      setSessionsOpen(false);
-                      selectView("chat");
-                      void loadSession(id);
-                    }}
-                    onDelete={(id) => void deleteSession(id)}
-                  />
-                  {!isOverlay ? (
-                    <button
-                      type="button"
-                      className="block w-full border-t border-slate-800 px-3.5 py-3 text-left text-base font-medium text-slate-200 hover:bg-slate-900 md:text-lg"
-                      onClick={() => {
-                        setSessionsOpen(false);
-                        selectView("tools");
-                      }}
-                    >
-                      Tools
-                      {unprocessed > 0 ? ` · ${unprocessed}` : ""}
-                    </button>
+                  {sessionsOpen ? (
+                    <div className="absolute right-0 top-full z-20 mt-1 flex w-[min(100vw-2rem,24rem)] flex-col overflow-hidden rounded-md border border-slate-700 bg-slate-950 shadow-xl">
+                      <button
+                        type="button"
+                        className="block w-full border-b border-slate-800 px-3.5 py-3 text-left text-base font-medium text-sky-200 hover:bg-slate-900 md:text-lg"
+                        onClick={() => void startNewSession()}
+                      >
+                        + New chat
+                      </button>
+                      <ChatSessionList
+                        className="max-h-72"
+                        sessions={sessions}
+                        sessionId={sessionId}
+                        onSelect={(id) => {
+                          setSessionsOpen(false);
+                          selectView("chat");
+                          void loadSession(id);
+                        }}
+                        onDelete={(id) => void deleteSession(id)}
+                      />
+                      {!isOverlay ? (
+                        <button
+                          type="button"
+                          className="block w-full border-t border-slate-800 px-3.5 py-3 text-left text-base font-medium text-slate-200 hover:bg-slate-900 md:text-lg"
+                          onClick={() => {
+                            setSessionsOpen(false);
+                            selectView("tools");
+                          }}
+                        >
+                          Tools
+                          {unprocessed > 0 ? ` · ${unprocessed}` : ""}
+                        </button>
+                      ) : null}
+                    </div>
                   ) : null}
-                </div>
+                </>
               ) : null}
               <button
                 type="button"
                 className="rounded-md px-2.5 py-1.5 text-sm text-slate-400 hover:bg-slate-900 hover:text-slate-200 disabled:opacity-50 md:px-3 md:py-2 md:text-lg"
                 disabled={busy === "chat"}
                 onClick={() => void startNewSession()}
+                title={
+                  chatSessionsEnabled
+                    ? "Start a new saved chat"
+                    : "Clear this chat (personal memory lives in .context)"
+                }
               >
                 New
               </button>
@@ -1409,7 +1438,7 @@ export function WikiLlm({
       ) : null}
 
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        {!isOverlay && (view === "chat" || view === "tools") ? (
+        {!isOverlay && chatSessionsEnabled && (view === "chat" || view === "tools") ? (
           <aside
             className="board-scrollbar hidden w-72 shrink-0 flex-col border-r border-slate-800/80 bg-slate-950/80 md:flex lg:w-80"
             aria-label="Chat sessions"
