@@ -6,6 +6,7 @@ import type {
   BoardThemeId,
 } from "@/lib/board-settings";
 import { themeMetaColor } from "@/lib/mobile-nav";
+import { useDocumentVisible } from "@/components/useDocumentVisible";
 
 export type BoardSettingsSnapshot = {
   settings: BoardSettings;
@@ -27,6 +28,8 @@ const REFRESH_MS = 60_000;
 
 export function useBoardSettings(opts?: { enabled?: boolean }) {
   const enabled = opts?.enabled ?? true;
+  const documentVisible = useDocumentVisible();
+  const pollsActive = enabled && documentVisible;
   const [snapshot, setSnapshot] = useState<BoardSettingsSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -43,7 +46,7 @@ export function useBoardSettings(opts?: { enabled?: boolean }) {
   }, []);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!pollsActive) return;
     const ac = new AbortController();
     const first = window.setTimeout(() => void refresh(ac.signal), 0);
     const id = window.setInterval(() => void refresh(ac.signal), REFRESH_MS);
@@ -52,7 +55,7 @@ export function useBoardSettings(opts?: { enabled?: boolean }) {
       window.clearTimeout(first);
       window.clearInterval(id);
     };
-  }, [enabled, refresh]);
+  }, [pollsActive, refresh]);
 
   const theme = snapshot?.settings.theme;
   useEffect(() => {

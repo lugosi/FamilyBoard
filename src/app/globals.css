@@ -254,12 +254,13 @@ html[data-theme="github"] {
   }
 }
 
+/* Slightly slower blinks — continuous shadow/opacity animation is expensive on Pi4 GPUs. */
 .catlink-alert-light {
-  animation: catlink-alert-blink 1s ease-in-out infinite;
+  animation: catlink-alert-blink 1.8s ease-in-out infinite;
 }
 
 .catlink-alert-ring {
-  animation: catlink-alert-ring 1.2s ease-in-out infinite;
+  animation: catlink-alert-ring 2s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
