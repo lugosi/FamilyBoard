@@ -117,7 +117,7 @@ export function PresenceSettingsSection() {
         <div className="min-w-0">
           <p className={FIELD_LABEL}>Who&apos;s home</p>
           <p className="text-xs text-slate-400 sm:text-sm">
-            Members come from wiki{" "}
+            Household-shared map (not per Sign-In user). Members come from wiki{" "}
             <code className="text-slate-300">{membersPath}</code>. Assign each a
             reserved phone IP (blank = None). Turn off Private Wi‑Fi Address on
             the home SSID.

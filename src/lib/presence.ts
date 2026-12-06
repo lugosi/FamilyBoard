@@ -1,10 +1,13 @@
 import {
   applyPresenceReport,
   DEFAULT_AWAY_AFTER_MS,
+  devicesForPresenceStore,
   emptyPresenceSnapshot,
   formatPresenceSummary,
   mergePresencePeople,
   normalizePresenceDevicesPut,
+  presenceDevicesNeedRewrite,
+  preserveUnmappedPresenceDevices,
   type PresenceDeviceMapping,
   type PresenceReportSighting,
   type PresenceSnapshot,
@@ -64,6 +67,21 @@ export async function listWikiPresencePeople(): Promise<{
   }
 }
 
+/**
+ * Rewrite legacy people/* / local/* keys onto current members/* paths when we
+ * can alias them, without dropping unmatched IPs still on disk.
+ */
+async function migratePresenceDeviceKeysIfNeeded(
+  wikiPeople: { path: string; name: string }[],
+  stored: Awaited<ReturnType<typeof readStoredPresenceDevices>>,
+  merged: PresenceDeviceMapping[],
+): Promise<void> {
+  if (!wikiPeople.length && !stored.devices.length) return;
+  const nextDevices = devicesForPresenceStore(merged, stored.devices);
+  if (!presenceDevicesNeedRewrite(stored.devices, nextDevices)) return;
+  await writeStoredPresenceDevices(nextDevices, stored.awayAfterMs);
+}
+
 export async function getPresenceDeviceMappings(): Promise<{
   people: PresenceDeviceMapping[];
   wikiConfigured: boolean;
@@ -76,8 +94,12 @@ export async function getPresenceDeviceMappings(): Promise<{
     listWikiPresencePeople(),
     readStoredPresenceDevices(),
   ]);
+  const people = mergePresencePeople(wiki.people, stored.devices);
+  // One-shot (and idempotent) migrate so Settings shows IPs again after the
+  // members.md path change, and so a later Save cannot wipe legacy keys.
+  await migratePresenceDeviceKeysIfNeeded(wiki.people, stored, people);
   return {
-    people: mergePresencePeople(wiki.people, stored.devices),
+    people,
     wikiConfigured,
     membersPageFound: wiki.membersPageFound,
     membersPath: PRESENCE_MEMBERS_WIKI_PATH,
@@ -108,7 +130,20 @@ export async function savePresenceDeviceMappings(
       status: 400,
     };
   }
-  await writeStoredPresenceDevices(normalized.devices, awayAfterMs);
+  const prev = await readStoredPresenceDevices();
+  // Settings PUT is the current members roster (including cleared/null IPs).
+  // Keep leftover legacy rows that still have an IP and did not alias onto a
+  // submitted member — so a later rematch can recover them.
+  const putAsMappings: PresenceDeviceMapping[] = normalized.devices.map((d) => ({
+    personPath: d.personPath,
+    name: d.name ?? d.personPath,
+    ip: d.ip,
+  }));
+  const leftovers = preserveUnmappedPresenceDevices(putAsMappings, prev.devices);
+  await writeStoredPresenceDevices(
+    [...normalized.devices, ...leftovers],
+    awayAfterMs,
+  );
   const next = await getPresenceDeviceMappings();
   // Recompute snapshot names/membership without wiping lastSeen.
   await refreshPresenceMembership();

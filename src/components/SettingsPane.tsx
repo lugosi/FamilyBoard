@@ -221,229 +221,253 @@ export function SettingsPane({ onClose }: { onClose: () => void }) {
             </p>
           ) : (
             <>
-              <p className="text-sm leading-relaxed text-slate-400">
-                {snapshot.settingsScope === "personal"
-                  ? "Theme, night mode, and widget layout save for your Google account. Gemini model and Who’s home (person ↔ IP) stay household-shared."
-                  : "These are household settings for the shared wall board. Signed-in personal accounts keep their own theme, night mode, and widget layout."}
-              </p>
-              <section className="space-y-1.5">
-                <label className={FIELD_LABEL} htmlFor="board-gemini-model">
-                  Gemini model
-                </label>
-                <select
-                  id="board-gemini-model"
-                  className="w-full rounded-md border border-slate-700 bg-slate-950/70 px-3 py-2.5 text-base text-slate-100 sm:text-lg"
-                  value={settings.geminiModel ?? ""}
-                  onChange={(e) =>
-                    onChange({
-                      geminiModel: (e.target.value ||
-                        null) as BoardSettings["geminiModel"],
-                    })
-                  }
-                >
-                  <option value="">
-                    Auto
-                    {snapshot.envGeminiModel
-                      ? ` (${snapshot.envGeminiModel} from server env)`
-                      : ` (${defaultLabel ?? snapshot.defaultGeminiModel})`}
-                  </option>
-                  {snapshot.geminiModels.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.label} — {m.note}
-                    </option>
-                  ))}
-                </select>
-                <p className="text-xs text-slate-400 sm:text-sm">
-                  Using{" "}
-                  <code className="rounded bg-slate-800 px-1 py-0.5 text-slate-200">
-                    {snapshot.effectiveGeminiModel}
-                  </code>{" "}
-                  for WikiLLM, Slack, and briefs.
-                  {snapshot.geminiConfigured
-                    ? ""
-                    : " Set GEMINI_API_KEY to enable it."}
-                </p>
-              </section>
-
-              {displayTz.showPacificToggle ? (
-                <section className="flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className={FIELD_LABEL} id="board-pacific-tz-label">
-                      Show Pacific time
-                    </p>
-                    <p className="text-xs text-slate-400 sm:text-sm">
-                      {displayTz.preferFamily
-                        ? `Clock and calendar use Pacific (${displayTimeZoneLabel}) for family planning.`
-                        : `Using this device’s zone (${displayTimeZoneLabel}). Turn on to match home (Pacific).`}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={displayTz.preferFamily}
-                    aria-labelledby="board-pacific-tz-label"
-                    className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${
-                      displayTz.preferFamily ? "bg-sky-500" : "bg-slate-700"
-                    }`}
-                    onClick={() =>
-                      displayTz.setPreferFamily(!displayTz.preferFamily)
-                    }
-                  >
-                    <span
-                      className={`absolute top-0.5 left-0.5 h-6 w-6 rounded-full bg-white shadow transition-transform ${
-                        displayTz.preferFamily
-                          ? "translate-x-5"
-                          : "translate-x-0"
-                      }`}
-                    />
-                  </button>
-                </section>
-              ) : null}
-
-              <section className="space-y-3">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className={FIELD_LABEL} id="board-night-mode-label">
-                      Night mode
-                    </p>
-                    <p className="text-xs text-slate-400 sm:text-sm">
-                      {nightStatus}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={settings.nightMode}
-                    aria-labelledby="board-night-mode-label"
-                    className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${
-                      settings.nightMode ? "bg-sky-500" : "bg-slate-700"
-                    }`}
-                    onClick={() => onChange({ nightMode: !settings.nightMode })}
-                  >
-                    <span
-                      className={`absolute top-0.5 left-0.5 h-6 w-6 rounded-full bg-white shadow transition-transform ${
-                        settings.nightMode ? "translate-x-5" : "translate-x-0"
-                      }`}
-                    />
-                  </button>
+              <section className="space-y-5">
+                <div className="space-y-1">
+                  <h2 className="text-base font-semibold tracking-tight text-white sm:text-lg">
+                    {snapshot.settingsScope === "personal"
+                      ? "Your settings"
+                      : "Wall display settings"}
+                  </h2>
+                  <p className="text-sm leading-relaxed text-slate-400">
+                    {snapshot.settingsScope === "personal"
+                      ? unlockSession?.signedInGoogle?.email
+                        ? `Theme, night mode, and widget layout save for ${unlockSession.signedInGoogle.email}. Other people keep their own.`
+                        : "Theme, night mode, and widget layout save for your Google account. Other people keep their own."
+                      : "These are the shared wall board defaults (theme, night mode, widget layout). Personal Sign-In accounts keep their own copies."}
+                  </p>
                 </div>
-                {settings.nightMode ? (
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="space-y-1.5">
-                      <label
-                        className={FIELD_LABEL}
-                        htmlFor="board-night-start-rule"
-                      >
-                        Starts
-                      </label>
-                      <select
-                        id="board-night-start-rule"
-                        className="w-full rounded-md border border-slate-700 bg-slate-950/70 px-2 py-2 text-base text-slate-100"
-                        value={settings.nightStartRule}
-                        onChange={(e) =>
-                          onChange({
-                            nightStartRule: e.target.value as NightStartRule,
-                          })
-                        }
-                      >
-                        <option value="later">Sunset or later</option>
-                        <option value="sun">At sunset</option>
-                        <option value="clock">At a set time</option>
-                      </select>
-                      {settings.nightStartRule === "sun" ? null : (
-                        <input
-                          type="time"
-                          aria-label="Night mode start time"
-                          className="w-full rounded-md border border-slate-700 bg-slate-950/70 px-2 py-2 text-base text-slate-100"
-                          value={settings.nightStartTime}
-                          onChange={(e) =>
-                            onChange({ nightStartTime: e.target.value })
-                          }
-                        />
-                      )}
-                    </div>
-                    <div className="space-y-1.5">
-                      <label
-                        className={FIELD_LABEL}
-                        htmlFor="board-night-end-rule"
-                      >
-                        Ends
-                      </label>
-                      <select
-                        id="board-night-end-rule"
-                        className="w-full rounded-md border border-slate-700 bg-slate-950/70 px-2 py-2 text-base text-slate-100"
-                        value={settings.nightEndRule}
-                        onChange={(e) =>
-                          onChange({
-                            nightEndRule: e.target.value as NightEndRule,
-                          })
-                        }
-                      >
-                        <option value="earlier">Sunrise or earlier</option>
-                        <option value="sun">At sunrise</option>
-                        <option value="clock">At a set time</option>
-                      </select>
-                      {settings.nightEndRule === "sun" ? null : (
-                        <input
-                          type="time"
-                          aria-label="Night mode end time"
-                          className="w-full rounded-md border border-slate-700 bg-slate-950/70 px-2 py-2 text-base text-slate-100"
-                          value={settings.nightEndTime}
-                          onChange={(e) =>
-                            onChange({ nightEndTime: e.target.value })
-                          }
-                        />
-                      )}
-                    </div>
-                  </div>
-                ) : null}
-              </section>
 
-              <section className="space-y-1.5">
-                <p className={FIELD_LABEL}>Color theme</p>
-                <div
-                  className="grid grid-cols-3 gap-2"
-                  role="radiogroup"
-                  aria-label="Color theme"
-                >
-                  {snapshot.themes.map((t) => {
-                    const active = settings.theme === t.id;
-                    return (
-                      <button
-                        key={t.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={active}
-                        className={`flex flex-col items-center gap-1.5 rounded-lg border px-2 py-2 text-sm ${
-                          active
-                            ? "border-sky-500 text-white"
-                            : "border-slate-700 text-slate-300 hover:border-slate-500"
+                {displayTz.showPacificToggle ? (
+                  <section className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className={FIELD_LABEL} id="board-pacific-tz-label">
+                        Show Pacific time
+                      </p>
+                      <p className="text-xs text-slate-400 sm:text-sm">
+                        {displayTz.preferFamily
+                          ? `Clock and calendar use Pacific (${displayTimeZoneLabel}) for family planning.`
+                          : `Using this device’s zone (${displayTimeZoneLabel}). Turn on to match home (Pacific).`}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={displayTz.preferFamily}
+                      aria-labelledby="board-pacific-tz-label"
+                      className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${
+                        displayTz.preferFamily ? "bg-sky-500" : "bg-slate-700"
+                      }`}
+                      onClick={() =>
+                        displayTz.setPreferFamily(!displayTz.preferFamily)
+                      }
+                    >
+                      <span
+                        className={`absolute top-0.5 left-0.5 h-6 w-6 rounded-full bg-white shadow transition-transform ${
+                          displayTz.preferFamily
+                            ? "translate-x-5"
+                            : "translate-x-0"
                         }`}
-                        onClick={() =>
-                          onChange({ theme: t.id as BoardThemeId })
-                        }
-                      >
-                        <span
-                          aria-hidden
-                          className="flex h-8 w-full overflow-hidden rounded-md border border-white/10"
+                      />
+                    </button>
+                  </section>
+                ) : null}
+
+                <section className="space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className={FIELD_LABEL} id="board-night-mode-label">
+                        Night mode
+                      </p>
+                      <p className="text-xs text-slate-400 sm:text-sm">
+                        {nightStatus}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={settings.nightMode}
+                      aria-labelledby="board-night-mode-label"
+                      className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${
+                        settings.nightMode ? "bg-sky-500" : "bg-slate-700"
+                      }`}
+                      onClick={() => onChange({ nightMode: !settings.nightMode })}
+                    >
+                      <span
+                        className={`absolute top-0.5 left-0.5 h-6 w-6 rounded-full bg-white shadow transition-transform ${
+                          settings.nightMode ? "translate-x-5" : "translate-x-0"
+                        }`}
+                      />
+                    </button>
+                  </div>
+                  {settings.nightMode ? (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="space-y-1.5">
+                        <label
+                          className={FIELD_LABEL}
+                          htmlFor="board-night-start-rule"
+                        >
+                          Starts
+                        </label>
+                        <select
+                          id="board-night-start-rule"
+                          className="w-full rounded-md border border-slate-700 bg-slate-950/70 px-2 py-2 text-base text-slate-100"
+                          value={settings.nightStartRule}
+                          onChange={(e) =>
+                            onChange({
+                              nightStartRule: e.target.value as NightStartRule,
+                            })
+                          }
+                        >
+                          <option value="later">Sunset or later</option>
+                          <option value="sun">At sunset</option>
+                          <option value="clock">At a set time</option>
+                        </select>
+                        {settings.nightStartRule === "sun" ? null : (
+                          <input
+                            type="time"
+                            aria-label="Night mode start time"
+                            className="w-full rounded-md border border-slate-700 bg-slate-950/70 px-2 py-2 text-base text-slate-100"
+                            value={settings.nightStartTime}
+                            onChange={(e) =>
+                              onChange({ nightStartTime: e.target.value })
+                            }
+                          />
+                        )}
+                      </div>
+                      <div className="space-y-1.5">
+                        <label
+                          className={FIELD_LABEL}
+                          htmlFor="board-night-end-rule"
+                        >
+                          Ends
+                        </label>
+                        <select
+                          id="board-night-end-rule"
+                          className="w-full rounded-md border border-slate-700 bg-slate-950/70 px-2 py-2 text-base text-slate-100"
+                          value={settings.nightEndRule}
+                          onChange={(e) =>
+                            onChange({
+                              nightEndRule: e.target.value as NightEndRule,
+                            })
+                          }
+                        >
+                          <option value="earlier">Sunrise or earlier</option>
+                          <option value="sun">At sunrise</option>
+                          <option value="clock">At a set time</option>
+                        </select>
+                        {settings.nightEndRule === "sun" ? null : (
+                          <input
+                            type="time"
+                            aria-label="Night mode end time"
+                            className="w-full rounded-md border border-slate-700 bg-slate-950/70 px-2 py-2 text-base text-slate-100"
+                            value={settings.nightEndTime}
+                            onChange={(e) =>
+                              onChange({ nightEndTime: e.target.value })
+                            }
+                          />
+                        )}
+                      </div>
+                    </div>
+                  ) : null}
+                </section>
+
+                <section className="space-y-1.5">
+                  <p className={FIELD_LABEL}>Color theme</p>
+                  <div
+                    className="grid grid-cols-3 gap-2"
+                    role="radiogroup"
+                    aria-label="Color theme"
+                  >
+                    {snapshot.themes.map((t) => {
+                      const active = settings.theme === t.id;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          className={`flex flex-col items-center gap-1.5 rounded-lg border px-2 py-2 text-sm ${
+                            active
+                              ? "border-sky-500 text-white"
+                              : "border-slate-700 text-slate-300 hover:border-slate-500"
+                          }`}
+                          onClick={() =>
+                            onChange({ theme: t.id as BoardThemeId })
+                          }
                         >
                           <span
-                            className="h-full flex-[3]"
-                            style={{ backgroundColor: t.swatch.surface }}
-                          />
-                          <span
-                            className="h-full flex-1"
-                            style={{ backgroundColor: t.swatch.accent }}
-                          />
-                        </span>
-                        {t.label}
-                      </button>
-                    );
-                  })}
-                </div>
+                            aria-hidden
+                            className="flex h-8 w-full overflow-hidden rounded-md border border-white/10"
+                          >
+                            <span
+                              className="h-full flex-[3]"
+                              style={{ backgroundColor: t.swatch.surface }}
+                            />
+                            <span
+                              className="h-full flex-1"
+                              style={{ backgroundColor: t.swatch.accent }}
+                            />
+                          </span>
+                          {t.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
               </section>
 
-              <PresenceSettingsSection />
+              <section className="space-y-5 border-t border-slate-800 pt-8">
+                <div className="space-y-1">
+                  <h2 className="text-base font-semibold tracking-tight text-white sm:text-lg">
+                    Household settings
+                  </h2>
+                  <p className="text-sm leading-relaxed text-slate-400">
+                    Shared for everyone on this board. Not keyed to whoever opens
+                    Settings — Gemini and Who’s home stay on the household files.
+                  </p>
+                </div>
+
+                <section className="space-y-1.5">
+                  <label className={FIELD_LABEL} htmlFor="board-gemini-model">
+                    Gemini model
+                  </label>
+                  <select
+                    id="board-gemini-model"
+                    className="w-full rounded-md border border-slate-700 bg-slate-950/70 px-3 py-2.5 text-base text-slate-100 sm:text-lg"
+                    value={settings.geminiModel ?? ""}
+                    onChange={(e) =>
+                      onChange({
+                        geminiModel: (e.target.value ||
+                          null) as BoardSettings["geminiModel"],
+                      })
+                    }
+                  >
+                    <option value="">
+                      Auto
+                      {snapshot.envGeminiModel
+                        ? ` (${snapshot.envGeminiModel} from server env)`
+                        : ` (${defaultLabel ?? snapshot.defaultGeminiModel})`}
+                    </option>
+                    {snapshot.geminiModels.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label} — {m.note}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-xs text-slate-400 sm:text-sm">
+                    Using{" "}
+                    <code className="rounded bg-slate-800 px-1 py-0.5 text-slate-200">
+                      {snapshot.effectiveGeminiModel}
+                    </code>{" "}
+                    for WikiLLM, Slack, and briefs.
+                    {snapshot.geminiConfigured
+                      ? ""
+                      : " Set GEMINI_API_KEY to enable it."}
+                  </p>
+                </section>
+
+                <PresenceSettingsSection />
+              </section>
 
               <PwaInstallCard compact />
 

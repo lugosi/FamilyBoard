@@ -7,11 +7,14 @@ import {
 } from "./board-prefs-scope";
 import {
   DEFAULT_BOARD_SETTINGS,
+  HOUSEHOLD_BOARD_SETTING_KEYS,
   mergeBoardSettings,
   normalizeBoardSettings,
   type BoardSettings,
 } from "./board-settings";
 import { getDataDir } from "./data-dir";
+
+const HOUSEHOLD_KEY_SET = new Set<string>(HOUSEHOLD_BOARD_SETTING_KEYS);
 
 const SETTINGS_FILE = "board-settings.json";
 const USERS_DIR = "board-settings.users";
@@ -74,8 +77,9 @@ export async function readBoardSettings(
 }
 
 /**
- * Personal viewers may change theme/night; geminiModel always writes shared.
- * Wall / unlocked writes the whole household file.
+ * Personal viewers may change theme/night (their `*.users/` file only).
+ * geminiModel always reads/writes the household `board-settings.json`.
+ * Wall / unlocked writes the shared file (wall defaults + household Gemini).
  */
 export async function updateBoardSettings(
   patch: unknown,
@@ -92,10 +96,11 @@ export async function updateBoardSettings(
 
   const personalPath = settingsPathFor(owner);
   const existing =
-    (await readSettingsFile(personalPath)) ?? { ...shared };
-  const merged = mergeBoardSettings(existing, patch);
+    (await readSettingsFile(personalPath)) ?? {
+      ...shared,
+    };
 
-  // Gemini model is household-wide — never store a personal override.
+  // Split the patch: household keys never live only on the personal file.
   const geminiPatch =
     patch &&
     typeof patch === "object" &&
@@ -110,13 +115,32 @@ export async function updateBoardSettings(
     await writeSettingsFile(path.join(getDataDir(), SETTINGS_FILE), nextShared);
   }
 
+  const personalPatch =
+    patch && typeof patch === "object" && !Array.isArray(patch)
+      ? Object.fromEntries(
+          Object.entries(patch as Record<string, unknown>).filter(
+            ([key]) => !HOUSEHOLD_KEY_SET.has(key),
+          ),
+        )
+      : {};
+  const merged = mergeBoardSettings(
+    { ...existing, geminiModel: nextShared.geminiModel },
+    personalPatch,
+  );
+
   const personalNext: BoardSettings = {
     ...merged,
     geminiModel: nextShared.geminiModel,
   };
+  // Persist personal look only; Gemini always comes from the household file.
   await writeSettingsFile(personalPath, {
-    ...personalNext,
-    // Keep file free of a misleading personal gemini pin; always mirror shared.
+    nightMode: personalNext.nightMode,
+    nightStartRule: personalNext.nightStartRule,
+    nightStartTime: personalNext.nightStartTime,
+    nightEndRule: personalNext.nightEndRule,
+    nightEndTime: personalNext.nightEndTime,
+    theme: personalNext.theme,
+    // Mirror shared Gemini so older readers of the personal file stay coherent.
     geminiModel: nextShared.geminiModel,
   });
   return personalNext;

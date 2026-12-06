@@ -1,10 +1,14 @@
 /**
  * Household vs personal board prefs.
  *
- * - Shared (wall / unlocked): `board-settings.json`, `board-widget-layout.json`
- * - Personal (other Google Sign-In): per-email files under `*.users/`
- * - Presence device↔IP maps stay household-shared (not here)
- * - Gemini model stays household-shared (agent cost / one brain)
+ * Personal (non-wall Google Sign-In) — per email under `*.users/`:
+ *   theme, night mode schedule, widget layout
+ *
+ * Household (always shared files, never keyed only to the signed-in viewer):
+ *   Gemini model → `board-settings.json`
+ *   Who’s-home person↔IP maps → `presence-devices.json` (see presence-store)
+ *   Wall / unlocked theme+night+widgets → `board-settings.json` /
+ *     `board-widget-layout.json` (defaults for the shared wall account)
  */
 
 import { isSharedWallGoogleEmail } from "./board-wall-google";
