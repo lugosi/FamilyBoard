@@ -64,6 +64,7 @@ import type { ThermostatState } from "@/lib/nest-thermostat";
 import { nightWindowFromSettings } from "@/lib/board-settings";
 import { useBoardSettings } from "@/components/useBoardSettings";
 import { useDisplayTimeZone } from "@/components/useDisplayTimeZone";
+import { useDocumentVisible } from "@/components/useDocumentVisible";
 import { useScrollClickGuard } from "@/components/useScrollClickGuard";
 import {
   dateKeyInTimeZone,
@@ -73,6 +74,7 @@ import {
 } from "@/lib/display-timezone";
 import type { ClimateHistorySample } from "@/lib/nest-climate-history";
 import {
+  BOARD_WIDGET_KEYS,
   BOARD_WIDGET_META,
   boardColumnKeys,
   defaultBoardWidgetLayout,
@@ -170,6 +172,37 @@ type SpotifyPlayback = {
   };
   device?: SpotifyDevice;
 };
+
+/** Fields that should re-render Board; progress alone is owned by SpotifyProgressSeek. */
+function spotifyPlaybackBoardKey(p: SpotifyPlayback | null | undefined): string {
+  if (!p) return "";
+  const item = p.item;
+  const device = p.device;
+  return [
+    p.is_playing ? "1" : "0",
+    item?.id ?? "",
+    item?.name ?? "",
+    item?.duration_ms ?? "",
+    device?.id ?? "",
+    device?.name ?? "",
+    device?.volume_percent ?? "",
+    device?.is_active ? "1" : "0",
+  ].join("\u001f");
+}
+
+function shouldApplySpotifyPlayback(
+  prev: SpotifyPlayback | null,
+  next: SpotifyPlayback | null,
+): boolean {
+  if (spotifyPlaybackBoardKey(prev) !== spotifyPlaybackBoardKey(next)) return true;
+  // Re-anchor progress when the seek bar would otherwise drift (~15s).
+  const prevMs = Number(prev?.progress_ms ?? 0);
+  const nextMs = Number(next?.progress_ms ?? 0);
+  return Math.abs(nextMs - prevMs) >= 15_000;
+}
+
+const SPOTIFY_PLAYING_POLL_MS = 6_000;
+const SPOTIFY_IDLE_POLL_MS = 30_000;
 
 type SpotifySearchTrack = {
   id?: string;
@@ -396,7 +429,8 @@ function ClockTimeTitleIcon({ time }: { time: string }) {
 }
 
 /**
- * Owns the 1s clock tick so the rest of Board does not re-render every second.
+ * Owns the clock tick (minute precision — UI shows hour:minute, not seconds)
+ * so the rest of Board does not re-render on a wall-display timer.
  */
 function ClockWidget({
   collapsed,
@@ -412,10 +446,23 @@ function ClockWidget({
   sunsetIso?: string;
 }) {
   const [now, setNow] = useState(() => new Date());
+  const documentVisible = useDocumentVisible();
   useEffect(() => {
-    const id = window.setInterval(() => setNow(new Date()), 1000);
-    return () => window.clearInterval(id);
-  }, []);
+    if (!documentVisible) return;
+    const tick = () => setNow(new Date());
+    tick();
+    // Align to the next minute boundary so the label flips on time.
+    const msToNextMinute = 60_000 - (Date.now() % 60_000) + 50;
+    let intervalId = 0;
+    const timeoutId = window.setTimeout(() => {
+      tick();
+      intervalId = window.setInterval(tick, 60_000);
+    }, msToNextMinute);
+    return () => {
+      window.clearTimeout(timeoutId);
+      if (intervalId) window.clearInterval(intervalId);
+    };
+  }, [documentVisible]);
 
   const clockDate = formatDateInZone(now, displayTimeZone);
   const clockTime = formatTimeInZone(now, displayTimeZone);
@@ -554,6 +601,8 @@ function SpotifyProgressSeekInner({
   const [anchorAtMs, setAnchorAtMs] = useState(() => Date.now());
   const [nowMs, setNowMs] = useState(() => Date.now());
 
+  const documentVisible = useDocumentVisible();
+
   useEffect(() => {
     if (seekDraft !== null) return;
     const now = Date.now();
@@ -565,10 +614,10 @@ function SpotifyProgressSeekInner({
   }, [progressMs, isPlaying, seekDraft]);
 
   useEffect(() => {
-    if (!isPlaying || seekDraft !== null) return;
+    if (!isPlaying || seekDraft !== null || !documentVisible) return;
     const id = window.setInterval(() => setNowMs(Date.now()), 500);
     return () => window.clearInterval(id);
-  }, [isPlaying, seekDraft, anchorAtMs]);
+  }, [isPlaying, seekDraft, anchorAtMs, documentVisible]);
 
   const displayMs = Math.max(
     0,
@@ -1039,6 +1088,9 @@ export const Board = memo(function Board({
 
   const boardSettings = useBoardSettings({ enabled: visible });
   const displayTz = useDisplayTimeZone();
+  const documentVisible = useDocumentVisible();
+  /** Board polls only while this tab/tree is active and the screen is visible. */
+  const pollsActive = visible && documentVisible;
 
   const [rangeKeys, setRangeKeys] = useState<CalendarRangeKeys>(() =>
     defaultCalendarRangeKeys(DEFAULT_HOME_CALENDAR_WEEKS),
@@ -1087,7 +1139,7 @@ export const Board = memo(function Board({
     function onVisible() {
       if (document.visibilityState === "visible") syncCurrentWeekHomeRange();
     }
-    if (!visible) return;
+    if (!pollsActive) return;
     syncCurrentWeekHomeRange();
     const id = window.setInterval(syncCurrentWeekHomeRange, 60_000);
     document.addEventListener("visibilitychange", onVisible);
@@ -1095,7 +1147,7 @@ export const Board = memo(function Board({
       window.clearInterval(id);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [displayTz.displayTimeZone, visible]);
+  }, [displayTz.displayTimeZone, pollsActive]);
 
   useEffect(() => {
     calendarScrollRef.current?.scrollTo({ top: 0 });
@@ -1166,7 +1218,7 @@ export const Board = memo(function Board({
         ),
       );
     }
-    if (!visible) return;
+    if (!pollsActive) return;
     tickNight();
     const nid = window.setInterval(tickNight, 60_000);
     function onVisible() {
@@ -1177,20 +1229,30 @@ export const Board = memo(function Board({
       window.clearInterval(nid);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [nightModeEnabled, nightWindow, sunriseToday, sunsetToday, weather, visible]);
+  }, [nightModeEnabled, nightWindow, sunriseToday, sunsetToday, weather, pollsActive]);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!pollsActive) return;
     const id = window.setInterval(() => setBoardNow(new Date()), 60_000);
     return () => window.clearInterval(id);
-  }, [visible]);
+  }, [pollsActive]);
 
   function toggleWidgetCollapse(key: RightWidgetKey) {
     setCollapsedWidgets((prev) => ({ ...prev, [key]: !prev[key] }));
   }
 
+  const widgetEnabledRef = useRef(widgetLayout.enabled);
+  const fetchBoardRef = useRef<(signal?: AbortSignal) => Promise<void>>(
+    async () => {},
+  );
+  useEffect(() => {
+    widgetEnabledRef.current = widgetLayout.enabled;
+  }, [widgetLayout.enabled]);
+
   async function persistWidgetLayout(next: BoardWidgetLayout) {
+    const prevEnabled = widgetLayout.enabled;
     setWidgetLayout(next);
+    widgetEnabledRef.current = next.enabled;
     try {
       const res = await fetch("/api/board/widgets", {
         method: "PUT",
@@ -1198,11 +1260,18 @@ export const Board = memo(function Board({
         body: JSON.stringify(next),
       });
       if (res.ok) {
-        setWidgetLayout(normalizeBoardWidgetLayout(await res.json()));
+        const normalized = normalizeBoardWidgetLayout(await res.json());
+        setWidgetLayout(normalized);
+        widgetEnabledRef.current = normalized.enabled;
       }
     } catch {
       /* keep optimistic local layout */
     }
+    // Newly enabled widgets need a fetch; disabled ones can drop stale payload.
+    const enabledChanged = BOARD_WIDGET_KEYS.some(
+      (k) => prevEnabled[k] !== next.enabled[k],
+    );
+    if (enabledChanged) void fetchBoardRef.current().catch(() => {});
   }
 
   function toggleWidgetEnabled(key: BoardWidgetKey) {
@@ -1286,6 +1355,7 @@ export const Board = memo(function Board({
 
   const fetchBoard = useCallback(
     async (signal?: AbortSignal) => {
+      const enabled = widgetEnabledRef.current;
       const sRes = await fetch("/api/auth/status", { signal });
       if (!sRes.ok) return;
       const s = (await sRes.json()) as Status;
@@ -1296,7 +1366,18 @@ export const Board = memo(function Board({
         const layoutRes = await fetch("/api/board/widgets", { signal });
         if (!signal?.aborted && layoutRes.ok) {
           const layoutJson = (await layoutRes.json()) as unknown;
-          setWidgetLayout(normalizeBoardWidgetLayout(layoutJson));
+          const nextLayout = normalizeBoardWidgetLayout(layoutJson);
+          setWidgetLayout((prev) => {
+            if (
+              prev.order.length === nextLayout.order.length &&
+              prev.order.every((k, i) => k === nextLayout.order[i]) &&
+              BOARD_WIDGET_KEYS.every((k) => prev.enabled[k] === nextLayout.enabled[k])
+            ) {
+              return prev;
+            }
+            widgetEnabledRef.current = nextLayout.enabled;
+            return nextLayout;
+          });
         }
       } catch {
         /* keep defaults */
@@ -1368,7 +1449,9 @@ export const Board = memo(function Board({
         setTodayEvents([]);
       }
 
-      if (s.hueReady) {
+      // Skip cloud/LAN fetches for widgets the wall has turned off. Weather still
+      // feeds calendar day icons even when the Weather widget is hidden.
+      if (s.hueReady && enabled.hue) {
         const [hRes, lRes] = await Promise.all([
           fetch("/api/hue/areas", { signal }),
           fetch("/api/hue/lights", { signal }),
@@ -1410,7 +1493,7 @@ export const Board = memo(function Board({
         setHueNeedsPair(false);
       }
 
-      if (s.spotifyConfigured && s.spotifyLinked) {
+      if (s.spotifyConfigured && s.spotifyLinked && enabled.spotify) {
         const pRes = await fetch("/api/spotify/now-playing", { signal });
         if (signal?.aborted) return;
         if (pRes.status === 401) {
@@ -1418,16 +1501,21 @@ export const Board = memo(function Board({
           setSpotifyDevices([]);
         } else if (pRes.ok) {
           const data = (await pRes.json()) as { playback?: SpotifyPlayback | null };
-          setSpotifyPlayback(data.playback ?? null);
+          const playback = data.playback ?? null;
+          setSpotifyPlayback((prev) =>
+            shouldApplySpotifyPlayback(prev, playback) ? playback : prev,
+          );
         }
 
         await fetchSpotifyDevices(signal);
       } else {
         setSpotifyPlayback(null);
         setSpotifyDevices([]);
-        setSpotifySdkReady(false);
-        setSpotifySdkDeviceId(null);
-        setSpotifySelectedDeviceId("");
+        if (!(s.spotifyConfigured && s.spotifyLinked)) {
+          setSpotifySdkReady(false);
+          setSpotifySdkDeviceId(null);
+          setSpotifySelectedDeviceId("");
+        }
       }
 
       if (s.weatherConfigured) {
@@ -1442,7 +1530,7 @@ export const Board = memo(function Board({
         setWeather(null);
       }
 
-      if (s.catlinkConfigured) {
+      if (s.catlinkConfigured && enabled.catlink) {
         const catRes = await fetch("/api/catlink", { signal });
         if (signal?.aborted) return;
         if (catRes.status === 501) {
@@ -1456,7 +1544,7 @@ export const Board = memo(function Board({
         setCatlink(null);
       }
 
-      if (s.petlibroConfigured) {
+      if (s.petlibroConfigured && enabled.petlibro) {
         const petRes = await fetch("/api/petlibro", { signal });
         if (signal?.aborted) return;
         if (petRes.status === 501) {
@@ -1471,7 +1559,7 @@ export const Board = memo(function Board({
         setPetlibro(null);
       }
 
-      if (s.googleLinked && s.nestConfigured) {
+      if (s.googleLinked && s.nestConfigured && enabled.nest) {
         const nRes = await fetch("/api/nest/indoor", { signal });
         if (signal?.aborted) return;
         const data = (await nRes.json().catch(() => ({}))) as IndoorClimate & {
@@ -1490,7 +1578,7 @@ export const Board = memo(function Board({
         setIndoorClimate(null);
       }
 
-      {
+      if (enabled.presence) {
         const pRes = await fetch("/api/presence", { signal });
         if (signal?.aborted) return;
         if (pRes.ok) {
@@ -1498,13 +1586,19 @@ export const Board = memo(function Board({
         } else {
           setPresence(null);
         }
+      } else {
+        setPresence(null);
       }
     },
     [fetchIso.from, fetchIso.to, selectedCalendarId, fetchSpotifyDevices],
   );
 
   useEffect(() => {
-    if (!visible) return;
+    fetchBoardRef.current = fetchBoard;
+  }, [fetchBoard]);
+
+  useEffect(() => {
+    if (!pollsActive) return;
     const ac = new AbortController();
     const id = window.setTimeout(() => {
       void fetchBoard(ac.signal).catch(() => {});
@@ -1513,10 +1607,10 @@ export const Board = memo(function Board({
       window.clearTimeout(id);
       ac.abort();
     };
-  }, [fetchBoard, visible]);
+  }, [fetchBoard, pollsActive]);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!pollsActive) return;
     const id = window.setInterval(() => {
       // Avoid replacing the widget tree under an active finger scroll (false taps).
       if (scrollBusyRef.current) return;
@@ -1524,19 +1618,29 @@ export const Board = memo(function Board({
       void fetchBoard(ac.signal).catch(() => {});
     }, 60_000);
     return () => window.clearInterval(id);
-  }, [fetchBoard, visible]);
+  }, [fetchBoard, pollsActive]);
+
+  const spotifyWidgetEnabled = widgetLayout.enabled.spotify;
+  const spotifyIsPlayingForPoll = Boolean(spotifyPlayback?.is_playing);
 
   useEffect(() => {
-    if (!visible) {
+    if (!pollsActive) {
       spotifyPollDeviceIdRef.current = undefined;
       return;
     }
-    if (!status?.spotifyConfigured || !status.spotifyLinked) {
+    if (
+      !status?.spotifyConfigured ||
+      !status.spotifyLinked ||
+      !spotifyWidgetEnabled
+    ) {
       spotifyPollDeviceIdRef.current = undefined;
       return;
     }
 
     let cancelled = false;
+    const pollMs = spotifyIsPlayingForPoll
+      ? SPOTIFY_PLAYING_POLL_MS
+      : SPOTIFY_IDLE_POLL_MS;
 
     async function tickSpotifyConnectState() {
       if (cancelled) return;
@@ -1563,19 +1667,33 @@ export const Board = memo(function Board({
           await fetchSpotifyDevices();
           if (cancelled || scrollBusyRef.current) return;
         }
-        if (!cancelled) setSpotifyPlayback(playback);
+        if (!cancelled) {
+          setSpotifyPlayback((prev) =>
+            shouldApplySpotifyPlayback(prev, playback) ? playback : prev,
+          );
+        }
       } catch {
         /* ignore transient network errors */
       }
     }
 
     void tickSpotifyConnectState();
-    const intervalId = window.setInterval(() => void tickSpotifyConnectState(), 6000);
+    const intervalId = window.setInterval(
+      () => void tickSpotifyConnectState(),
+      pollMs,
+    );
     return () => {
       cancelled = true;
       window.clearInterval(intervalId);
     };
-  }, [status?.spotifyConfigured, status?.spotifyLinked, fetchSpotifyDevices, visible]);
+  }, [
+    status?.spotifyConfigured,
+    status?.spotifyLinked,
+    spotifyWidgetEnabled,
+    spotifyIsPlayingForPoll,
+    fetchSpotifyDevices,
+    pollsActive,
+  ]);
 
   useEffect(() => {
     // Keep the Web Playback SDK connected while the Board is parked (AI tab) so
