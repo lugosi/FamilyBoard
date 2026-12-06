@@ -74,6 +74,7 @@ If you expose this app to the public internet, enable Google Sign-In unlock (all
 - Register redirect URI `${PUBLIC_APP_URL}/api/auth/google/signin/callback` on the OAuth Web client
 - Sessions use cookie `fb_user` and `DATA_DIR/google-signin-sessions.json` — they do **not** write household `google-tokens.json`
 - Wall/kiosk: sign in with the shared allowlisted Google account (e.g. `teslaziggy@gmail.com`)
+- Raspberry Pi wall Chromium: see [docs/pi-kiosk.md](docs/pi-kiosk.md) for a Pi4 kiosk launch line and which Chromium stderr lines to ignore
 
 When the allowlist is set, unauthenticated pages go to `/unlock` (or `/familyboard` for `/`); APIs return `401`. Proxy accepts a valid `fb_user` only. **Settings → Sign out** (`POST /api/auth/signout`) clears this device’s Sign-In cookie (and any leftover legacy `fb_gate`) and returns to `/unlock` without unlinking household Google.
 
