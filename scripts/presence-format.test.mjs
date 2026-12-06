@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   applyPresenceReport,
   DEFAULT_AWAY_AFTER_MS,
+  devicesForPresenceStore,
   formatPresenceSummary,
   isValidIpv4,
   localPersonPathFromName,
@@ -10,6 +11,7 @@ import {
   normalizeIp,
   normalizePersonPath,
   normalizePresenceDevicesPut,
+  preserveUnmappedPresenceDevices,
 } from "../src/lib/presence-format.ts";
 test("normalizePersonPath accepts people, local, and members paths", () => {
   assert.equal(normalizePersonPath("people/caroline.md"), "people/caroline.md");
@@ -64,6 +66,46 @@ test("mergePresencePeople overlays stored IPs and aliases local→members slugs"
   assert.equal(people.find((p) => p.name === "Hugo")?.ip, "192.168.1.52");
   assert.equal(people.find((p) => p.name === "Hugo")?.personPath, "members/hugo");
   assert.equal(people.length, 2);
+});
+
+test("mergePresencePeople aliases legacy people/*.md keys onto members/*", () => {
+  const people = mergePresencePeople(
+    [
+      { path: "members/hugo", name: "Hugo" },
+      { path: "members/elliott", name: "Elliott" },
+    ],
+    [
+      { personPath: "people/hugo.md", ip: "192.168.1.10", name: "Hugo" },
+      { personPath: "people/elliott.md", ip: "192.168.1.11" },
+    ],
+  );
+  assert.equal(people.find((p) => p.name === "Hugo")?.ip, "192.168.1.10");
+  assert.equal(people.find((p) => p.name === "Elliott")?.ip, "192.168.1.11");
+  assert.equal(people.every((p) => p.personPath.startsWith("members/")), true);
+});
+
+test("mergePresencePeople can rematch by stored display name", () => {
+  const people = mergePresencePeople(
+    [{ path: "members/caro", name: "Caro" }],
+    [{ personPath: "people/caroline.md", ip: "192.168.1.51", name: "Caro" }],
+  );
+  assert.equal(people.find((p) => p.name === "Caro")?.ip, "192.168.1.51");
+});
+
+test("preserveUnmappedPresenceDevices keeps leftover IPs", () => {
+  const merged = [
+    { personPath: "members/hugo", name: "Hugo", ip: "192.168.1.10" },
+  ];
+  const stored = [
+    { personPath: "people/hugo.md", ip: "192.168.1.10", name: "Hugo" },
+    { personPath: "local/guest-phone", ip: "192.168.1.99", name: "Guest" },
+  ];
+  const leftovers = preserveUnmappedPresenceDevices(merged, stored);
+  assert.equal(leftovers.length, 1);
+  assert.equal(leftovers[0].ip, "192.168.1.99");
+  const next = devicesForPresenceStore(merged, stored);
+  assert.equal(next.some((d) => d.personPath === "members/hugo"), true);
+  assert.equal(next.some((d) => d.ip === "192.168.1.99"), true);
 });
 
 test("applyPresenceReport uses away hysteresis", () => {

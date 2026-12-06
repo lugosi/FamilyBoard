@@ -104,41 +104,90 @@ export function displayNameFromPersonPath(personPath: string, fallback?: string)
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-/** Merge eligible wiki people with stored mappings (keeps freeform / stored-only rows). */
+/** Final path segment without `.md` (people/hugo.md → hugo; members/hugo → hugo). */
+export function presencePersonSlug(personPath: string): string {
+  const lower = personPath.trim().toLowerCase().replace(/\\/g, "/");
+  const slash = lower.lastIndexOf("/");
+  const rest = slash >= 0 ? lower.slice(slash + 1) : lower;
+  return rest.replace(/\.md$/i, "");
+}
+
+type StoredPresenceRow = {
+  ip: string | null;
+  name: string | null;
+  personPath: string;
+};
+
+/**
+ * Find a stored IP row for a members.md (or other) path.
+ * Aliases legacy keys: exact path, local/<slug>, members/<slug>, people/<slug>.md,
+ * plus a case-insensitive name match when the stored row has a name.
+ */
+export function lookupStoredPresenceRow(
+  personPath: string,
+  displayName: string | null | undefined,
+  storedByPath: Map<string, StoredPresenceRow>,
+  storedByName: Map<string, StoredPresenceRow>,
+): StoredPresenceRow | null {
+  const path = normalizePersonPath(personPath);
+  if (!path) return null;
+  const key = path.toLowerCase();
+  const slug = presencePersonSlug(path);
+  const hit =
+    storedByPath.get(key) ||
+    storedByPath.get(`local/${slug}`) ||
+    storedByPath.get(`members/${slug}`) ||
+    storedByPath.get(`people/${slug}.md`) ||
+    (displayName?.trim()
+      ? storedByName.get(displayName.trim().toLowerCase())
+      : undefined) ||
+    storedByName.get(slug.replace(/-/g, " "));
+  return hit ?? null;
+}
+
+function indexStoredPresenceRows(
+  stored: { personPath: string; ip: string | null; name?: string | null }[],
+): {
+  byPath: Map<string, StoredPresenceRow>;
+  byName: Map<string, StoredPresenceRow>;
+} {
+  const byPath = new Map<string, StoredPresenceRow>();
+  const byName = new Map<string, StoredPresenceRow>();
+  for (const row of stored) {
+    const path = normalizePersonPath(row.personPath);
+    if (!path) continue;
+    const entry: StoredPresenceRow = {
+      personPath: path,
+      ip: normalizeIp(row.ip),
+      name: typeof row.name === "string" && row.name.trim() ? row.name.trim() : null,
+    };
+    byPath.set(path.toLowerCase(), entry);
+    if (entry.name) byName.set(entry.name.toLowerCase(), entry);
+    const fromPath = displayNameFromPersonPath(path).toLowerCase();
+    if (fromPath && !byName.has(fromPath)) byName.set(fromPath, entry);
+  }
+  return { byPath, byName };
+}
+
+/** Merge eligible wiki people with stored mappings (aliases legacy path keys). */
 export function mergePresencePeople(
   wikiPeople: { path: string; name: string }[],
   stored: { personPath: string; ip: string | null; name?: string | null }[],
 ): PresenceDeviceMapping[] {
-  const storedByPath = new Map<
-    string,
-    { ip: string | null; name: string | null }
-  >();
-  for (const row of stored) {
-    const path = normalizePersonPath(row.personPath);
-    if (!path) continue;
-    storedByPath.set(path.toLowerCase(), {
-      ip: normalizeIp(row.ip),
-      name: typeof row.name === "string" && row.name.trim() ? row.name.trim() : null,
-    });
-  }
+  const { byPath: storedByPath, byName: storedByName } =
+    indexStoredPresenceRows(stored);
 
   const out: PresenceDeviceMapping[] = [];
-  const seen = new Set<string>();
 
   for (const p of wikiPeople) {
     const path = normalizePersonPath(p.path);
     if (!path) continue;
-    const key = path.toLowerCase();
-    seen.add(key);
-    const slug = path.includes("/") ? path.slice(path.indexOf("/") + 1) : path;
-    const storedRow =
-      storedByPath.get(key) ||
-      storedByPath.get(`local/${slug}`) ||
-      storedByPath.get(`members/${slug}`);
-    if (storedRow) {
-      seen.add(`local/${slug}`);
-      seen.add(`members/${slug}`);
-    }
+    const storedRow = lookupStoredPresenceRow(
+      path,
+      p.name,
+      storedByPath,
+      storedByName,
+    );
     out.push({
       personPath: path,
       name: p.name.trim() || storedRow?.name || displayNameFromPersonPath(path),
@@ -146,12 +195,74 @@ export function mergePresencePeople(
     });
   }
 
-  // Do not keep orphan freeform rows once members.md is the source of truth.
-  // (IPs for current members are remapped above via local/members slug alias.)
-
+  // Orphan rows are not shown once members.md is the roster source of truth,
+  // but callers may still persist them (see preserveUnmappedPresenceDevices).
 
   out.sort((a, b) => a.name.localeCompare(b.name));
   return out;
+}
+
+/**
+ * Keep legacy stored rows that still have an IP and were not remapped onto the
+ * current members roster — so a later name/path fix can recover them.
+ */
+export function preserveUnmappedPresenceDevices(
+  wikiMerged: PresenceDeviceMapping[],
+  stored: { personPath: string; ip: string | null; name?: string | null }[],
+): { personPath: string; ip: string | null; name: string | null }[] {
+  const usedIps = new Set(
+    wikiMerged.map((p) => p.ip).filter((ip): ip is string => Boolean(ip)),
+  );
+  const usedSlugs = new Set(wikiMerged.map((p) => presencePersonSlug(p.personPath)));
+  const usedPaths = new Set(wikiMerged.map((p) => p.personPath.toLowerCase()));
+
+  const leftovers: { personPath: string; ip: string | null; name: string | null }[] =
+    [];
+  for (const row of stored) {
+    const path = normalizePersonPath(row.personPath);
+    if (!path) continue;
+    const ip = normalizeIp(row.ip);
+    if (!ip) continue;
+    if (usedIps.has(ip)) continue;
+    if (usedPaths.has(path.toLowerCase())) continue;
+    if (usedSlugs.has(presencePersonSlug(path))) continue;
+    leftovers.push({
+      personPath: path,
+      ip,
+      name:
+        typeof row.name === "string" && row.name.trim()
+          ? row.name.trim()
+          : displayNameFromPersonPath(path),
+    });
+  }
+  return leftovers;
+}
+
+/** Canonical devices list for disk: current members (+ any leftover IPs). */
+export function devicesForPresenceStore(
+  wikiMerged: PresenceDeviceMapping[],
+  stored: { personPath: string; ip: string | null; name?: string | null }[],
+): { personPath: string; ip: string | null; name: string | null }[] {
+  const primary = wikiMerged.map((p) => ({
+    personPath: p.personPath,
+    ip: p.ip,
+    name: p.name,
+  }));
+  return [...primary, ...preserveUnmappedPresenceDevices(wikiMerged, stored)];
+}
+
+export function presenceDevicesNeedRewrite(
+  stored: { personPath: string; ip: string | null; name?: string | null }[],
+  next: { personPath: string; ip: string | null; name?: string | null }[],
+): boolean {
+  if (stored.length !== next.length) return true;
+  const key = (d: { personPath: string; ip: string | null; name?: string | null }) =>
+    `${normalizePersonPath(d.personPath) ?? ""}|${normalizeIp(d.ip) ?? ""}|${
+      (typeof d.name === "string" && d.name.trim()) || ""
+    }`;
+  const a = stored.map(key).sort();
+  const b = next.map(key).sort();
+  return a.some((v, i) => v !== b[i]);
 }
 
 export type PresenceDevicesPutResult =

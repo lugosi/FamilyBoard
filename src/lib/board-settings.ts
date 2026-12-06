@@ -69,20 +69,37 @@ export function parseNightTime(value: unknown, fallback: string): string {
 }
 
 export type BoardSettings = {
-  /** null = use GEMINI_MODEL from the environment, else the built-in default. */
+  /**
+   * Household-shared (always `board-settings.json`).
+   * null = use GEMINI_MODEL from the environment, else the built-in default.
+   */
   geminiModel: GeminiModelId | null;
-  /** Greyscale the board on the night schedule below. */
+  /** Personal (or wall defaults): greyscale the board on the night schedule. */
   nightMode: boolean;
-  /** clock = the time, sun = sunset, later = whichever is later. */
+  /** Personal (or wall defaults): clock = the time, sun = sunset, later = whichever is later. */
   nightStartRule: NightStartRule;
-  /** Local HH:mm. Used by clock and later. */
+  /** Personal (or wall defaults): local HH:mm. Used by clock and later. */
   nightStartTime: string;
-  /** clock = the time, sun = sunrise, earlier = whichever is earlier. */
+  /** Personal (or wall defaults): clock = the time, sun = sunrise, earlier = whichever is earlier. */
   nightEndRule: NightEndRule;
-  /** Local HH:mm. Used by clock and earlier. */
+  /** Personal (or wall defaults): local HH:mm. Used by clock and earlier. */
   nightEndTime: string;
+  /** Personal (or wall defaults): colour theme. */
   theme: BoardThemeId;
 };
+
+/** Fields that stay household-shared even for personal Sign-In viewers. */
+export const HOUSEHOLD_BOARD_SETTING_KEYS = ["geminiModel"] as const;
+
+/** Fields that follow the signed-in personal account (wall uses the shared file). */
+export const PERSONAL_BOARD_SETTING_KEYS = [
+  "nightMode",
+  "nightStartRule",
+  "nightStartTime",
+  "nightEndRule",
+  "nightEndTime",
+  "theme",
+] as const;
 
 export const DEFAULT_BOARD_SETTINGS: BoardSettings = {
   geminiModel: null,
