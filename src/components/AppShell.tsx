@@ -418,9 +418,12 @@ export function AppShell() {
   const clipToChat = useCallback(
     (attachment: ChatAttachment) => {
       trackUx("shell.clip_to_chat", {
-        kind: attachment.name.replace(/^\/+/, "").startsWith("calendar/")
-          ? "calendar"
-          : attachment.kind,
+        kind: (() => {
+          const path = attachment.name.replace(/^\/+/, "").toLowerCase();
+          if (path.startsWith("calendar/")) return "calendar";
+          if (path.startsWith("nest/presence-heat")) return "presence_heat";
+          return attachment.kind;
+        })(),
       });
       setClipIntent({ attachment, nonce: Date.now() + Math.random() });
       setSettingsOpen(false);

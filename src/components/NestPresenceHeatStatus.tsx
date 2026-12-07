@@ -2,11 +2,16 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
+  OCCUPANCY_BUCKETS,
+  bucketLabel,
+  formatPresenceHeatNightWindow,
   formatQuietRemaining,
   intentLabel,
+  presenceHeatRulesToChatAttachment,
   type PresenceHeatIntent,
   type PresenceHeatStatus,
 } from "@/lib/nest-presence-heat-format";
+import type { ChatAttachment } from "@/lib/tabular";
 
 type StatusPayload = PresenceHeatStatus & { error?: string };
 
@@ -33,7 +38,12 @@ function summarize(s: PresenceHeatStatus): string {
   return `Presence heat · ${source}`;
 }
 
-export function NestPresenceHeatStatus() {
+export function NestPresenceHeatStatus({
+  onClipToChat,
+}: {
+  /** Clip current rules into the AI composer (AppShell opens Ask / AI chat). */
+  onClipToChat?: (attachment: ChatAttachment) => void;
+} = {}) {
   const [status, setStatus] = useState<StatusPayload | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -101,6 +111,20 @@ export function NestPresenceHeatStatus() {
     }
   };
 
+  const addRulesToChat = () => {
+    if (!onClipToChat) return;
+    onClipToChat(presenceHeatRulesToChatAttachment(status));
+  };
+
+  const dayBits = OCCUPANCY_BUCKETS.map((bucket) => {
+    const target = status.rules?.[bucket]?.targetF;
+    return `${bucketLabel(bucket)} ${target ?? "?"}°`;
+  }).join(" · ");
+
+  const nightLine = !status.nightEnabled
+    ? "Night schedule off"
+    : `Night ${formatPresenceHeatNightWindow(status)}: home ${status.nightHomeTargetF}° · empty ${status.nightEmptyTargetF}°`;
+
   return (
     <div
       className="rounded-lg border border-slate-800 bg-slate-950/40 px-3 py-2 text-sm text-slate-300 sm:text-base"
@@ -128,6 +152,31 @@ export function NestPresenceHeatStatus() {
             {status.enabled ? "Turn off" : "Turn on"}
           </button>
         </div>
+      </div>
+
+      <div
+        className="mt-2 space-y-1 border-t border-slate-800/80 pt-2 text-xs leading-snug text-slate-400 sm:text-sm"
+        data-testid="nest-presence-heat-rules"
+      >
+        <p className="font-medium uppercase tracking-wide text-slate-500">Rules</p>
+        <p>Day: {dayBits}</p>
+        <p>{nightLine}</p>
+        <p>
+          Quiet {status.quietPeriodMinutes} min · Manual pause {status.overridePauseMinutes}{" "}
+          min · Soft {status.softMinF}–{status.softMaxF}°F
+        </p>
+        {onClipToChat ? (
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={addRulesToChat}
+              className="rounded-md border border-emerald-700/60 bg-emerald-950/40 px-2.5 py-1 text-xs font-medium text-emerald-100 hover:border-emerald-500 hover:bg-emerald-900/50 sm:text-sm"
+              data-testid="nest-presence-heat-add-to-chat"
+            >
+              Add to chat
+            </button>
+          </div>
+        ) : null}
       </div>
     </div>
   );

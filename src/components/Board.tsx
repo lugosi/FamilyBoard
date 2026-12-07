@@ -1301,7 +1301,7 @@ export const Board = memo(function Board({
    * DOM + polls so Board↔AI switches (desktop or phone) are not reconciling ~5k nodes.
    */
   visible?: boolean;
-  /** Clip a calendar event into the AI composer (AppShell opens Ask / AI chat). */
+  /** Clip calendar / Indoor presence-heat rules into the AI composer (AppShell opens Ask / AI chat). */
   onClipToChat?: (attachment: ChatAttachment) => void;
 } = {}) {
   const search = useSearchParams();
@@ -5298,7 +5298,7 @@ export const Board = memo(function Board({
                     </p>
                   ) : indoorClimate?.hasData ? (
                     <div className="mt-3 space-y-3">
-                      <NestPresenceHeatStatus />
+                      <NestPresenceHeatStatus onClipToChat={onClipToChat} />
                       <NestThermostatControls
                         thermostats={indoorClimate.thermostats ?? []}
                         onUpdate={(t) =>

@@ -138,6 +138,8 @@ export type PresenceHeatStatus = {
   nightEndMinute: number;
   nightHomeTargetF: number;
   nightEmptyTargetF: number;
+  /** Daytime occupancy → HEAT targets (soft-clamped). */
+  rules: Record<OccupancyBucket, PresenceHeatRule>;
 };
 
 export type PresenceHeatTickDecision =
@@ -694,6 +696,15 @@ export function buildPresenceHeatStatus(args: {
       config.softMinF,
       config.softMaxF,
     ),
+    rules: Object.fromEntries(
+      OCCUPANCY_BUCKETS.map((bucket) => [
+        bucket,
+        {
+          mode: "HEAT" as const,
+          targetF: ruleTargetF(bucket, config),
+        },
+      ]),
+    ) as Record<OccupancyBucket, PresenceHeatRule>,
   };
 }
 
@@ -909,4 +920,156 @@ export function intentLabel(intent: PresenceHeatIntent): string {
   if (intent === "night_home") return "Night (someone home)";
   if (intent === "night_empty") return "Night (empty)";
   return bucketLabel(intent);
+}
+
+/** 12-hour Pacific clock face for night window copy (e.g. 22:30 → "10:30pm"). */
+export function formatPresenceHeatClock(hour: number, minute: number): string {
+  const h = clampHour(hour);
+  const m = clampMinute(minute);
+  const ampm = h >= 12 ? "pm" : "am";
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}:${String(m).padStart(2, "0")}${ampm}`;
+}
+
+export function formatPresenceHeatNightWindow(args: {
+  nightStartHour: number;
+  nightStartMinute: number;
+  nightEndHour: number;
+  nightEndMinute: number;
+}): string {
+  return `${formatPresenceHeatClock(args.nightStartHour, args.nightStartMinute)}–${formatPresenceHeatClock(args.nightEndHour, args.nightEndMinute)} PT`;
+}
+
+export type PresenceHeatRulesView = Pick<
+  PresenceHeatStatus,
+  | "enabled"
+  | "envKillSwitch"
+  | "quietPeriodMinutes"
+  | "overridePauseMinutes"
+  | "softMinF"
+  | "softMaxF"
+  | "nightEnabled"
+  | "nightStartHour"
+  | "nightStartMinute"
+  | "nightEndHour"
+  | "nightEndMinute"
+  | "nightHomeTargetF"
+  | "nightEmptyTargetF"
+  | "rules"
+>;
+
+/**
+ * Concise human-readable presence-heat rules for the Indoor widget
+ * (not a live status line — who→temp, night, quiet, override, on/off).
+ */
+export function formatPresenceHeatRulesSummary(s: PresenceHeatRulesView): string {
+  const status = s.envKillSwitch
+    ? "Off (env kill-switch)"
+    : s.enabled
+      ? "On"
+      : "Off";
+  const dayBits = OCCUPANCY_BUCKETS.map(
+    (bucket) => `${bucketLabel(bucket)} ${s.rules[bucket]?.targetF ?? "?"}°`,
+  ).join(" · ");
+  const night = !s.nightEnabled
+    ? "Night schedule off"
+    : `Night ${formatPresenceHeatNightWindow(s)}: home ${s.nightHomeTargetF}° · empty ${s.nightEmptyTargetF}°`;
+  return [
+    `Presence heat · ${status}`,
+    `Day: ${dayBits}`,
+    night,
+    `Quiet ${s.quietPeriodMinutes} min · Manual pause ${s.overridePauseMinutes} min · Soft ${s.softMinF}–${s.softMaxF}°F`,
+  ].join("\n");
+}
+
+/** Marker so the chat chip can label presence-heat clips as Heat rules (not File). */
+export const PRESENCE_HEAT_RULES_CLIP_HEADING = "# Nest presence-heat rules";
+export const PRESENCE_HEAT_CLIP_NAME = "nest/presence-heat-rules";
+
+const MAX_CLIP_CHARS = 60_000;
+
+function truncateClip(text: string, max = MAX_CLIP_CHARS): { text: string; truncated: boolean } {
+  if (text.length <= max) return { text, truncated: false };
+  const cut = text.slice(0, max);
+  const kept = cut.slice(0, Math.max(cut.lastIndexOf("\n"), 0));
+  const dropped = text.slice(kept.length).split("\n").filter(Boolean).length;
+  return {
+    text: `${kept}\n…(truncated: ${dropped} more line(s) not shown)`,
+    truncated: true,
+  };
+}
+
+/** Structural match for `ChatAttachment` — kept local so this module stays import-free for node --test. */
+export type PresenceHeatChatAttachment = {
+  name: string;
+  kind: "text";
+  summary: string;
+  text: string;
+  truncated?: boolean;
+};
+
+/**
+ * Build a chat composer attachment from the Indoor presence-heat rules view
+ * so the family can ask for plain-language adjustments (e.g. "make night empty 58").
+ */
+export function presenceHeatRulesToChatAttachment(
+  s: PresenceHeatRulesView,
+): PresenceHeatChatAttachment {
+  const status = s.envKillSwitch
+    ? "off (env kill-switch NEST_PRESENCE_HEAT_ENABLED=0)"
+    : s.enabled
+      ? "on"
+      : "off";
+
+  const dayLines = OCCUPANCY_BUCKETS.map((bucket) => {
+    const target = s.rules[bucket]?.targetF;
+    return `- ${bucket} (${bucketLabel(bucket)}): ${target}°F`;
+  });
+
+  const nightLines = !s.nightEnabled
+    ? ["Night schedule: disabled"]
+    : [
+        `Night window (Pacific): ${formatPresenceHeatNightWindow(s)}`,
+        `- night_home (anyone home): ${s.nightHomeTargetF}°F`,
+        `- night_empty (house empty): ${s.nightEmptyTargetF}°F`,
+      ];
+
+  const body = [
+    PRESENCE_HEAT_RULES_CLIP_HEADING,
+    "",
+    `Automation: ${status}`,
+    `Quiet period: ${s.quietPeriodMinutes} minutes`,
+    `Manual override pause: ${s.overridePauseMinutes} minutes`,
+    `Soft band: ${s.softMinF}–${s.softMaxF}°F`,
+    "",
+    "Daytime occupancy → HEAT:",
+    ...dayLines,
+    "",
+    ...nightLines,
+    "",
+    "Human summary:",
+    formatPresenceHeatRulesSummary(s),
+    "",
+    "The family clipped this from the Indoor Nest widget. When they ask to change presence-heat rules (night empty/home temps, daytime who→temp buckets, quiet period, enable/disable), call nest_presence_heat action=set with the matching fields. Soft band clamps targets. Rule changes do not write Nest immediately — quiet period still applies before auto-apply. Do not invent Settings UI for this; the board face only shows the rules + Add to chat.",
+  ].join("\n");
+
+  const cut = truncateClip(body);
+  const summary = `Presence heat · ${status} · night empty ${s.nightEmptyTargetF}°`;
+  return {
+    name: PRESENCE_HEAT_CLIP_NAME,
+    kind: "text",
+    summary: cut.truncated ? `${summary} · truncated` : summary,
+    text: cut.text,
+    ...(cut.truncated ? { truncated: true } : {}),
+  };
+}
+
+export function isPresenceHeatRulesAttachment(a: {
+  name: string;
+  text: string;
+}): boolean {
+  if (a.name.replace(/^\/+/, "").toLowerCase().startsWith("nest/presence-heat")) {
+    return true;
+  }
+  return a.text.trimStart().startsWith(PRESENCE_HEAT_RULES_CLIP_HEADING);
 }

@@ -6,13 +6,18 @@
 import { getBackgroundGoogleRedirectUri } from "./app-url";
 import { getNestProjectId, requireGoogleOAuthEnv } from "./google";
 import {
+  OCCUPANCY_BUCKETS,
   buildPresenceHeatStatus,
+  clampSoftTargetF,
   normalizeOverridePauseMinutes,
   normalizeQuietPeriodMinutes,
+  normalizeSoftBand,
   planPresenceHeatTick,
   withManualOverride,
   withSuccessfulApply,
+  type OccupancyBucket,
   type PresenceHeatConfig,
+  type PresenceHeatRule,
   type PresenceHeatStatus,
 } from "./nest-presence-heat-format";
 import {
@@ -57,24 +62,130 @@ export type PresenceHeatPatch = {
   enabled?: boolean;
   quietPeriodMinutes?: number;
   overridePauseMinutes?: number;
+  softMinF?: number;
+  softMaxF?: number;
+  nightEnabled?: boolean;
+  nightStartHour?: number;
+  nightStartMinute?: number;
+  nightEndHour?: number;
+  nightEndMinute?: number;
+  nightHomeTargetF?: number;
+  nightEmptyTargetF?: number;
+  /** Partial daytime occupancy → HEAT target map. */
+  rules?: Partial<Record<OccupancyBucket, { targetF?: number } | number>>;
   /** Start a manual override pause from now. */
   pause?: boolean;
   /** Clear override pause early. */
   clearOverride?: boolean;
 };
 
+function clampClockHour(raw: number): number {
+  if (!Number.isFinite(raw)) return 0;
+  return ((Math.round(raw) % 24) + 24) % 24;
+}
+
+function clampClockMinute(raw: number): number {
+  if (!Number.isFinite(raw)) return 0;
+  return Math.min(59, Math.max(0, Math.round(raw)));
+}
+
+function applyRulePatch(
+  prev: PresenceHeatRule,
+  patch: { targetF?: number } | number | undefined,
+  softMinF: number,
+  softMaxF: number,
+): PresenceHeatRule {
+  if (patch === undefined) return prev;
+  const targetRaw = typeof patch === "number" ? patch : patch.targetF;
+  if (typeof targetRaw !== "number" || !Number.isFinite(targetRaw)) return prev;
+  return {
+    mode: "HEAT",
+    targetF: clampSoftTargetF(targetRaw, softMinF, softMaxF),
+  };
+}
+
 export async function patchPresenceHeatConfig(
   patch: PresenceHeatPatch,
   now = new Date(),
 ): Promise<PresenceHeatStatus> {
   await updatePresenceHeatStore((prev) => {
-    const config: PresenceHeatConfig = { ...prev.config };
+    const config: PresenceHeatConfig = {
+      ...prev.config,
+      rules: { ...prev.config.rules },
+    };
     if (patch.enabled !== undefined) config.enabled = Boolean(patch.enabled);
     if (patch.quietPeriodMinutes !== undefined) {
       config.quietPeriodMinutes = normalizeQuietPeriodMinutes(patch.quietPeriodMinutes);
     }
     if (patch.overridePauseMinutes !== undefined) {
       config.overridePauseMinutes = normalizeOverridePauseMinutes(patch.overridePauseMinutes);
+    }
+    if (patch.softMinF !== undefined || patch.softMaxF !== undefined) {
+      const band = normalizeSoftBand(
+        patch.softMinF ?? config.softMinF,
+        patch.softMaxF ?? config.softMaxF,
+      );
+      config.softMinF = band.softMinF;
+      config.softMaxF = band.softMaxF;
+    }
+    if (patch.nightEnabled !== undefined) config.nightEnabled = Boolean(patch.nightEnabled);
+    if (patch.nightStartHour !== undefined) {
+      config.nightStartHour = clampClockHour(Number(patch.nightStartHour));
+    }
+    if (patch.nightStartMinute !== undefined) {
+      config.nightStartMinute = clampClockMinute(Number(patch.nightStartMinute));
+    }
+    if (patch.nightEndHour !== undefined) {
+      config.nightEndHour = clampClockHour(Number(patch.nightEndHour));
+    }
+    if (patch.nightEndMinute !== undefined) {
+      config.nightEndMinute = clampClockMinute(Number(patch.nightEndMinute));
+    }
+    if (patch.nightHomeTargetF !== undefined) {
+      config.nightHomeTargetF = clampSoftTargetF(
+        Number(patch.nightHomeTargetF),
+        config.softMinF,
+        config.softMaxF,
+      );
+    }
+    if (patch.nightEmptyTargetF !== undefined) {
+      config.nightEmptyTargetF = clampSoftTargetF(
+        Number(patch.nightEmptyTargetF),
+        config.softMinF,
+        config.softMaxF,
+      );
+    }
+    if (patch.rules && typeof patch.rules === "object") {
+      for (const bucket of OCCUPANCY_BUCKETS) {
+        if (patch.rules[bucket] === undefined) continue;
+        config.rules[bucket] = applyRulePatch(
+          config.rules[bucket],
+          patch.rules[bucket],
+          config.softMinF,
+          config.softMaxF,
+        );
+      }
+    }
+    // Re-clamp night + day targets if the soft band moved.
+    config.nightHomeTargetF = clampSoftTargetF(
+      config.nightHomeTargetF,
+      config.softMinF,
+      config.softMaxF,
+    );
+    config.nightEmptyTargetF = clampSoftTargetF(
+      config.nightEmptyTargetF,
+      config.softMinF,
+      config.softMaxF,
+    );
+    for (const bucket of OCCUPANCY_BUCKETS) {
+      config.rules[bucket] = {
+        mode: "HEAT",
+        targetF: clampSoftTargetF(
+          config.rules[bucket].targetF,
+          config.softMinF,
+          config.softMaxF,
+        ),
+      };
     }
     let runtime = { ...prev.runtime };
     if (patch.pause) {
