@@ -99,6 +99,7 @@ Feature: WikiLLM AI tab
     Then I see the interactive checklist immediately (not only the wiki folder list)
     And I can add a todo or a named checklist list (shopping / packing) with line items, optional links, owner(s), and due date
     And list line items check off in one tap (no Complete confirm); chores and whole lists still confirm before Complete
+    And Tips help and long checklist sublists are collapsed by default (expand to show)
     And I can filter open todos by owner
     And I can check a todo off as completed (large tap target / row title), reopen it, edit its owner or due date, or delete it
     And wiki shopping-list pages with `- [ ]` items show tappable checkboxes (sections with lists auto-expand)

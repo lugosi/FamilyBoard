@@ -37,6 +37,9 @@ const EMPTY_FORM: TodoFormState = {
   itemsText: "",
 };
 
+/** Checklist lists with this many items (or more) start collapsed. */
+const LONG_LIST_ITEM_THRESHOLD = 4;
+
 function parseItemsText(raw: string): string[] {
   return raw
     .split(/\n+/)
@@ -45,13 +48,13 @@ function parseItemsText(raw: string): string[] {
 }
 
 const inputClass =
-  "w-full rounded-xl border border-slate-700/80 bg-slate-950/80 px-3 py-2 text-base text-white outline-none placeholder:text-slate-500 focus:border-slate-500 sm:text-lg";
+  "w-full rounded-lg border border-slate-700/80 bg-slate-950/80 px-2.5 py-1.5 text-sm text-white outline-none placeholder:text-slate-500 focus:border-slate-500 sm:text-base";
 const btn =
-  "rounded-md border border-slate-600/80 bg-slate-800/90 px-3 py-1.5 text-sm font-medium text-slate-100 hover:border-slate-500 hover:bg-slate-700 disabled:opacity-50 sm:text-base";
+  "rounded-md border border-slate-600/80 bg-slate-800/90 px-2.5 py-1 text-sm font-medium text-slate-100 hover:border-slate-500 hover:bg-slate-700 disabled:opacity-50";
 const primaryBtn =
-  "rounded-md bg-slate-100 px-3 py-1.5 text-sm font-semibold text-slate-900 hover:bg-white disabled:opacity-50 sm:px-3.5 sm:py-2 sm:text-base";
+  "rounded-md bg-slate-100 px-2.5 py-1 text-sm font-semibold text-slate-900 hover:bg-white disabled:opacity-50";
 const ghostBtn =
-  "rounded-md px-2.5 py-1.5 text-sm font-medium text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-50 sm:text-base";
+  "rounded-md px-2 py-1 text-sm font-medium text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-50";
 
 /** Unique, case-insensitive owner names preserving first-seen casing. */
 function uniqueOwnerNames(names: Iterable<string>): string[] {
@@ -148,7 +151,7 @@ function OwnerBadges({ owner }: { owner?: string }) {
       {owners.map((name) => (
         <span
           key={name.toLowerCase()}
-          className="rounded-md border border-sky-700/60 bg-sky-950/50 px-2 py-0.5 text-sm font-medium text-sky-200"
+          className="rounded border border-sky-700/60 bg-sky-950/50 px-1.5 py-0.5 text-xs font-medium text-sky-200"
         >
           {name}
         </span>
@@ -216,8 +219,22 @@ export function TodoListView({
   const [confirmCompleteId, setConfirmCompleteId] = useState<string | null>(null);
   const [confirmClearDone, setConfirmClearDone] = useState(false);
   const [showDone, setShowDone] = useState(true);
+  const [showHelp, setShowHelp] = useState(false);
+  /** Explicit expand/collapse for checklist bodies; missing → default by length. */
+  const [expandedLists, setExpandedLists] = useState<Record<string, boolean>>({});
   const [draftItems, setDraftItems] = useState<Record<string, string>>({});
   const [todayKey] = useState<string>(() => localTodayKey());
+
+  function isChecklistExpanded(todo: FamilyTodo): boolean {
+    const explicit = expandedLists[todo.id];
+    if (explicit !== undefined) return explicit;
+    return (todo.items?.length ?? 0) < LONG_LIST_ITEM_THRESHOLD;
+  }
+
+  function toggleChecklistExpanded(todo: FamilyTodo) {
+    const next = !isChecklistExpanded(todo);
+    setExpandedLists((prev) => ({ ...prev, [todo.id]: next }));
+  }
 
   const reportCounts = useCallback(
     (list: FamilyTodo[]) => {
@@ -337,6 +354,10 @@ export function TodoListView({
           ? `Added list “${json.todo.title}”${seedItems.length ? ` with ${seedItems.length} item${seedItems.length === 1 ? "" : "s"}` : ""}.`
           : `Added “${json.todo.title}”.`,
       );
+      if (addForm.kind === "list") {
+        // Keep a freshly created list open so seed items / add-item are visible.
+        setExpandedLists((prev) => ({ ...prev, [json.todo.id]: true }));
+      }
       setAddForm(EMPTY_FORM);
       setShowAddMore(false);
       setShowAdd(false);
@@ -579,82 +600,102 @@ export function TodoListView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="sticky top-0 z-[1] flex flex-wrap items-start justify-between gap-2.5 border-b border-slate-800/80 bg-slate-950/75 px-3.5 py-3 backdrop-blur-md sm:gap-3 sm:px-5">
-        <div className="min-w-0">
-          <div className="mb-0.5 flex items-center gap-2">
-            {wikiConfigured && onBackToWiki ? (
-              <button
-                type="button"
-                className="inline-flex items-center gap-1 rounded-md border border-slate-700/80 bg-slate-900/80 px-2 py-0.5 text-xs font-medium text-slate-200 hover:bg-slate-800 md:hidden"
-                onClick={onBackToWiki}
-              >
-                ← Wiki
-              </button>
-            ) : null}
-            <p className="font-mono text-xs text-slate-500 sm:text-sm">
-              {wikiConfigured ? "todos/list.md" : "Local todo list"}
-            </p>
+      <header className="sticky top-0 z-[1] border-b border-slate-800/80 bg-slate-950/75 px-3 py-1.5 backdrop-blur-md sm:px-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              {wikiConfigured && onBackToWiki ? (
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-700/80 bg-slate-900/80 px-2 py-0.5 text-xs font-medium text-slate-200 hover:bg-slate-800 md:hidden"
+                  onClick={onBackToWiki}
+                >
+                  ← Wiki
+                </button>
+              ) : null}
+              <p className="truncate font-mono text-[11px] text-slate-500 sm:text-xs">
+                {wikiConfigured ? "todos/list.md" : "Local todo list"}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <h2 className="text-lg font-semibold tracking-tight text-white sm:text-xl">Todos</h2>
+              {todos ? (
+                <span className="rounded-full border border-slate-700/80 bg-slate-900/80 px-2 py-0.5 text-[11px] font-medium tabular-nums text-slate-300 sm:text-xs">
+                  {openTodos.length} open
+                </span>
+              ) : null}
+              {overdueCount > 0 ? (
+                <span className="rounded-full border border-rose-700/70 bg-rose-950/60 px-2 py-0.5 text-[11px] font-medium tabular-nums text-rose-200 sm:text-xs">
+                  {overdueCount} overdue
+                </span>
+              ) : null}
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">Todos</h2>
-            {todos ? (
-              <span className="rounded-full border border-slate-700/80 bg-slate-900/80 px-2.5 py-0.5 text-xs font-medium tabular-nums text-slate-300 sm:text-sm">
-                {openTodos.length} open
-              </span>
-            ) : null}
-            {overdueCount > 0 ? (
-              <span className="rounded-full border border-rose-700/70 bg-rose-950/60 px-2.5 py-0.5 text-xs font-medium tabular-nums text-rose-200 sm:text-sm">
-                {overdueCount} overdue
-              </span>
-            ) : null}
-          </div>
-          <p className="mt-1 text-sm text-slate-400 sm:text-base">
-            Chores need a Complete confirm. Checklist lists (shopping, packing) check items off in one tap.
-          </p>
-        </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            className={primaryBtn}
-            onClick={() => {
-              setShowAdd((v) => !v);
-              setError(null);
-              setNotice(null);
-            }}
-          >
-            {showAdd ? "Close" : "+ Add"}
-          </button>
-          <button
-            type="button"
-            className={btn}
-            disabled={Boolean(busy)}
-            onClick={() => void loadTodos()}
-          >
-            {busy === "load" ? "Refreshing…" : "Refresh"}
-          </button>
-          {wikiConfigured && onOpenRawMarkdown ? (
+          <div className="flex shrink-0 items-center gap-1">
             <button
               type="button"
-              className={ghostBtn}
-              disabled={Boolean(busy)}
-              onClick={onOpenRawMarkdown}
-              title="View or edit raw todos/list.md markdown"
+              className={primaryBtn}
+              onClick={() => {
+                setShowAdd((v) => !v);
+                setError(null);
+                setNotice(null);
+              }}
             >
-              Markdown
+              {showAdd ? "Close" : "+ Add"}
             </button>
-          ) : null}
+            <button
+              type="button"
+              className={btn}
+              disabled={Boolean(busy)}
+              onClick={() => void loadTodos()}
+            >
+              {busy === "load" ? "Refreshing…" : "Refresh"}
+            </button>
+            {wikiConfigured && onOpenRawMarkdown ? (
+              <button
+                type="button"
+                className={ghostBtn}
+                disabled={Boolean(busy)}
+                onClick={onOpenRawMarkdown}
+                title="View or edit raw todos/list.md markdown"
+              >
+                Markdown
+              </button>
+            ) : null}
+          </div>
         </div>
+        <button
+          type="button"
+          className="mt-0.5 flex items-center gap-1 rounded px-0.5 py-0.5 text-left text-xs text-slate-500 hover:bg-slate-800/50 hover:text-slate-300"
+          aria-expanded={showHelp}
+          onClick={() => setShowHelp((v) => !v)}
+        >
+          <svg
+            aria-hidden
+            viewBox="0 0 16 16"
+            className={`h-3 w-3 shrink-0 transition-transform ${showHelp ? "rotate-90" : ""}`}
+          >
+            <path fill="currentColor" d="M6 3.5 11 8l-5 4.5V3.5Z" />
+          </svg>
+          <span>{showHelp ? "How checklists work" : "Tips"}</span>
+        </button>
+        {showHelp ? (
+          <p className="mt-0.5 max-w-prose text-xs leading-snug text-slate-400">
+            Chores need a Complete confirm. Checklist lists (shopping, packing) check items off in one
+            tap. Long lists stay collapsed until you expand them.
+          </p>
+        ) : null}
       </header>
 
-      <div className="board-scrollbar min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5 sm:py-5">
+      <div className="board-scrollbar min-h-0 flex-1 overflow-y-auto px-3 py-2.5 sm:px-4 sm:py-3">
         {error ? (
-          <p className="mb-3 rounded-xl border border-amber-800/60 bg-amber-950/40 px-3 py-2 text-base text-amber-100">
+          <p className="mb-2 rounded-lg border border-amber-800/60 bg-amber-950/40 px-2.5 py-1.5 text-sm text-amber-100">
             {error}
           </p>
         ) : null}
         {notice ? (
-          <p className="mb-3 rounded-xl border border-emerald-900/50 bg-emerald-950/30 px-3 py-2 text-base text-emerald-100">
+          <p className="mb-2 rounded-lg border border-emerald-900/50 bg-emerald-950/30 px-2.5 py-1.5 text-sm text-emerald-100">
             {notice}
           </p>
         ) : null}
@@ -662,7 +703,7 @@ export function TodoListView({
         {showAdd ? (
           <form
             onSubmit={(e) => void handleAdd(e)}
-            className="mb-5 rounded-2xl border border-slate-700/80 bg-slate-900/70 p-4"
+            className="mb-3 rounded-xl border border-slate-700/80 bg-slate-900/70 p-3"
             aria-label="Add todo or list"
           >
             <div
@@ -808,7 +849,7 @@ export function TodoListView({
         ) : (
           <>
             {filterOwners.list.length > 0 ? (
-              <div className="mb-4 flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by owner">
+              <div className="mb-2.5 flex flex-wrap items-center gap-1" role="group" aria-label="Filter by owner">
                 <FilterChip
                   active={activeFilter === "__all__"}
                   label={`All (${openTodos.length})`}
@@ -834,27 +875,29 @@ export function TodoListView({
 
             <section aria-label="Open todos">
               {visibleOpen.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-950/35 px-4 py-8 text-center">
-                  <p className="text-xl font-medium text-slate-200">
+                <div className="rounded-xl border border-dashed border-slate-800 bg-slate-950/35 px-3 py-5 text-center">
+                  <p className="text-lg font-medium text-slate-200">
                     {openTodos.length === 0 ? "Nothing open" : "No open todos for this owner"}
                   </p>
-                  <p className="mt-1 text-base text-slate-400">
+                  <p className="mt-0.5 text-sm text-slate-400">
                     {openTodos.length === 0
                       ? "Use + Add todo above or ask the assistant to add one."
                       : "Switch back to All to see everyone's tasks."}
                   </p>
                 </div>
               ) : (
-                <ul className="space-y-2">
+                <ul className="space-y-1.5">
                   {visibleOpen.map((todo) => {
                     const isEditing = editingId === todo.id;
                     const isConfirmingDelete = confirmDeleteId === todo.id;
                     const isConfirmingComplete = confirmCompleteId === todo.id;
                     const status = getTodoDueStatus(todo, todayKey);
+                    const listExpanded = isTodoList(todo) ? isChecklistExpanded(todo) : false;
+                    const listProgress = isTodoList(todo) ? todoListProgress(todo) : null;
                     return (
                       <li
                         key={todo.id}
-                        className="rounded-xl border border-slate-800/90 bg-slate-900/55 px-3.5 py-3 transition-colors hover:border-slate-700/80"
+                        className="rounded-lg border border-slate-800/90 bg-slate-900/55 px-2.5 py-2 transition-colors hover:border-slate-700/80"
                       >
                         {isEditing ? (
                           <form
@@ -945,8 +988,8 @@ export function TodoListView({
                             </div>
                           </div>
                         ) : (
-                          <div className="space-y-2.5">
-                            <div className="flex items-start gap-3">
+                          <div className="space-y-1.5">
+                            <div className="flex items-start gap-2">
                               <button
                                 type="button"
                                 role="checkbox"
@@ -958,36 +1001,64 @@ export function TodoListView({
                                 }
                                 disabled={busy === `toggle:${todo.id}` || busy === "load"}
                                 onClick={() => requestComplete(todo)}
-                                className="mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border-2 border-slate-600 bg-slate-950/70 text-transparent transition-colors hover:border-emerald-400 hover:bg-emerald-950/40 disabled:opacity-50 sm:h-9 sm:w-9"
+                                className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border-2 border-slate-600 bg-slate-950/70 text-transparent transition-colors hover:border-emerald-400 hover:bg-emerald-950/40 disabled:opacity-50 sm:h-8 sm:w-8"
                               >
-                                <CheckIcon className="h-5 w-5" />
+                                <CheckIcon className="h-4 w-4" />
                               </button>
 
                               <div className="min-w-0 flex-1">
-                                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                                  {todo.url && !isTodoList(todo) ? (
+                                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                                  {isTodoList(todo) ? (
+                                    <button
+                                      type="button"
+                                      className="inline-flex items-center gap-1 rounded px-0.5 text-left hover:bg-slate-800/50"
+                                      aria-expanded={listExpanded}
+                                      aria-label={
+                                        listExpanded
+                                          ? `Collapse “${todo.title}” items`
+                                          : `Expand “${todo.title}” items`
+                                      }
+                                      onClick={() => toggleChecklistExpanded(todo)}
+                                    >
+                                      <svg
+                                        aria-hidden
+                                        viewBox="0 0 16 16"
+                                        className={`h-3 w-3 shrink-0 text-slate-400 transition-transform ${
+                                          listExpanded ? "rotate-90" : ""
+                                        }`}
+                                      >
+                                        <path fill="currentColor" d="M6 3.5 11 8l-5 4.5V3.5Z" />
+                                      </svg>
+                                      <span className="text-base font-medium text-white sm:text-lg">
+                                        {todo.title}
+                                      </span>
+                                    </button>
+                                  ) : todo.url ? (
                                     <a
                                       href={todo.url}
                                       target="_blank"
                                       rel="noopener noreferrer"
-                                      className="text-xl font-medium text-sky-200 underline decoration-sky-500/60 underline-offset-4 hover:text-white"
+                                      className="text-base font-medium text-sky-200 underline decoration-sky-500/60 underline-offset-2 hover:text-white sm:text-lg"
                                     >
                                       {todo.title}
                                     </a>
                                   ) : (
-                                    <span className="text-left text-xl font-medium text-white">
+                                    <span className="text-left text-base font-medium text-white sm:text-lg">
                                       {todo.title}
                                     </span>
                                   )}
-                                  {isTodoList(todo) ? (
-                                    <span className="rounded-md border border-slate-700/80 bg-slate-950/70 px-2 py-0.5 text-sm font-medium tabular-nums text-slate-300">
-                                      {(() => {
-                                        const p = todoListProgress(todo);
-                                        return p.total
-                                          ? `${p.done}/${p.total}`
-                                          : "List";
-                                      })()}
-                                    </span>
+                                  {listProgress ? (
+                                    <button
+                                      type="button"
+                                      className="rounded border border-slate-700/80 bg-slate-950/70 px-1.5 py-0.5 text-xs font-medium tabular-nums text-slate-300 hover:border-slate-500 hover:text-white"
+                                      aria-expanded={listExpanded}
+                                      onClick={() => toggleChecklistExpanded(todo)}
+                                      title={listExpanded ? "Collapse items" : "Expand items"}
+                                    >
+                                      {listProgress.total
+                                        ? `${listProgress.done}/${listProgress.total}`
+                                        : "List"}
+                                    </button>
                                   ) : null}
                                   <OwnerBadges owner={todo.owner} />
                                   {todo.dueDate ? (
@@ -997,18 +1068,18 @@ export function TodoListView({
                                   ) : null}
                                 </div>
                                 {todo.notes ? (
-                                  <p className="mt-1 text-base leading-snug text-slate-400">
+                                  <p className="mt-0.5 text-sm leading-snug text-slate-400">
                                     {todo.notes}
                                   </p>
                                 ) : null}
                               </div>
 
-                              <div className="flex shrink-0 items-center gap-1">
+                              <div className="flex shrink-0 items-center gap-0.5">
                                 {isConfirmingDelete ? (
                                   <>
                                     <button
                                       type="button"
-                                      className="rounded-md bg-red-600 px-2.5 py-1.5 text-sm font-semibold text-white hover:bg-red-500 disabled:opacity-50"
+                                      className="rounded-md bg-red-600 px-2 py-1 text-sm font-semibold text-white hover:bg-red-500 disabled:opacity-50"
                                       disabled={Boolean(busy)}
                                       onClick={() => void handleDelete(todo)}
                                     >
@@ -1026,7 +1097,7 @@ export function TodoListView({
                                   <>
                                     <button
                                       type="button"
-                                      className={`${ghostBtn} min-h-11 min-w-11 sm:min-h-0 sm:min-w-0`}
+                                      className={`${ghostBtn} min-h-9 min-w-9 px-2 py-1 sm:min-h-0 sm:min-w-0`}
                                       disabled={Boolean(busy)}
                                       onClick={() => startEditing(todo)}
                                     >
@@ -1034,7 +1105,7 @@ export function TodoListView({
                                     </button>
                                     <button
                                       type="button"
-                                      className="min-h-11 min-w-11 rounded-md px-2.5 py-1.5 text-base font-medium text-slate-400 hover:bg-red-950/60 hover:text-red-200 disabled:opacity-50 sm:min-h-0 sm:min-w-0"
+                                      className="min-h-9 min-w-9 rounded-md px-2 py-1 text-sm font-medium text-slate-400 hover:bg-red-950/60 hover:text-red-200 disabled:opacity-50 sm:min-h-0 sm:min-w-0"
                                       disabled={Boolean(busy)}
                                       onClick={() => {
                                         setConfirmCompleteId(null);
@@ -1048,8 +1119,8 @@ export function TodoListView({
                               </div>
                             </div>
 
-                            {isTodoList(todo) ? (
-                              <div className="ml-0 space-y-1.5 border-l border-slate-800/90 pl-3 sm:ml-12 sm:pl-3">
+                            {isTodoList(todo) && listExpanded ? (
+                              <div className="ml-0 space-y-0 border-l border-slate-800/90 pl-2 sm:ml-10 sm:pl-2">
                                 {(todo.items ?? []).map((item) => {
                                   const itemBusy =
                                     busy === `item:${todo.id}:${item.id}` ||
@@ -1057,7 +1128,7 @@ export function TodoListView({
                                   return (
                                     <div
                                       key={item.id}
-                                      className="flex items-center gap-2.5 rounded-lg px-1 py-1 hover:bg-slate-950/40"
+                                      className="flex items-center gap-1.5 rounded px-0.5 py-px hover:bg-slate-950/40"
                                     >
                                       <button
                                         type="button"
@@ -1070,20 +1141,20 @@ export function TodoListView({
                                         }
                                         disabled={itemBusy || busy === "load"}
                                         onClick={() => void handleToggleItem(todo, item)}
-                                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border-2 transition-colors disabled:opacity-50 ${
+                                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded border-2 transition-colors disabled:opacity-50 ${
                                           item.done
                                             ? "border-emerald-600/80 bg-emerald-600/25 text-emerald-300"
                                             : "border-slate-600 bg-slate-950/70 text-transparent hover:border-emerald-400 hover:bg-emerald-950/40"
                                         }`}
                                       >
-                                        <CheckIcon className="h-4 w-4" />
+                                        <CheckIcon className="h-3 w-3" />
                                       </button>
                                       {item.url ? (
                                         <a
                                           href={item.url}
                                           target="_blank"
                                           rel="noopener noreferrer"
-                                          className={`min-w-0 flex-1 text-base underline decoration-sky-500/50 underline-offset-2 ${
+                                          className={`min-w-0 flex-1 text-sm underline decoration-sky-500/50 underline-offset-2 ${
                                             item.done
                                               ? "text-slate-500 line-through"
                                               : "text-sky-200 hover:text-white"
@@ -1093,7 +1164,7 @@ export function TodoListView({
                                         </a>
                                       ) : (
                                         <span
-                                          className={`min-w-0 flex-1 text-base ${
+                                          className={`min-w-0 flex-1 text-sm ${
                                             item.done
                                               ? "text-slate-500 line-through"
                                               : "text-slate-100"
@@ -1104,7 +1175,7 @@ export function TodoListView({
                                       )}
                                       <button
                                         type="button"
-                                        className="shrink-0 rounded-md px-2 py-1 text-sm text-slate-500 hover:bg-red-950/50 hover:text-red-200 disabled:opacity-50"
+                                        className="shrink-0 rounded px-1 py-0.5 text-sm leading-none text-slate-500 hover:bg-red-950/50 hover:text-red-200 disabled:opacity-50"
                                         disabled={Boolean(busy)}
                                         onClick={() => void handleRemoveItem(todo, item)}
                                         aria-label={`Remove “${item.title}”`}
@@ -1115,14 +1186,14 @@ export function TodoListView({
                                   );
                                 })}
                                 <form
-                                  className="flex flex-wrap items-center gap-2 pt-1"
+                                  className="flex flex-wrap items-center gap-1.5 pt-0.5"
                                   onSubmit={(e) => {
                                     e.preventDefault();
                                     void handleAddItem(todo);
                                   }}
                                 >
                                   <input
-                                    className={`${inputClass} min-w-0 flex-1 py-1.5 text-sm sm:text-base`}
+                                    className={`${inputClass} min-w-0 flex-1 py-1 text-sm`}
                                     placeholder="Add item…"
                                     value={draftItems[todo.id] ?? ""}
                                     onChange={(e) =>
@@ -1167,18 +1238,18 @@ export function TodoListView({
             </section>
 
             {doneTodos.length > 0 ? (
-              <section className="mt-6" aria-label="Completed todos">
-                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <section className="mt-4" aria-label="Completed todos">
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                   <button
                     type="button"
-                    className="flex items-center gap-2 rounded-lg px-2 py-1 text-base font-semibold uppercase tracking-wider text-slate-400 hover:bg-slate-800/60 hover:text-slate-200"
+                    className="flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-sm font-semibold uppercase tracking-wider text-slate-400 hover:bg-slate-800/60 hover:text-slate-200"
                     aria-expanded={showDone}
                     onClick={() => setShowDone((v) => !v)}
                   >
                     <svg
                       aria-hidden
                       viewBox="0 0 16 16"
-                      className={`h-3.5 w-3.5 transition-transform ${showDone ? "rotate-90" : ""}`}
+                      className={`h-3 w-3 transition-transform ${showDone ? "rotate-90" : ""}`}
                     >
                       <path fill="currentColor" d="M6 3.5 11 8l-5 4.5V3.5Z" />
                     </svg>
@@ -1217,11 +1288,11 @@ export function TodoListView({
                 </div>
 
                 {showDone ? (
-                  <ul className="space-y-1.5">
+                  <ul className="space-y-1">
                     {doneTodos.map((todo) => (
                       <li
                         key={todo.id}
-                        className="flex items-center gap-3 rounded-xl border border-slate-800/60 bg-slate-950/40 px-3.5 py-2.5"
+                        className="flex items-center gap-2 rounded-lg border border-slate-800/60 bg-slate-950/40 px-2.5 py-1.5"
                       >
                         <button
                           type="button"
@@ -1230,26 +1301,26 @@ export function TodoListView({
                           aria-label={`Reopen “${todo.title}”`}
                           disabled={busy === `toggle:${todo.id}` || busy === "load"}
                           onClick={() => void handleToggle(todo)}
-                          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border-2 border-emerald-600/80 bg-emerald-600/25 text-emerald-300 transition-colors hover:bg-emerald-600/40 disabled:opacity-50 sm:h-9 sm:w-9"
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border-2 border-emerald-600/80 bg-emerald-600/25 text-emerald-300 transition-colors hover:bg-emerald-600/40 disabled:opacity-50"
                           title="Reopen"
                         >
-                          <CheckIcon className="h-5 w-5" />
+                          <CheckIcon className="h-4 w-4" />
                         </button>
                         <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                            <span className="text-lg text-slate-400 line-through">
+                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                            <span className="text-sm text-slate-400 line-through sm:text-base">
                               {todo.title}
                             </span>
                             {parseTodoOwners(todo.owner).map((name) => (
                               <span
                                 key={name.toLowerCase()}
-                                className="rounded-md border border-slate-800 bg-slate-900/70 px-2 py-0.5 text-sm text-slate-400"
+                                className="rounded border border-slate-800 bg-slate-900/70 px-1.5 py-0.5 text-xs text-slate-400"
                               >
                                 {name}
                               </span>
                             ))}
                             {todo.dueDate ? (
-                              <span className="text-sm text-slate-500">
+                              <span className="text-xs text-slate-500">
                                 {formatTodoDueLabel(todo.dueDate, todayKey)}
                               </span>
                             ) : null}
@@ -1257,7 +1328,7 @@ export function TodoListView({
                         </div>
                         <button
                           type="button"
-                          className="shrink-0 rounded-md px-2.5 py-1.5 text-sm font-medium text-slate-400 hover:bg-red-950/60 hover:text-red-200 disabled:opacity-50"
+                          className="shrink-0 rounded-md px-2 py-1 text-sm font-medium text-slate-400 hover:bg-red-950/60 hover:text-red-200 disabled:opacity-50"
                           disabled={Boolean(busy)}
                           onClick={() => void handleDelete(todo)}
                         >
@@ -1289,7 +1360,7 @@ function FilterChip({
     <button
       type="button"
       onClick={onClick}
-      className={`rounded-full border px-3 py-1 text-sm font-medium transition-colors ${
+      className={`rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors sm:text-sm ${
         active
           ? "border-sky-500/70 bg-sky-500/20 text-white"
           : "border-slate-700/80 bg-slate-900/60 text-slate-300 hover:border-slate-600 hover:text-white"
@@ -1317,7 +1388,7 @@ function DueBadge({
           : "border-slate-700/70 bg-slate-900/70 text-slate-300";
   const prefix = status === "overdue" ? "Overdue · " : "Due ";
   return (
-    <span className={`rounded-md border px-2 py-0.5 text-sm font-medium ${tone}`}>
+    <span className={`rounded border px-1.5 py-0.5 text-xs font-medium ${tone}`}>
       {prefix}
       {label}
     </span>
