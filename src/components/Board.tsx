@@ -214,6 +214,93 @@ function shouldApplySpotifyPlayback(
   return Math.abs(nextMs - prevMs) >= 15_000;
 }
 
+/** Stable key for Status — poll JSON always allocates a new object. */
+function statusBoardKey(s: Status | null | undefined): string {
+  if (!s) return "";
+  return [
+    s.googleLinked ? "1" : "0",
+    s.googleConfigured ? "1" : "0",
+    s.nestConfigured ? "1" : "0",
+    s.spotifyLinked ? "1" : "0",
+    s.spotifyConfigured ? "1" : "0",
+    s.spotifyHasStreamingScope === false
+      ? "0"
+      : s.spotifyHasStreamingScope === true
+        ? "1"
+        : "x",
+    s.hueReady ? "1" : "0",
+    s.hueBridgeIp ?? "",
+    s.huePaired ? "1" : "0",
+    s.weatherConfigured ? "1" : "0",
+    s.catlinkConfigured ? "1" : "0",
+    s.catlinkLinked ? "1" : "0",
+    s.petlibroConfigured ? "1" : "0",
+    s.petlibroLinked ? "1" : "0",
+    s.presenceConfigured ? "1" : "0",
+    s.chatSessionsEnabled ? "1" : "0",
+    s.signedInGoogle?.email ?? "",
+  ].join("\u001f");
+}
+
+function calendarEventBoardKey(ev: CalendarEvent): string {
+  return [
+    ev.id ?? "",
+    ev.etag ?? ev.updated ?? "",
+    ev.summary ?? "",
+    ev.start?.dateTime ?? ev.start?.date ?? "",
+    ev.end?.dateTime ?? ev.end?.date ?? "",
+    ev.location ?? "",
+    ev.sourceCalendarId ?? "",
+    ev.sourceCalendarColor ?? "",
+  ].join("\u001f");
+}
+
+function sameCalendarEvents(a: CalendarEvent[], b: CalendarEvent[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (calendarEventBoardKey(a[i]!) !== calendarEventBoardKey(b[i]!)) return false;
+  }
+  return true;
+}
+
+function sameCalendarOptions(a: CalendarOption[], b: CalendarOption[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (
+      x.id !== y.id ||
+      x.summary !== y.summary ||
+      x.primary !== y.primary ||
+      x.backgroundColor !== y.backgroundColor
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function hueAreasBoardKey(areas: HueArea[]): string {
+  return areas
+    .map(
+      (a) =>
+        `${a.id}\u001f${a.on ? "1" : "0"}\u001f${a.brightness ?? ""}\u001f${a.name}`,
+    )
+    .join("\n");
+}
+
+function sameJsonSnapshot(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a == null || b == null) return a === b;
+  try {
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch {
+    return false;
+  }
+}
+
 const SPOTIFY_PLAYING_POLL_MS = 6_000;
 const SPOTIFY_IDLE_POLL_MS = 30_000;
 
@@ -281,6 +368,28 @@ type PetlibroSnapshot = {
   updatedAt?: string;
   error?: string;
 };
+
+/**
+ * Parallel widget polls used to call setState as each fetch finished, so the
+ * calendar grid re-reconciled N times per board.poll. Collect widget-only
+ * results here and apply once after Promise.all (React batches the sync
+ * setStates into a single commit).
+ */
+type WidgetPollPatch = {
+  areas?: HueArea[];
+  hueAnyLightOn?: boolean;
+  hueError?: string | null;
+  hueNeedsPair?: boolean;
+  catlink?: CatlinkSnapshot | null;
+  catlinkTouched?: boolean;
+  petlibro?: PetlibroSnapshot | null;
+  petlibroTouched?: boolean;
+  indoorClimate?: IndoorClimate | null;
+  indoorTouched?: boolean;
+  presence?: PresenceSnapshot | null;
+  presenceTouched?: boolean;
+};
+
 type SpotifyRecentItem = {
   kind: "track" | "album" | "playlist";
   id: string;
@@ -1434,7 +1543,9 @@ export const Board = memo(function Board({
       if (!sRes.ok) return;
       const s = (await sRes.json()) as Status;
       if (signal?.aborted) return;
-      setStatus(s);
+      setStatus((prev) =>
+        statusBoardKey(prev) === statusBoardKey(s) ? prev : s,
+      );
       setUxActor({
         email: s.signedInGoogle?.email ?? null,
         signedIn: Boolean(s.signedInGoogle?.email),
@@ -1484,6 +1595,8 @@ export const Board = memo(function Board({
       const widgetTasks: Promise<void>[] = [];
       const wantWidget = (key: BoardWidgetKey) =>
         enabled[key] || widgetsExpandedRef.current;
+      /** Widget-only results — applied once after all tasks so calendar does not thrash. */
+      const widgetPatch: WidgetPollPatch = {};
 
       if (s.googleLinked) {
         widgetTasks.push(
@@ -1501,7 +1614,9 @@ export const Board = memo(function Board({
                 calendars: CalendarOption[];
               };
               const options = listData.calendars ?? [];
-              setCalendars(options);
+              setCalendars((prev) =>
+                sameCalendarOptions(prev, options) ? prev : options,
+              );
               const stillExists =
                 selectedCalendarId === "__all__" ||
                 options.some((c) => c.id === selectedCalendarId);
@@ -1535,11 +1650,13 @@ export const Board = memo(function Board({
             if (signal?.aborted) return;
             let rangeEvents: CalendarEvent[] = [];
             if (cRes.status === 401) {
-              setEvents([]);
+              setEvents((prev) => (prev.length === 0 ? prev : []));
             } else if (cRes.ok) {
               const data = (await cRes.json()) as { events: CalendarEvent[] };
               rangeEvents = data.events ?? [];
-              setEvents(rangeEvents);
+              setEvents((prev) =>
+                sameCalendarEvents(prev, rangeEvents) ? prev : rangeEvents,
+              );
             }
 
             // Today strip: derive from the range fetch when today is already
@@ -1553,7 +1670,9 @@ export const Board = memo(function Board({
                 new Date(),
                 tz,
               );
-              setTodayEvents(derived);
+              setTodayEvents((prev) =>
+                sameCalendarEvents(prev, derived) ? prev : derived,
+              );
               parts.push({
                 name: "calendar.events.today",
                 ms: 0,
@@ -1561,7 +1680,7 @@ export const Board = memo(function Board({
                 outcome: classifyObsOutcome(200, 0),
               });
             } else if (cRes.status === 401) {
-              setTodayEvents([]);
+              setTodayEvents((prev) => (prev.length === 0 ? prev : []));
             } else {
               const todayFrom = new Date();
               todayFrom.setHours(0, 0, 0, 0);
@@ -1575,20 +1694,23 @@ export const Board = memo(function Board({
               parts.push(todayPart);
               if (signal?.aborted) return;
               if (tRes.status === 401) {
-                setTodayEvents([]);
+                setTodayEvents((prev) => (prev.length === 0 ? prev : []));
               } else if (tRes.ok) {
                 const data = (await tRes.json()) as { events: CalendarEvent[] };
-                setTodayEvents(data.events ?? []);
+                const next = data.events ?? [];
+                setTodayEvents((prev) =>
+                  sameCalendarEvents(prev, next) ? prev : next,
+                );
               }
             }
           }),
         );
       } else {
-        setCalendars([]);
+        setCalendars((prev) => (prev.length === 0 ? prev : []));
         setSelectedCalendarId("primary");
         clearCalendarExplicitChoice();
-        setEvents([]);
-        setTodayEvents([]);
+        setEvents((prev) => (prev.length === 0 ? prev : []));
+        setTodayEvents((prev) => (prev.length === 0 ? prev : []));
       }
 
       if (s.hueReady && wantWidget("hue")) {
@@ -1603,45 +1725,44 @@ export const Board = memo(function Board({
             const lRes = lTimed.res;
             if (signal?.aborted) return;
             if (hRes.status === 501) {
-              setAreas([]);
-              setHueError(null);
-              setHueNeedsPair(false);
+              widgetPatch.areas = [];
+              widgetPatch.hueError = null;
+              widgetPatch.hueNeedsPair = false;
             } else if (hRes.ok) {
               const data = (await hRes.json()) as { areas: HueArea[] };
-              setAreas(data.areas ?? []);
-              setHueError(null);
-              setHueNeedsPair(false);
+              widgetPatch.areas = data.areas ?? [];
+              widgetPatch.hueError = null;
+              widgetPatch.hueNeedsPair = false;
             } else {
-              setAreas([]);
+              widgetPatch.areas = [];
               const j = (await hRes.json().catch(() => ({}))) as {
                 error?: string;
                 hint?: string;
                 code?: string;
               };
-              setHueError(
+              widgetPatch.hueError =
                 [j.error, j.hint].filter(Boolean).join(" — ") ||
-                  "Hue bridge unreachable",
-              );
-              setHueNeedsPair(hRes.status === 401 || j.code === "unauthorized");
+                "Hue bridge unreachable";
+              widgetPatch.hueNeedsPair =
+                hRes.status === 401 || j.code === "unauthorized";
             }
             if (lRes.ok) {
               const lightData = (await lRes.json()) as {
                 lights?: { on?: boolean; reachable?: boolean }[];
               };
-              setHueAnyLightOn(
+              widgetPatch.hueAnyLightOn =
                 lightData.lights?.some((l) => l.on && l.reachable !== false) ??
-                  false,
-              );
+                false;
             } else {
-              setHueAnyLightOn(false);
+              widgetPatch.hueAnyLightOn = false;
             }
           }),
         );
       } else {
-        setAreas([]);
-        setHueAnyLightOn(false);
-        setHueError(null);
-        setHueNeedsPair(false);
+        widgetPatch.areas = [];
+        widgetPatch.hueAnyLightOn = false;
+        widgetPatch.hueError = null;
+        widgetPatch.hueNeedsPair = false;
       }
 
       if (s.spotifyConfigured && s.spotifyLinked && wantWidget("spotify")) {
@@ -1697,6 +1818,8 @@ export const Board = memo(function Board({
       }
 
       if (s.weatherConfigured) {
+        // Weather feeds calendar day icons — apply as soon as ready (with
+        // equality), do not wait for slow CatLink/Nest in the coalesce batch.
         widgetTasks.push(
           runWidgetTask(async () => {
             const { res: wRes, part } = await timedFetch(
@@ -1707,14 +1830,17 @@ export const Board = memo(function Board({
             parts.push(part);
             if (signal?.aborted) return;
             if (wRes.status === 501) {
-              setWeather(null);
+              setWeather((prev) => (prev == null ? prev : null));
             } else if (wRes.ok) {
-              setWeather((await wRes.json()) as Record<string, unknown>);
+              const next = (await wRes.json()) as Record<string, unknown>;
+              setWeather((prev) =>
+                sameJsonSnapshot(prev, next) ? prev : next,
+              );
             }
           }),
         );
       } else {
-        setWeather(null);
+        setWeather((prev) => (prev == null ? prev : null));
       }
 
       if (s.catlinkConfigured && wantWidget("catlink")) {
@@ -1727,17 +1853,19 @@ export const Board = memo(function Board({
             );
             parts.push(part);
             if (signal?.aborted) return;
+            widgetPatch.catlinkTouched = true;
             if (catRes.status === 501) {
-              setCatlink(null);
+              widgetPatch.catlink = null;
             } else if (catRes.ok) {
-              setCatlink((await catRes.json()) as CatlinkSnapshot);
+              widgetPatch.catlink = (await catRes.json()) as CatlinkSnapshot;
             } else {
-              setCatlink(null);
+              widgetPatch.catlink = null;
             }
           }),
         );
       } else {
-        setCatlink(null);
+        widgetPatch.catlinkTouched = true;
+        widgetPatch.catlink = null;
       }
 
       if (s.petlibroConfigured && wantWidget("petlibro")) {
@@ -1750,23 +1878,25 @@ export const Board = memo(function Board({
             );
             parts.push(part);
             if (signal?.aborted) return;
+            widgetPatch.petlibroTouched = true;
             if (petRes.status === 501) {
-              setPetlibro(null);
+              widgetPatch.petlibro = null;
             } else if (petRes.ok) {
-              setPetlibro((await petRes.json()) as PetlibroSnapshot);
+              widgetPatch.petlibro = (await petRes.json()) as PetlibroSnapshot;
             } else {
               const err = (await petRes.json().catch(() => ({}))) as {
                 error?: string;
               };
-              setPetlibro({
+              widgetPatch.petlibro = {
                 devices: [],
                 error: err.error || "Petlibro unavailable",
-              });
+              };
             }
           }),
         );
       } else {
-        setPetlibro(null);
+        widgetPatch.petlibroTouched = true;
+        widgetPatch.petlibro = null;
       }
 
       if (s.googleLinked && s.nestConfigured && wantWidget("nest")) {
@@ -1779,22 +1909,24 @@ export const Board = memo(function Board({
             );
             parts.push(part);
             if (signal?.aborted) return;
+            widgetPatch.indoorTouched = true;
             const data = (await nRes.json().catch(() => ({}))) as IndoorClimate & {
               error?: string;
             };
             if (nRes.ok) {
-              setIndoorClimate(data);
+              widgetPatch.indoorClimate = data;
             } else {
-              setIndoorClimate({
+              widgetPatch.indoorClimate = {
                 hasData: false,
                 error: data.error || "Nest indoor climate unavailable.",
                 history: data.history,
-              });
+              };
             }
           }),
         );
       } else {
-        setIndoorClimate(null);
+        widgetPatch.indoorTouched = true;
+        widgetPatch.indoorClimate = null;
       }
 
       if (wantWidget("presence")) {
@@ -1807,19 +1939,65 @@ export const Board = memo(function Board({
             );
             parts.push(part);
             if (signal?.aborted) return;
+            widgetPatch.presenceTouched = true;
             if (pRes.ok) {
-              setPresence((await pRes.json()) as PresenceSnapshot);
+              widgetPatch.presence = (await pRes.json()) as PresenceSnapshot;
             } else {
-              setPresence(null);
+              widgetPatch.presence = null;
             }
           }),
         );
       } else {
-        setPresence(null);
+        widgetPatch.presenceTouched = true;
+        widgetPatch.presence = null;
       }
 
       await Promise.all(widgetTasks);
       if (signal?.aborted) return;
+
+      // One sync batch for widget-only state (calendar already applied above).
+      if (widgetPatch.areas !== undefined) {
+        const nextAreas = widgetPatch.areas;
+        setAreas((prev) =>
+          hueAreasBoardKey(prev) === hueAreasBoardKey(nextAreas)
+            ? prev
+            : nextAreas,
+        );
+      }
+      if (widgetPatch.hueAnyLightOn !== undefined) {
+        setHueAnyLightOn((prev) =>
+          prev === widgetPatch.hueAnyLightOn ? prev : widgetPatch.hueAnyLightOn!,
+        );
+      }
+      if (widgetPatch.hueError !== undefined) {
+        setHueError((prev) =>
+          prev === widgetPatch.hueError ? prev : widgetPatch.hueError!,
+        );
+      }
+      if (widgetPatch.hueNeedsPair !== undefined) {
+        setHueNeedsPair((prev) =>
+          prev === widgetPatch.hueNeedsPair ? prev : widgetPatch.hueNeedsPair!,
+        );
+      }
+      if (widgetPatch.catlinkTouched) {
+        const next = widgetPatch.catlink ?? null;
+        setCatlink((prev) => (sameJsonSnapshot(prev, next) ? prev : next));
+      }
+      if (widgetPatch.petlibroTouched) {
+        const next = widgetPatch.petlibro ?? null;
+        setPetlibro((prev) => (sameJsonSnapshot(prev, next) ? prev : next));
+      }
+      if (widgetPatch.indoorTouched) {
+        const next = widgetPatch.indoorClimate ?? null;
+        setIndoorClimate((prev) =>
+          sameJsonSnapshot(prev, next) ? prev : next,
+        );
+      }
+      if (widgetPatch.presenceTouched) {
+        const next = widgetPatch.presence ?? null;
+        setPresence((prev) => (sameJsonSnapshot(prev, next) ? prev : next));
+      }
+
       reportBoardObs({
         kind: "board.poll",
         totalMs: Math.round(performance.now() - pollStarted),
@@ -2182,7 +2360,7 @@ export const Board = memo(function Board({
     }
   }, [spotifyVolumePending, spotifyDevices, spotifyPlayback?.device]);
 
-  function openNewEventModal(forDay?: Date) {
+  const openNewEventModal = useCallback((forDay?: Date) => {
     setNewSummaryKey((k) => k + 1);
     setNewAllDay(false);
     setNewTimes(initialNewEventRange(forDay));
@@ -2191,7 +2369,7 @@ export const Board = memo(function Board({
     setNewByDay([]);
     setNewUntil("");
     setNewEventOpen(true);
-  }
+  }, []);
 
   function onNewAllDayChange(checked: boolean) {
     if (checked) {
@@ -2339,14 +2517,14 @@ export const Board = memo(function Board({
     return true;
   }
 
-  function openEventDetail(ev: CalendarEvent) {
+  const openEventDetail = useCallback((ev: CalendarEvent) => {
     if (!populateEditFields(ev)) {
       setMessage("Could not open this event.");
       return;
     }
     setEditOpen(ev);
     setEventModalMode("view");
-  }
+  }, []);
 
   function beginEditEvent() {
     if (!editOpen) return;
@@ -3480,8 +3658,8 @@ export const Board = memo(function Board({
                             showCalendarSource={selectedCalendarId === "__all__"}
                             canCreateEvent={selectedCalendarId !== "__all__"}
                             timeZone={displayTz.displayTimeZone}
-                            onSelectEvent={(ev) => openEventDetail(ev)}
-                            onCreateOnDay={(day) => openNewEventModal(day)}
+                            onSelectEvent={openEventDetail}
+                            onCreateOnDay={openNewEventModal}
                           />
                         </div>
                       ) : null}
@@ -3505,8 +3683,9 @@ export const Board = memo(function Board({
                           showCalendarSource={selectedCalendarId === "__all__"}
                           comfortable={calendarComfortable}
                           timeZone={displayTz.displayTimeZone}
-                          onSelectEvent={(ev) => openEventDetail(ev)}
-                          onDoubleClickDay={(day) => openNewEventModal(day)}
+                          todayKey={todayDateKey}
+                          onSelectEvent={openEventDetail}
+                          onDoubleClickDay={openNewEventModal}
                         />
                       </div>
                     </>

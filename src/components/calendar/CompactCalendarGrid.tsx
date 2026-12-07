@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { WeatherIcon } from "@/components/WeatherIcon";
 import {
   addDays,
@@ -13,7 +13,6 @@ import {
   timedEventsForCompactDay,
   type GEvent,
 } from "@/lib/calendar-layout";
-import { dateKeyInTimeZone } from "@/lib/display-timezone";
 import type { DailyForecast } from "@/lib/weather";
 
 const WEEKDAY = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
@@ -38,6 +37,8 @@ type Props = {
   comfortable?: boolean;
   /** IANA zone for "today" + timed event placement/labels (browser or Pacific). */
   timeZone?: string;
+  /** Precomputed today key so day cells do not allocate `new Date()` each render. */
+  todayKey?: string;
   onSelectEvent: (ev: GEvent) => void;
   onDoubleClickDay?: (day: Date) => void;
 };
@@ -47,7 +48,16 @@ type SourceEvent = GEvent & {
   sourceCalendarColor?: string | null;
 };
 
-export function CompactCalendarGrid({
+type DayBucket = {
+  allDay: GEvent[];
+  timed: GEvent[];
+};
+
+/**
+ * Memoized 3-week grid. Parent Board re-renders on every widget poll; without
+ * memo + stable event refs the day cells re-filter the full event list ~21×.
+ */
+export const CompactCalendarGrid = memo(function CompactCalendarGrid({
   weekStarts,
   events,
   dailyForecastByDate,
@@ -55,6 +65,7 @@ export function CompactCalendarGrid({
   showCalendarSource = false,
   comfortable = false,
   timeZone,
+  todayKey: todayKeyProp,
   onSelectEvent,
   onDoubleClickDay,
 }: Props) {
@@ -77,6 +88,24 @@ export function CompactCalendarGrid({
     window.addEventListener("resize", updateLimit);
     return () => window.removeEventListener("resize", updateLimit);
   }, []);
+
+  const todayKey = todayKeyProp ?? dateKeyLocal(new Date());
+
+  const eventsByDay = useMemo(() => {
+    const map = new Map<string, DayBucket>();
+    for (const ws of weekStarts) {
+      for (let i = 0; i < 7; i++) {
+        const d = addDays(ws, i);
+        const key = dateKeyLocal(d);
+        if (map.has(key)) continue;
+        map.set(key, {
+          allDay: allDayEventsForCompactDay(events, d, timeZone),
+          timed: timedEventsForCompactDay(events, d, timeZone),
+        });
+      }
+    }
+    return map;
+  }, [weekStarts, events, timeZone]);
 
   const rootText = comfortable
     ? "text-[15px] leading-snug text-slate-200 sm:text-[16px]"
@@ -106,13 +135,14 @@ export function CompactCalendarGrid({
           <div key={ws.getTime()} className="flex min-h-0 min-w-0 flex-1 flex-col">
             <CompactWeekBlock
               weekStartMonday={ws}
-              events={events}
+              eventsByDay={eventsByDay}
               dailyForecastByDate={dailyForecastByDate}
               eventDayWeather={eventDayWeather}
               visibleAllDayLimit={visibleAllDayLimit}
               showCalendarSource={showCalendarSource}
               comfortable={comfortable}
               timeZone={timeZone}
+              todayKey={todayKey}
               onSelectEvent={onSelectEvent}
               onDoubleClickDay={onDoubleClickDay}
             />
@@ -121,28 +151,30 @@ export function CompactCalendarGrid({
       </div>
     </div>
   );
-}
+});
 
 function CompactWeekBlock({
   weekStartMonday,
-  events,
+  eventsByDay,
   dailyForecastByDate,
   eventDayWeather,
   visibleAllDayLimit,
   showCalendarSource,
   comfortable,
   timeZone,
+  todayKey,
   onSelectEvent,
   onDoubleClickDay,
 }: {
   weekStartMonday: Date;
-  events: GEvent[];
+  eventsByDay: Map<string, DayBucket>;
   dailyForecastByDate?: Record<string, DailyForecast>;
   eventDayWeather?: (ev: GEvent, dateKey: string) => EventDayWeather | null;
   visibleAllDayLimit: number;
   showCalendarSource: boolean;
   comfortable: boolean;
   timeZone?: string;
+  todayKey: string;
   onSelectEvent: (ev: GEvent) => void;
   onDoubleClickDay?: (day: Date) => void;
 }) {
@@ -153,14 +185,12 @@ function CompactWeekBlock({
           const weekend = dayIndex >= 5;
           const d = addDays(weekStartMonday, dayIndex);
           const key = dateKeyLocal(d);
-          const todayKey = timeZone
-            ? dateKeyInTimeZone(new Date(), timeZone)
-            : dateKeyLocal(new Date());
           const today = key === todayKey;
-          const allDayList = allDayEventsForCompactDay(events, d, timeZone);
+          const bucket = eventsByDay.get(key);
+          const allDayList = bucket?.allDay ?? [];
           const visibleAllDay = allDayList.slice(0, visibleAllDayLimit);
           const allDayMore = allDayList.length - visibleAllDay.length;
-          const list = timedEventsForCompactDay(events, d, timeZone);
+          const list = bucket?.timed ?? [];
           const visible = list.slice(0, VISIBLE_TIMED);
           const more = list.length - visible.length;
 
