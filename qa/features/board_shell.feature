@@ -34,6 +34,14 @@ Feature: Board shell and access gate
     When I open a gated path such as "/nosuch-gated-page"
     Then I am redirected to "/unlock"
 
+  Scenario: Browser Back stays in-app and does not restart Google Sign-In
+    Given the board is unlocked with a valid fb_user session
+    When I open "/" and switch Board ↔ AI (or phone bottom-bar destinations)
+    Then each switch updates the query via history.pushState (not a full navigation)
+    And browser Back restores the prior tab or destination
+    And Back does not open Google accounts or /api/auth/google/signin
+    And "Sign in with Google" on /unlock uses location.replace so OAuth does not sit under the board in history
+
   Scenario: Sign out returns to unlock
     Given the board is unlocked with a valid fb_user session
     When I POST "/api/auth/signout"

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 
 function errorCopy(key: string): string {
@@ -26,6 +26,7 @@ type UnlockFormProps = {
 
 export function UnlockForm({ googleSignIn }: UnlockFormProps) {
   const searchParams = useSearchParams();
+  const [starting, setStarting] = useState(false);
 
   const nextPath = useMemo(() => {
     const value = searchParams.get("next");
@@ -39,6 +40,29 @@ export function UnlockForm({ googleSignIn }: UnlockFormProps) {
   const displayError = oauthErrorKey ? errorCopy(oauthErrorKey) : "";
 
   const googleHref = `/api/auth/google/signin?next=${encodeURIComponent(nextPath)}`;
+
+  // Already unlocked (e.g. browser Back landed on /unlock): skip the form.
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/auth/me")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json: { signedIn?: boolean } | null) => {
+        if (cancelled || !json?.signedIn) return;
+        window.location.replace(nextPath);
+      })
+      .catch(() => {
+        /* stay on unlock */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [nextPath]);
+
+  const startGoogleSignIn = () => {
+    // Replace /unlock in history so Back after Sign-In does not re-hit OAuth.
+    setStarting(true);
+    window.location.replace(googleHref);
+  };
 
   return (
     <main className="pt-safe pb-safe flex min-h-dvh items-center justify-center bg-slate-950 p-4 text-slate-100">
@@ -57,13 +81,15 @@ export function UnlockForm({ googleSignIn }: UnlockFormProps) {
         ) : null}
 
         {googleSignIn ? (
-          <a
-            href={googleHref}
-            className="mt-5 flex w-full items-center justify-center gap-2 rounded-lg border border-slate-500 bg-white px-4 py-3 text-base font-medium text-slate-900 transition hover:bg-slate-100"
+          <button
+            type="button"
+            onClick={startGoogleSignIn}
+            disabled={starting}
+            className="mt-5 flex w-full items-center justify-center gap-2 rounded-lg border border-slate-500 bg-white px-4 py-3 text-base font-medium text-slate-900 transition hover:bg-slate-100 disabled:opacity-70"
           >
             <GoogleMark />
-            Sign in with Google
-          </a>
+            {starting ? "Redirecting…" : "Sign in with Google"}
+          </button>
         ) : null}
       </div>
     </main>

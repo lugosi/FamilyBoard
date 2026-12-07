@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getGoogleSignInRedirectUri } from "@/lib/app-url";
+import { getAppOrigin, getGoogleSignInRedirectUri } from "@/lib/app-url";
 import {
   buildGoogleSignInAuthUrl,
   isGoogleSignInConfigured,
@@ -10,6 +10,8 @@ import {
   mintGoogleSignInOAuthState,
   safeNextPath,
 } from "@/lib/google-signin-oauth-state";
+import { isValidGoogleSignInSession } from "@/lib/google-signin-sessions";
+import { getUserSessionCookieName } from "@/lib/security-gate";
 
 export async function GET(request: NextRequest) {
   if (!isGoogleSignInConfigured()) {
@@ -23,6 +25,14 @@ export async function GET(request: NextRequest) {
   }
 
   const nextPath = safeNextPath(request.nextUrl.searchParams.get("next"));
+
+  // Browser Back can re-hit this start URL after a successful Sign-In. Skip
+  // Google when a valid session cookie is already present.
+  const existing = request.cookies.get(getUserSessionCookieName())?.value;
+  if (await isValidGoogleSignInSession(existing)) {
+    return NextResponse.redirect(new URL(nextPath, getAppOrigin(request)));
+  }
+
   const { stateParam, cookieValue } = mintGoogleSignInOAuthState(nextPath);
   const redirectUri = getGoogleSignInRedirectUri(request);
   const url = buildGoogleSignInAuthUrl({

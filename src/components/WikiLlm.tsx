@@ -461,7 +461,8 @@ function parseView(raw: string | null | undefined): AiView | null {
   return raw === "chat" || raw === "wiki" || raw === "tools" ? raw : null;
 }
 
-// Same rule as AppShell: query wins, else localStorage; never rewrite the URL.
+// Same rule as AppShell: query wins, else localStorage. AppShell owns History
+// API updates for tabs / mobile destinations (pushState — not router.replace).
 function readInitialView(): AiView {
   try {
     const deep = parseInitialAppDeepLink(window.location.search);
@@ -515,6 +516,7 @@ export const WikiLlm = memo(function WikiLlm({
   externalViewIntent,
   onViewStateChange,
   onTodoCountsChange,
+  onAiHistoryNavigate,
 }: {
   active?: boolean;
   /** Board Ask overlay vs full AI tab. */
@@ -526,6 +528,11 @@ export const WikiLlm = memo(function WikiLlm({
   onViewStateChange?: (state: { view: AiSubView; wikiShowingTodos: boolean }) => void;
   /** Bubbles todo counts up to AppShell's mobile bottom bar badge. */
   onTodoCountsChange?: (counts: { open: number; overdue: number }) => void;
+  /** Desktop AI sub-tabs: let AppShell pushState so Back restores Chat/Todos/Wiki/Tools. */
+  onAiHistoryNavigate?: (loc: {
+    view: AiSubView;
+    wikiFocus: string | null;
+  }) => void;
 }) {
   const isOverlay = variant === "overlay";
   const [status, setStatus] = useState<Status | null>(null);
@@ -1420,6 +1427,10 @@ export const WikiLlm = memo(function WikiLlm({
                         nonce: (prev?.nonce ?? 0) + 1,
                       }));
                       selectView("wiki");
+                      onAiHistoryNavigate?.({
+                        view: "wiki",
+                        wikiFocus: "todos/list.md",
+                      });
                       return;
                     }
                     if (id === "wiki") {
@@ -1428,9 +1439,14 @@ export const WikiLlm = memo(function WikiLlm({
                         nonce: (prev?.nonce ?? 0) + 1,
                       }));
                       selectView("wiki");
+                      onAiHistoryNavigate?.({
+                        view: "wiki",
+                        wikiFocus: null,
+                      });
                       return;
                     }
                     selectView(id);
+                    onAiHistoryNavigate?.({ view: id, wikiFocus: null });
                   }}
                 >
                   {label}
