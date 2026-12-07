@@ -330,7 +330,11 @@ async function catlinkRequest(
     for (const [key, value] of Object.entries(prepared)) {
       url.searchParams.set(key, value);
     }
-    response = await fetch(url, { headers, cache: "no-store" });
+    response = await fetch(url, {
+      headers,
+      cache: "no-store",
+      signal: AbortSignal.timeout(20_000),
+    });
   } else {
     const body = new URLSearchParams();
     for (const [key, value] of Object.entries(prepared)) {
@@ -344,6 +348,7 @@ async function catlinkRequest(
       },
       body,
       cache: "no-store",
+      signal: AbortSignal.timeout(20_000),
     });
   }
 

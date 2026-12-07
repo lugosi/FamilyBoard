@@ -1355,7 +1355,6 @@ export const Board = memo(function Board({
 
   const fetchBoard = useCallback(
     async (signal?: AbortSignal) => {
-      const enabled = widgetEnabledRef.current;
       const sRes = await fetch("/api/auth/status", { signal });
       if (!sRes.ok) return;
       const s = (await sRes.json()) as Status;
@@ -1367,6 +1366,9 @@ export const Board = memo(function Board({
         if (!signal?.aborted && layoutRes.ok) {
           const layoutJson = (await layoutRes.json()) as unknown;
           const nextLayout = normalizeBoardWidgetLayout(layoutJson);
+          // Apply enabled flags before widget fetches so skip/poll decisions
+          // match the server layout on this same pass (not a stale first paint).
+          widgetEnabledRef.current = nextLayout.enabled;
           setWidgetLayout((prev) => {
             if (
               prev.order.length === nextLayout.order.length &&
@@ -1375,13 +1377,14 @@ export const Board = memo(function Board({
             ) {
               return prev;
             }
-            widgetEnabledRef.current = nextLayout.enabled;
             return nextLayout;
           });
         }
       } catch {
         /* keep defaults */
       }
+
+      const enabled = widgetEnabledRef.current;
 
       if (s.googleLinked) {
         let activeCalendarId = selectedCalendarId;
@@ -1451,41 +1454,58 @@ export const Board = memo(function Board({
 
       // Skip cloud/LAN fetches for widgets the wall has turned off. Weather still
       // feeds calendar day icons even when the Weather widget is hidden.
+      // Run enabled widgets in parallel — a slow Hue rediscovery or CatLink
+      // login must not block Spotify / Petlibro / Nest on the same poll.
+      const runWidgetTask = (task: () => Promise<void>) =>
+        task().catch(() => {
+          /* one widget failure must not reject the whole poll */
+        });
+
+      const widgetTasks: Promise<void>[] = [];
+
       if (s.hueReady && enabled.hue) {
-        const [hRes, lRes] = await Promise.all([
-          fetch("/api/hue/areas", { signal }),
-          fetch("/api/hue/lights", { signal }),
-        ]);
-        if (signal?.aborted) return;
-        if (hRes.status === 501) {
-          setAreas([]);
-          setHueError(null);
-          setHueNeedsPair(false);
-        } else if (hRes.ok) {
-          const data = (await hRes.json()) as { areas: HueArea[] };
-          setAreas(data.areas ?? []);
-          setHueError(null);
-          setHueNeedsPair(false);
-        } else {
-          setAreas([]);
-          const j = (await hRes.json().catch(() => ({}))) as {
-            error?: string;
-            hint?: string;
-            code?: string;
-          };
-          setHueError([j.error, j.hint].filter(Boolean).join(" — ") || "Hue bridge unreachable");
-          setHueNeedsPair(hRes.status === 401 || j.code === "unauthorized");
-        }
-        if (lRes.ok) {
-          const lightData = (await lRes.json()) as {
-            lights?: { on?: boolean; reachable?: boolean }[];
-          };
-          setHueAnyLightOn(
-            lightData.lights?.some((l) => l.on && l.reachable !== false) ?? false,
-          );
-        } else {
-          setHueAnyLightOn(false);
-        }
+        widgetTasks.push(
+          runWidgetTask(async () => {
+            const [hRes, lRes] = await Promise.all([
+              fetch("/api/hue/areas", { signal }),
+              fetch("/api/hue/lights", { signal }),
+            ]);
+            if (signal?.aborted) return;
+            if (hRes.status === 501) {
+              setAreas([]);
+              setHueError(null);
+              setHueNeedsPair(false);
+            } else if (hRes.ok) {
+              const data = (await hRes.json()) as { areas: HueArea[] };
+              setAreas(data.areas ?? []);
+              setHueError(null);
+              setHueNeedsPair(false);
+            } else {
+              setAreas([]);
+              const j = (await hRes.json().catch(() => ({}))) as {
+                error?: string;
+                hint?: string;
+                code?: string;
+              };
+              setHueError(
+                [j.error, j.hint].filter(Boolean).join(" — ") ||
+                  "Hue bridge unreachable",
+              );
+              setHueNeedsPair(hRes.status === 401 || j.code === "unauthorized");
+            }
+            if (lRes.ok) {
+              const lightData = (await lRes.json()) as {
+                lights?: { on?: boolean; reachable?: boolean }[];
+              };
+              setHueAnyLightOn(
+                lightData.lights?.some((l) => l.on && l.reachable !== false) ??
+                  false,
+              );
+            } else {
+              setHueAnyLightOn(false);
+            }
+          }),
+        );
       } else {
         setAreas([]);
         setHueAnyLightOn(false);
@@ -1494,20 +1514,25 @@ export const Board = memo(function Board({
       }
 
       if (s.spotifyConfigured && s.spotifyLinked && enabled.spotify) {
-        const pRes = await fetch("/api/spotify/now-playing", { signal });
-        if (signal?.aborted) return;
-        if (pRes.status === 401) {
-          setSpotifyPlayback(null);
-          setSpotifyDevices([]);
-        } else if (pRes.ok) {
-          const data = (await pRes.json()) as { playback?: SpotifyPlayback | null };
-          const playback = data.playback ?? null;
-          setSpotifyPlayback((prev) =>
-            shouldApplySpotifyPlayback(prev, playback) ? playback : prev,
-          );
-        }
-
-        await fetchSpotifyDevices(signal);
+        widgetTasks.push(
+          runWidgetTask(async () => {
+            const pRes = await fetch("/api/spotify/now-playing", { signal });
+            if (signal?.aborted) return;
+            if (pRes.status === 401) {
+              setSpotifyPlayback(null);
+              setSpotifyDevices([]);
+            } else if (pRes.ok) {
+              const data = (await pRes.json()) as {
+                playback?: SpotifyPlayback | null;
+              };
+              const playback = data.playback ?? null;
+              setSpotifyPlayback((prev) =>
+                shouldApplySpotifyPlayback(prev, playback) ? playback : prev,
+              );
+            }
+            await fetchSpotifyDevices(signal);
+          }),
+        );
       } else {
         setSpotifyPlayback(null);
         setSpotifyDevices([]);
@@ -1519,76 +1544,103 @@ export const Board = memo(function Board({
       }
 
       if (s.weatherConfigured) {
-        const wRes = await fetch("/api/weather", { signal });
-        if (signal?.aborted) return;
-        if (wRes.status === 501) {
-          setWeather(null);
-        } else if (wRes.ok) {
-          setWeather((await wRes.json()) as Record<string, unknown>);
-        }
+        widgetTasks.push(
+          runWidgetTask(async () => {
+            const wRes = await fetch("/api/weather", { signal });
+            if (signal?.aborted) return;
+            if (wRes.status === 501) {
+              setWeather(null);
+            } else if (wRes.ok) {
+              setWeather((await wRes.json()) as Record<string, unknown>);
+            }
+          }),
+        );
       } else {
         setWeather(null);
       }
 
       if (s.catlinkConfigured && enabled.catlink) {
-        const catRes = await fetch("/api/catlink", { signal });
-        if (signal?.aborted) return;
-        if (catRes.status === 501) {
-          setCatlink(null);
-        } else if (catRes.ok) {
-          setCatlink((await catRes.json()) as CatlinkSnapshot);
-        } else {
-          setCatlink(null);
-        }
+        widgetTasks.push(
+          runWidgetTask(async () => {
+            const catRes = await fetch("/api/catlink", { signal });
+            if (signal?.aborted) return;
+            if (catRes.status === 501) {
+              setCatlink(null);
+            } else if (catRes.ok) {
+              setCatlink((await catRes.json()) as CatlinkSnapshot);
+            } else {
+              setCatlink(null);
+            }
+          }),
+        );
       } else {
         setCatlink(null);
       }
 
       if (s.petlibroConfigured && enabled.petlibro) {
-        const petRes = await fetch("/api/petlibro", { signal });
-        if (signal?.aborted) return;
-        if (petRes.status === 501) {
-          setPetlibro(null);
-        } else if (petRes.ok) {
-          setPetlibro((await petRes.json()) as PetlibroSnapshot);
-        } else {
-          const err = (await petRes.json().catch(() => ({}))) as { error?: string };
-          setPetlibro({ devices: [], error: err.error || "Petlibro unavailable" });
-        }
+        widgetTasks.push(
+          runWidgetTask(async () => {
+            const petRes = await fetch("/api/petlibro", { signal });
+            if (signal?.aborted) return;
+            if (petRes.status === 501) {
+              setPetlibro(null);
+            } else if (petRes.ok) {
+              setPetlibro((await petRes.json()) as PetlibroSnapshot);
+            } else {
+              const err = (await petRes.json().catch(() => ({}))) as {
+                error?: string;
+              };
+              setPetlibro({
+                devices: [],
+                error: err.error || "Petlibro unavailable",
+              });
+            }
+          }),
+        );
       } else {
         setPetlibro(null);
       }
 
       if (s.googleLinked && s.nestConfigured && enabled.nest) {
-        const nRes = await fetch("/api/nest/indoor", { signal });
-        if (signal?.aborted) return;
-        const data = (await nRes.json().catch(() => ({}))) as IndoorClimate & {
-          error?: string;
-        };
-        if (nRes.ok) {
-          setIndoorClimate(data);
-        } else {
-          setIndoorClimate({
-            hasData: false,
-            error: data.error || "Nest indoor climate unavailable.",
-            history: data.history,
-          });
-        }
+        widgetTasks.push(
+          runWidgetTask(async () => {
+            const nRes = await fetch("/api/nest/indoor", { signal });
+            if (signal?.aborted) return;
+            const data = (await nRes.json().catch(() => ({}))) as IndoorClimate & {
+              error?: string;
+            };
+            if (nRes.ok) {
+              setIndoorClimate(data);
+            } else {
+              setIndoorClimate({
+                hasData: false,
+                error: data.error || "Nest indoor climate unavailable.",
+                history: data.history,
+              });
+            }
+          }),
+        );
       } else {
         setIndoorClimate(null);
       }
 
       if (enabled.presence) {
-        const pRes = await fetch("/api/presence", { signal });
-        if (signal?.aborted) return;
-        if (pRes.ok) {
-          setPresence((await pRes.json()) as PresenceSnapshot);
-        } else {
-          setPresence(null);
-        }
+        widgetTasks.push(
+          runWidgetTask(async () => {
+            const pRes = await fetch("/api/presence", { signal });
+            if (signal?.aborted) return;
+            if (pRes.ok) {
+              setPresence((await pRes.json()) as PresenceSnapshot);
+            } else {
+              setPresence(null);
+            }
+          }),
+        );
       } else {
         setPresence(null);
       }
+
+      await Promise.all(widgetTasks);
     },
     [fetchIso.from, fetchIso.to, selectedCalendarId, fetchSpotifyDevices],
   );
@@ -4887,13 +4939,20 @@ export const Board = memo(function Board({
               };
 
               if (widgetsExpanded) {
-                const keys = widgetLayout.order;
+                // Arrange shows every widget (with enable checkboxes). Otherwise
+                // only enabled widgets — matching fetchBoard skip so we never
+                // leave Petlibro/Indoor stuck on "Loading…" without a poll.
+                const keys = widgetArrangeMode
+                  ? widgetLayout.order
+                  : boardColumnKeys(widgetLayout);
                 return (
                   <div className="columns-1 gap-x-3 sm:columns-2 lg:columns-3 2xl:columns-4">
                     {keys.map((key) => (
                       <div key={key} className="mb-3 min-w-0 break-inside-avoid">
                         {arrangeChrome(key)}
-                        {widgetNodes[key]}
+                        {widgetLayout.enabled[key] || widgetArrangeMode
+                          ? widgetNodes[key]
+                          : null}
                       </div>
                     ))}
                   </div>

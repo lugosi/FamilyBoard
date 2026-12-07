@@ -243,6 +243,8 @@ async function petlibroRequest(
     headers,
     body: JSON.stringify(body),
     cache: "no-store",
+    // Unofficial cloud can stall; don't pin Board/agent behind an open socket.
+    signal: AbortSignal.timeout(20_000),
   });
 
   let payload: Record<string, unknown>;
