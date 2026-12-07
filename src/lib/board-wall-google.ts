@@ -1,7 +1,7 @@
 /**
- * Shared wall / kiosk Google account(s) that keep multi-session web chat history
+ * Shared wall / kiosk Google account(s) that keep one shared web chat thread
  * in `DATA_DIR/agent-chat-sessions.json`. Other signed-in people use personal
- * `.context` instead (no saved session list).
+ * `.context` instead (no saved wall chat history).
  *
  * Env: `BOARD_WALL_GOOGLE_EMAIL` (comma-separated). Default: `teslaziggy@gmail.com`.
  */
@@ -36,7 +36,7 @@ export function isSharedWallGoogleEmail(
 }
 
 /**
- * Persist / list shared web chat sessions only for the wall account (or when
+ * Persist the shared wall chat thread only for the wall account (or when
  * nobody is signed in — local/dev unlocked board). Personal Google Sign-In
  * users rely on `.context` open-loops instead.
  */

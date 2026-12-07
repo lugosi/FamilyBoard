@@ -145,6 +145,20 @@ export async function listChatSessions(): Promise<ChatSessionMeta[]> {
     .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
+/**
+ * One shared wall thread for the kiosk / unlocked board. Prefer the oldest
+ * session (the household stream) so legacy per-monitor chats are not promoted.
+ */
+export async function getOrCreatePrimaryChatSession(): Promise<ChatSession> {
+  const store = await readStore();
+  if (store.sessions.length) {
+    const oldest = [...store.sessions].sort((a, b) => a.createdAt - b.createdAt)[0]!;
+    const live = await getChatSession(oldest.id);
+    if (live) return live;
+  }
+  return createChatSession("Wall chat");
+}
+
 export async function getChatSession(id: string): Promise<ChatSession | null> {
   const store = await readStore();
   const idx = store.sessions.findIndex((s) => s.id === id);

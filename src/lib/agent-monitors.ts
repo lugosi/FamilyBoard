@@ -1,14 +1,13 @@
 /**
- * Crontab-style agent monitors: run a prompt on a schedule, deliver to a
- * persistent AI chat session and/or Slack DMs (per-monitor recipient list).
+ * Crontab-style agent monitors: run a prompt on a schedule, deliver to the
+ * shared wall chat thread and/or Slack DMs (per-monitor recipient list).
  * Built-in “Morning brief” uses the deterministic calendar/weather gatherer.
  */
 
 import { getBackgroundGoogleRedirectUri } from "./app-url";
 import { runFamilyAgent } from "./agent";
 import {
-  createChatSession,
-  getChatSession,
+  getOrCreatePrimaryChatSession,
   saveChatSession,
   type StoredChatTurn,
 } from "./agent-chat-sessions";
@@ -204,21 +203,10 @@ async function deliverWebSession(
     ],
   };
 
-  if (monitor.sessionId) {
-    const existing = await getChatSession(monitor.sessionId);
-    if (existing) {
-      await saveChatSession(existing.id, {
-        title: monitor.title,
-        turns: [...existing.turns, userTurn, modelTurn],
-      });
-      return existing.id;
-    }
-  }
-
-  const session = await createChatSession(monitor.title);
+  // Append to the single wall chat thread (no per-monitor session browsing).
+  const session = await getOrCreatePrimaryChatSession();
   await saveChatSession(session.id, {
-    title: monitor.title,
-    turns: [userTurn, modelTurn],
+    turns: [...session.turns, userTurn, modelTurn],
   });
   return session.id;
 }

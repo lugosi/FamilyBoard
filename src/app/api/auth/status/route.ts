@@ -167,7 +167,7 @@ export async function GET(request: NextRequest) {
      */
     personalContextLink,
     /**
-     * Shared multi-session chat history (wall / unlocked). Personal Sign-In
+     * Shared wall chat thread persistence (wall / unlocked). Personal Sign-In
      * users get false and rely on `.context` instead.
      */
     chatSessionsEnabled: canPersistSharedChatSessions(
