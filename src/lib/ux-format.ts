@@ -196,8 +196,10 @@ export function parseUxEventPayload(raw: unknown): UxEvent | null {
   };
 }
 
-export function formatUxLine(event: UxEvent): string {
-  const ts = new Date().toISOString();
+export function formatUxLine(
+  event: UxEvent,
+  ts: string = new Date().toISOString(),
+): string {
   return `${FB_UX_PREFIX} ${JSON.stringify({
     ts,
     kind: "ux",

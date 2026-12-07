@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { bufferObsEvent, bufferUxEvent } from "./obs-buffer";
 import {
   DEFAULT_OBS_SLOW_MS,
   classifyObsOutcome,
@@ -50,8 +51,11 @@ export function logObsEvent(
           ? "slow"
           : "ok";
   if (!shouldLogObsEvent(outcome, obsMode())) return;
+  const ts = new Date().toISOString();
   // Structured one-liner for TrueNAS / Docker: `grep '\[fb-obs\]'`.
-  console.log(formatObsLine(event, slowMs));
+  console.log(formatObsLine(event, slowMs, ts));
+  // Scrubbed ring buffer for board/API/agent pull (no Docker scrape needed).
+  bufferObsEvent(event, { ts, slowMs });
 }
 
 function stampServerTiming(res: Response, route: string, ms: number, outcome: ObsOutcome): void {
@@ -113,10 +117,12 @@ export function ingestBoardObs(payload: BoardObsPayload): void {
   logObsEvent(payload);
 }
 
-/** Log a privacy-scrubbed UX event (`[fb-ux]`). */
+/** Log a UX event (`[fb-ux]`). Stdout may include allowlist email; buffer is scrubbed. */
 export function logUxEvent(event: UxEvent): void {
   if (!shouldLogUx(uxMode())) return;
-  console.log(formatUxLine(event));
+  const ts = new Date().toISOString();
+  console.log(formatUxLine(event, ts));
+  bufferUxEvent(event, { ts });
 }
 
 export function ingestUxEvent(event: UxEvent): void {
