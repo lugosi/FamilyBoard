@@ -169,14 +169,18 @@ export const wikiTools: AgentTool[] = [
     declaration: {
       name: "edit_wiki_section",
       description:
-        "Safely add to or correct one section of an existing page without touching the rest. mode 'append' adds text at the end of the section (creating the section if missing); 'replace' swaps that section's content. Omit section to append at the end of the page. The text must be about the latest user message, not an earlier topic in the thread.",
+        "Safely add to or correct one section of an existing page without touching the rest. Prefer mode 'append' when adding an item (wishlist, shopping list, note). 'append' adds text at the end of the section (creating the section if missing); 'replace' only when rewriting that section's whole content. Omit section to append at the end of the page. The text must be about the latest user message, not an earlier topic in the thread.",
       parameters: {
         type: "object",
         properties: {
           path: { type: "string", description: "Page path from the index" },
-          section: { type: "string", description: "Section heading, e.g. 'Sizes'" },
+          section: { type: "string", description: "Section heading, e.g. 'Wishlist' or 'Sizes'" },
           text: { type: "string", description: "Markdown to add or the section's new content (no heading)" },
-          mode: { type: "string", enum: ["append", "replace"] },
+          mode: {
+            type: "string",
+            enum: ["append", "replace"],
+            description: "Use append to add an item; replace only to rewrite the whole section",
+          },
         },
         required: ["path", "text", "mode"],
       },

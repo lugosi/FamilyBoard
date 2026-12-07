@@ -56,7 +56,7 @@ export function expireStaleApprovalsInTurns<T extends ApprovalTurnLike>(
 
 /**
  * Stamp approvalResolved on model turns that reference `pendingId`.
- * Used after Approve/Deny so reload does not resurrect the sticky banner.
+ * Used after Approve/Deny so reload does not resurrect an open review card.
  */
 export function markApprovalResolvedInTurns<T extends ApprovalTurnLike>(
   turns: T[],
@@ -142,24 +142,96 @@ export function previewWriteLabel(
       return `Delete “${title}”`;
     }
     case "create_wiki_page":
-      return `Create wiki page “${s(args.title) || "untitled"}” (${s(args.category) || "notes"})`;
-    case "edit_wiki_section": {
-      const page = s(args.path) || "page";
-      const section = s(args.section);
-      const mode = s(args.mode) === "replace" ? "Replace" : "Append to";
-      return section ? `${mode} “${section}” on ${page}` : `${mode} ${page}`;
+      return `Create “${s(args.title) || "untitled"}” (${s(args.category) || "notes"})`;
+    case "edit_wiki_section":
+      return previewEditWikiSectionLabel(args);
+    case "rewrite_wiki_page": {
+      const page = friendlyWikiPageName(s(args.path));
+      const title = s(args.title);
+      return title ? `Rewrite “${title}”` : `Rewrite ${page}`;
     }
-    case "rewrite_wiki_page":
-      return `Rewrite wiki page ${s(args.path) || "(path)"}`;
     case "move_wiki_page":
-      return `Move ${s(args.path) || "?"} → ${s(args.newPath) || "?"}`;
+      return `Move ${friendlyWikiPageName(s(args.path))} → ${friendlyWikiPageName(s(args.newPath))}`;
     case "delete_wiki_page":
-      return `Delete wiki page ${s(args.path) || "?"}`;
+      return `Delete ${friendlyWikiPageName(s(args.path))}`;
     case "save_skill":
       return `Save skill “${s(args.name) || "untitled"}”`;
     default:
       return tool;
   }
+}
+
+/** Human destination + content for staged wiki section edits (not "Replace section on path"). */
+function previewEditWikiSectionLabel(args: Record<string, unknown>): string {
+  const s = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : "");
+  const section = s(args.section);
+  const page = friendlyWikiPageName(s(args.path));
+  const destination = section || page;
+  const snippet = previewWikiTextSnippet(args.text);
+  const mode = s(args.mode) === "replace" ? "replace" : "append";
+
+  if (mode === "append" || looksLikeAdditiveWikiEdit(args.text)) {
+    if (snippet) return `Add “${snippet}” to ${quoteIfNeeded(destination)}`;
+    return `Add to ${quoteIfNeeded(destination)}`;
+  }
+  if (snippet) return `Update ${quoteIfNeeded(destination)} · ${snippet}`;
+  return `Update ${quoteIfNeeded(destination)}`;
+}
+
+function quoteIfNeeded(name: string): string {
+  if (!name) return "the page";
+  if (/^[“"].*[”"]$/.test(name)) return name;
+  return `“${name}”`;
+}
+
+/** people/rose.md → Rose; notes/gift-ideas.md → Gift ideas. */
+export function friendlyWikiPageName(path: string): string {
+  const clean = path.trim().replace(/^\/+/, "");
+  if (!clean) return "the page";
+  const base = clean.split("/").pop() || clean;
+  const stem = base.replace(/\.md$/i, "").replace(/[-_]+/g, " ").trim();
+  if (!stem) return clean;
+  if (stem.toLowerCase() === "open-loops") return "open loops";
+  return stem.replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+/** First meaningful line of staged wiki text for approval copy. */
+export function previewWikiTextSnippet(text: unknown, maxLen = 56): string {
+  if (typeof text !== "string") return "";
+  for (const raw of text.split(/\r?\n/)) {
+    let line = raw.trim();
+    if (!line) continue;
+    line = line
+      .replace(/^#{1,6}\s+/, "")
+      .replace(/^>\s+/, "")
+      .replace(/^[-*+]\s+(\[[ xX]\]\s+)?/, "")
+      .replace(/^\d+[.)]\s+/, "")
+      .replace(/\*\*|__/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!line) continue;
+    if (line.length <= maxLen) return line;
+    return `${line.slice(0, Math.max(1, maxLen - 1)).trimEnd()}…`;
+  }
+  return "";
+}
+
+/**
+ * Short checklist / wishlist-style payloads are almost always "add this item",
+ * even when the model stages mode=replace. Keep approval copy human.
+ */
+function looksLikeAdditiveWikiEdit(text: unknown): boolean {
+  if (typeof text !== "string") return false;
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (!lines.length || lines.length > 3) return false;
+  if (text.trim().length > 180) return false;
+  const bulletish = lines.every((l) =>
+    /^([-*+]|\d+[.)])\s+/.test(l) || l.length < 80,
+  );
+  return bulletish;
 }
 
 function formatPreviewWhen(value: string, timeZone: string): string {

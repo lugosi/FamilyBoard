@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 import {
   expireStaleApprovalsInTurns,
   formatPendingSummary,
+  friendlyWikiPageName,
   isPendingApprovalExpired,
   markApprovalResolvedInTurns,
+  previewWikiTextSnippet,
   previewWriteLabel,
   WRITE_TOOLS_NEEDING_APPROVAL,
 } from "../src/lib/agent-pending-writes-format.ts";
@@ -43,17 +45,60 @@ test("preview labels and summary are readable", () => {
       args: { path: "people/maya.md", section: "Sizes", mode: "append", text: "3" },
       label: previewWriteLabel(
         "edit_wiki_section",
-        { path: "people/maya.md", section: "Sizes", mode: "append" },
+        { path: "people/maya.md", section: "Sizes", mode: "append", text: "shoe 3" },
         "America/Los_Angeles",
       ),
     },
   ];
   assert.match(items[0].label, /Dentist/);
-  assert.match(items[1].label, /Sizes/);
+  assert.match(items[1].label, /Add .*shoe 3.*Sizes/);
   const summary = formatPendingSummary(items);
   assert.match(summary, /Calendar/);
   assert.match(summary, /Wiki/);
   assert.match(summary, /Dentist/);
+});
+
+test("wiki section labels are human add/update copy, not Replace jargon", () => {
+  assert.equal(friendlyWikiPageName("people/rose.md"), "Rose");
+  assert.equal(previewWikiTextSnippet("- [ ] vinyl turntable"), "vinyl turntable");
+  const addLabel = previewWriteLabel(
+    "edit_wiki_section",
+    {
+      path: "people/rose.md",
+      section: "Rose's Wishlist",
+      mode: "append",
+      text: "- vinyl turntable",
+    },
+    "America/Los_Angeles",
+  );
+  assert.match(addLabel, /Add .*vinyl turntable.*Rose's Wishlist/);
+  assert.doesNotMatch(addLabel, /Replace|Append to|people\/rose/i);
+
+  const shortReplace = previewWriteLabel(
+    "edit_wiki_section",
+    {
+      path: "people/rose.md",
+      section: "Rose's Wishlist",
+      mode: "replace",
+      text: "vinyl turntable",
+    },
+    "America/Los_Angeles",
+  );
+  assert.match(shortReplace, /Add .*vinyl turntable.*Rose's Wishlist/);
+  assert.doesNotMatch(shortReplace, /Replace/);
+
+  const longReplace = previewWriteLabel(
+    "edit_wiki_section",
+    {
+      path: "notes/gifts.md",
+      section: "Ideas",
+      mode: "replace",
+      text: "Line one keeps context\nLine two rewrites the section\nLine three is still long enough\nLine four ensures this is not additive",
+    },
+    "America/Los_Angeles",
+  );
+  assert.match(longReplace, /Update .*Ideas/);
+  assert.doesNotMatch(longReplace, /Replace|Append to/);
 });
 
 test("formatPendingSummary can compact long bullet lists for Slack", () => {

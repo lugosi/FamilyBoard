@@ -36,10 +36,8 @@ import {
 import { truncateLines } from "@/lib/tabular";
 import {
   fbBtnApprove,
-  fbBtnApproveLg,
   fbBtnChip,
   fbBtnDeny,
-  fbBtnDenyLg,
   fbBtnSecondarySm,
 } from "@/lib/ui-buttons";
 import { setUxActor, trackUx } from "@/lib/ux-client";
@@ -185,7 +183,7 @@ function approvalOutcomeLabel(outcome: ApprovalResolved | undefined): string {
   if (outcome === "approved") return "Approved";
   if (outcome === "rejected") return "Denied";
   if (outcome === "expired") return "Expired — ask again to retry";
-  return "Needs your approval to write";
+  return "Review before writing";
 }
 
 
@@ -447,21 +445,17 @@ function ApprovalButtons({
   busy,
   onApprove,
   onDeny,
-  size = "md",
 }: {
   pendingId: string;
   busy: string | null;
   onApprove: () => void;
   onDeny: () => void;
-  size?: "md" | "lg";
 }) {
-  const approveClass = size === "lg" ? fbBtnApproveLg : fbBtnApprove;
-  const denyClass = size === "lg" ? fbBtnDenyLg : fbBtnDeny;
   return (
     <div className="flex flex-wrap gap-2">
       <button
         type="button"
-        className={approveClass}
+        className={fbBtnApprove}
         disabled={Boolean(busy)}
         onClick={onApprove}
         aria-label="Approve write"
@@ -470,7 +464,7 @@ function ApprovalButtons({
       </button>
       <button
         type="button"
-        className={denyClass}
+        className={fbBtnDeny}
         disabled={Boolean(busy)}
         onClick={onDeny}
         aria-label="Deny write"
@@ -496,15 +490,29 @@ function ApprovalCard({
   onApprove: () => void;
   onDeny: () => void;
 }) {
+  const itemLabels = pending.items.map((i) => i.label).filter(Boolean);
   return (
     <div
       ref={scrollRef}
       className="mt-4 rounded-2xl border border-amber-600/60 bg-amber-950/40 px-4 py-3.5 text-base leading-relaxed text-amber-50 shadow-[0_0_0_1px_rgba(251,191,36,0.12)]"
     >
       <p className="mb-2 font-semibold text-amber-50">{approvalOutcomeLabel(outcome)}</p>
-      <pre className="mb-3 whitespace-pre-wrap font-sans text-[1.05rem] leading-[1.55] text-amber-50/95">
-        {pending.summary}
-      </pre>
+      {itemLabels.length ? (
+        <ul className="mb-3 list-none space-y-1.5 text-[1.05rem] leading-[1.55] text-amber-50/95">
+          {itemLabels.map((label, i) => (
+            <li key={`${label}-${i}`} className="flex gap-2">
+              <span aria-hidden="true" className="shrink-0 text-amber-200/80">
+                •
+              </span>
+              <span>{label}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <pre className="mb-3 whitespace-pre-wrap font-sans text-[1.05rem] leading-[1.55] text-amber-50/95">
+          {pending.summary}
+        </pre>
+      )}
       {!outcome ? (
         <ApprovalButtons
           pendingId={pending.id}
@@ -3043,33 +3051,6 @@ export const WikiLlm = memo(function WikiLlm({
                     />
                   ))}
                 </ul>
-              ) : null}
-
-              {unresolvedApproval && view === "chat" ? (
-                <div className="flex shrink-0 flex-col gap-2 border-t border-amber-700/50 bg-amber-950/50 px-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-                  <p className="min-w-0 truncate text-sm font-medium text-amber-50 sm:text-base">
-                    Waiting for approval — {unresolvedApproval.pending.summary.split("\n")[0]}
-                  </p>
-                  <ApprovalButtons
-                    pendingId={unresolvedApproval.pending.id}
-                    busy={busy}
-                    size="lg"
-                    onApprove={() =>
-                      void resolveApproval(
-                        unresolvedApproval.index,
-                        "approve",
-                        unresolvedApproval.pending,
-                      )
-                    }
-                    onDeny={() =>
-                      void resolveApproval(
-                        unresolvedApproval.index,
-                        "reject",
-                        unresolvedApproval.pending,
-                      )
-                    }
-                  />
-                </div>
               ) : null}
 
               <input
