@@ -33,6 +33,7 @@ import {
   schedulePresetForCron,
   type SchedulePresetId,
 } from "@/lib/cron";
+import { truncateLines } from "@/lib/tabular";
 import {
   fbBtnApprove,
   fbBtnApproveLg,
@@ -332,10 +333,17 @@ function ChatSessionList({
   );
 }
 
+function attachmentKindLabel(a: ChatAttachment): string {
+  if (a.name.replace(/^\/+/, "").toLowerCase().startsWith("skills/")) return "Skill";
+  if (a.kind === "sheet") return "Sheet";
+  if (a.kind === "image") return "Photo";
+  return "File";
+}
+
 function AttachmentChip({ a, onRemove }: { a: ChatAttachment; onRemove?: () => void }) {
   return (
     <li className="flex max-w-full items-center gap-2 rounded-lg border border-emerald-800/60 bg-emerald-950/30 px-2.5 py-1 text-sm text-emerald-50">
-      <span className="font-medium">{a.kind === "sheet" ? "Sheet" : a.kind === "image" ? "Photo" : "File"}</span>
+      <span className="font-medium">{attachmentKindLabel(a)}</span>
       <span className="truncate">{a.name}</span>
       <span className="shrink-0 text-emerald-200/70">· {a.summary}</span>
       {onRemove ? (
@@ -352,17 +360,67 @@ function AttachmentChip({ a, onRemove }: { a: ChatAttachment; onRemove?: () => v
   );
 }
 
-/** Same clip-tag shape as AttachmentChip — skill used for this model turn. */
-function SkillChip({ skill }: { skill: AgentSkillUsed }) {
+/** Name-only trust tag — tap clips the skill into chat (same path as Add to chat). */
+function SkillChip({
+  skill,
+  busy,
+  onClip,
+}: {
+  skill: AgentSkillUsed;
+  busy: boolean;
+  onClip: (skill: AgentSkillUsed) => void;
+}) {
   return (
-    <li
-      className="flex max-w-full items-center gap-2 rounded-lg border border-emerald-800/60 bg-emerald-950/30 px-2.5 py-1 text-sm text-emerald-50"
-      title={skill.path}
-    >
-      <span className="font-medium">Skill</span>
-      <span className="truncate">{skill.title}</span>
+    <li className="max-w-full">
+      <button
+        type="button"
+        className="flex max-w-full items-center gap-2 rounded-lg border border-emerald-800/60 bg-emerald-950/30 px-2.5 py-1 text-sm text-emerald-50 hover:border-emerald-600 hover:bg-emerald-900/40 disabled:opacity-50"
+        title={`Clip “${skill.title}” to chat to update it`}
+        aria-label={`Clip skill ${skill.title} to chat`}
+        disabled={busy}
+        onClick={() => onClip(skill)}
+      >
+        <span className="font-medium">Skill</span>
+        <span className="truncate">{skill.title}</span>
+      </button>
     </li>
   );
+}
+
+/** Match WikiBrowser “Add to chat”: path name + title/summary + markdown body. */
+function skillPageToAttachment(page: {
+  path: string;
+  title: string;
+  summary?: string;
+  body: string;
+}): ChatAttachment {
+  let body = page.body.replace(/^\s+/, "");
+  const m = body.match(/^#\s+(.+)\n?/);
+  if (m && m[1].trim().toLowerCase() === page.title.trim().toLowerCase()) {
+    body = body.slice(m[0].length);
+  }
+  const cut = truncateLines(`# ${page.title}\n\n${body.trim()}\n`);
+  const summary = page.summary?.trim() || page.title;
+  return {
+    name: page.path.replace(/^\/+/, ""),
+    kind: "text",
+    summary: cut.truncated ? `${summary} · truncated` : summary,
+    text: cut.text,
+    ...(cut.truncated ? { truncated: true } : {}),
+  };
+}
+
+function skillStubAttachment(skill: AgentSkillUsed): ChatAttachment {
+  const cut = truncateLines(
+    `# ${skill.title}\n\nWiki path: ${skill.path}\n\n(Skill page not loaded from the wiki — ask the assistant to read or update ${skill.path}.)\n`,
+  );
+  return {
+    name: skill.path.replace(/^\/+/, ""),
+    kind: "text",
+    summary: skill.title,
+    text: cut.text,
+    ...(cut.truncated ? { truncated: true } : {}),
+  };
 }
 
 function visibleActions(
@@ -1018,6 +1076,49 @@ export const WikiLlm = memo(function WikiLlm({
       setBusy(null);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
+  }
+
+  /** Clip a used skill into the composer so the family can ask the agent to update it. */
+  async function clipSkillToChat(skill: AgentSkillUsed) {
+    if (busy) return;
+    const path = skill.path.replace(/^\/+/, "");
+    if (pending.some((a) => a.name.replace(/^\/+/, "") === path)) {
+      setNote(`“${skill.title}” is already clipped to this message.`);
+      selectView("chat");
+      window.setTimeout(() => focusPrompt({ force: true }), 0);
+      return;
+    }
+    if (pending.length >= 3) {
+      setError("Attach up to 3 files per message.");
+      return;
+    }
+    setBusy("clip-skill");
+    setError(null);
+    setNote(null);
+    let attachment: ChatAttachment = skillStubAttachment(skill);
+    try {
+      const res = await fetch(`/api/wiki/page?path=${encodeURIComponent(path)}`);
+      const json = await parseJsonSafe<{
+        page?: { path: string; title: string; summary?: string; body: string };
+        error?: string;
+      }>(res);
+      if (res.ok && json.page) {
+        attachment = skillPageToAttachment(json.page);
+      }
+    } catch {
+      /* stub already set — wiki missing/unconfigured */
+    }
+    setPending((prev) => {
+      if (prev.some((a) => a.name.replace(/^\/+/, "") === attachment.name.replace(/^\/+/, ""))) {
+        return prev;
+      }
+      if (prev.length >= 3) return prev;
+      return [...prev, attachment];
+    });
+    setNote(`Clipped “${skill.title}” — ask the assistant to update it.`);
+    setBusy(null);
+    selectView("chat");
+    window.setTimeout(() => focusPrompt({ force: true }), 0);
   }
 
   function stopChat() {
@@ -2779,7 +2880,12 @@ export const WikiLlm = memo(function WikiLlm({
                                 aria-label="Skills used"
                               >
                                 {m.skillsUsed.map((s) => (
-                                  <SkillChip key={s.path} skill={s} />
+                                  <SkillChip
+                                    key={s.path}
+                                    skill={s}
+                                    busy={Boolean(busy)}
+                                    onClip={(skill) => void clipSkillToChat(skill)}
+                                  />
                                 ))}
                               </ul>
                             ) : null}
