@@ -25,6 +25,7 @@ import type {
 } from "@/lib/agent-chat-sessions";
 import {
   expireStaleApprovalsInTurns,
+  formatPendingBannerLine,
   isPendingApprovalExpired,
 } from "@/lib/agent-pending-writes-format";
 import {
@@ -185,7 +186,7 @@ function approvalOutcomeLabel(outcome: ApprovalResolved | undefined): string {
   if (outcome === "approved") return "Approved";
   if (outcome === "rejected") return "Denied";
   if (outcome === "expired") return "Expired — ask again to retry";
-  return "Needs your approval to write";
+  return "Review before writing";
 }
 
 
@@ -496,15 +497,29 @@ function ApprovalCard({
   onApprove: () => void;
   onDeny: () => void;
 }) {
+  const itemLabels = pending.items.map((i) => i.label).filter(Boolean);
   return (
     <div
       ref={scrollRef}
       className="mt-4 rounded-2xl border border-amber-600/60 bg-amber-950/40 px-4 py-3.5 text-base leading-relaxed text-amber-50 shadow-[0_0_0_1px_rgba(251,191,36,0.12)]"
     >
       <p className="mb-2 font-semibold text-amber-50">{approvalOutcomeLabel(outcome)}</p>
-      <pre className="mb-3 whitespace-pre-wrap font-sans text-[1.05rem] leading-[1.55] text-amber-50/95">
-        {pending.summary}
-      </pre>
+      {itemLabels.length ? (
+        <ul className="mb-3 list-none space-y-1.5 text-[1.05rem] leading-[1.55] text-amber-50/95">
+          {itemLabels.map((label, i) => (
+            <li key={`${label}-${i}`} className="flex gap-2">
+              <span aria-hidden="true" className="shrink-0 text-amber-200/80">
+                •
+              </span>
+              <span>{label}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <pre className="mb-3 whitespace-pre-wrap font-sans text-[1.05rem] leading-[1.55] text-amber-50/95">
+          {pending.summary}
+        </pre>
+      )}
       {!outcome ? (
         <ApprovalButtons
           pendingId={pending.id}
@@ -655,10 +670,36 @@ export const WikiLlm = memo(function WikiLlm({
   }
 
   const unresolvedPendingId = unresolvedApproval?.pending.id ?? null;
+  /** Sticky banner only when the in-chat review card is off-screen (card stays primary). */
+  const [approvalCardInView, setApprovalCardInView] = useState(true);
   useEffect(() => {
-    if (!unresolvedPendingId) return;
+    if (!unresolvedPendingId) {
+      setApprovalCardInView(true);
+      return;
+    }
     approvalCardRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [unresolvedPendingId]);
+  useEffect(() => {
+    if (!unresolvedPendingId) return;
+    const el = approvalCardRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setApprovalCardInView(false);
+      return;
+    }
+    const io = new IntersectionObserver(
+      ([entry]) => setApprovalCardInView(Boolean(entry?.isIntersecting)),
+      { root: null, threshold: 0.35 },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [unresolvedPendingId, unresolvedApproval?.index, chat.length]);
+  const showApprovalBanner =
+    Boolean(unresolvedApproval) && view === "chat" && !approvalCardInView;
+  const approvalBannerLine = unresolvedApproval
+    ? formatPendingBannerLine(unresolvedApproval.pending.items, {
+        summary: unresolvedApproval.pending.summary,
+      })
+    : "";
   const [wikiRefreshKey, setWikiRefreshKey] = useState(0);
 
   const selectView = useCallback((next: AiView) => {
@@ -3045,11 +3086,21 @@ export const WikiLlm = memo(function WikiLlm({
                 </ul>
               ) : null}
 
-              {unresolvedApproval && view === "chat" ? (
-                <div className="flex shrink-0 flex-col gap-2 border-t border-amber-700/50 bg-amber-950/50 px-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-                  <p className="min-w-0 truncate text-sm font-medium text-amber-50 sm:text-base">
-                    Waiting for approval — {unresolvedApproval.pending.summary.split("\n")[0]}
-                  </p>
+              {showApprovalBanner && unresolvedApproval ? (
+                <div className="flex shrink-0 flex-col gap-2 border-t border-amber-700/40 bg-amber-950/35 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+                  <button
+                    type="button"
+                    className="min-w-0 truncate text-left text-sm text-amber-100/90 hover:text-amber-50 sm:text-base"
+                    onClick={() =>
+                      approvalCardRef.current?.scrollIntoView({
+                        behavior: "smooth",
+                        block: "nearest",
+                      })
+                    }
+                  >
+                    <span className="font-medium text-amber-50/80">Still needs Approve — </span>
+                    {approvalBannerLine}
+                  </button>
                   <ApprovalButtons
                     pendingId={unresolvedApproval.pending.id}
                     busy={busy}

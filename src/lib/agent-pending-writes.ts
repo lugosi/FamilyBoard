@@ -10,6 +10,7 @@ import {
 
 export {
   expireStaleApprovalsInTurns,
+  formatPendingBannerLine,
   formatPendingSummary,
   isPendingApprovalExpired,
   markApprovalResolvedInTurns,

@@ -75,10 +75,17 @@ Feature: WikiLLM AI tab
   Scenario: Assistant updates the calendar
     Given auth status has googleLinked true and geminiConfigured true
     When I send "Add dentist next Tuesday at 3pm"
-    Then the reply shows a Review before writing card with Approve / Cancel
+    Then the reply shows a Review before writing card with Approve / Deny
     And an action chip starting with "Proposed:"
     When I click Approve
     Then the reply confirms the add and the event appears on the Board calendar after refresh
+
+  Scenario: Wiki section approval uses human add labels
+    Given auth status has wikilmGithubConfigured true and geminiConfigured true
+    When I send "Add a vinyl turntable to Rose's wishlist"
+    Then the Review before writing card lists a human label like Add “vinyl turntable” to “Rose's Wishlist” (not Replace-section jargon)
+    And Approve / Deny are on that in-chat card first
+    And the sticky bottom banner only appears if that card is scrolled out of view, repeating the same one-liner
 
   Scenario: Inbox drop-box and scan
     Given auth status has gmailReady true
