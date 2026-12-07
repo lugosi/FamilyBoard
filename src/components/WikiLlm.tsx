@@ -33,7 +33,8 @@ import {
   schedulePresetForCron,
   type SchedulePresetId,
 } from "@/lib/cron";
-import { truncateLines } from "@/lib/tabular";
+import { isCalendarEventAttachment } from "@/lib/calendar-chat-clip";
+import { truncateLines, type ChatAttachment } from "@/lib/tabular";
 import {
   fbBtnApprove,
   fbBtnChip,
@@ -146,16 +147,6 @@ type PendingApproval = {
   summary: string;
   items: { tool: string; label: string }[];
   expiresAt: string;
-};
-
-type ChatAttachment = {
-  name: string;
-  kind: "sheet" | "text" | "image";
-  summary: string;
-  text: string;
-  truncated?: boolean;
-  data?: string;
-  mimeType?: string;
 };
 
 type ChatTurn = {
@@ -275,6 +266,7 @@ const ATTACH_ACCEPT =
 
 function attachmentKindLabel(a: ChatAttachment): string {
   if (a.name.replace(/^\/+/, "").toLowerCase().startsWith("skills/")) return "Skill";
+  if (isCalendarEventAttachment(a)) return "Event";
   if (a.kind === "sheet") return "Sheet";
   if (a.kind === "image") return "Photo";
   return "File";
@@ -517,11 +509,18 @@ export type AiViewIntent = {
   nonce: number;
 };
 
+/** Board/calendar (or other surfaces) clip into the composer — same path as wiki Add to chat. */
+export type AiClipIntent = {
+  attachment: ChatAttachment;
+  nonce: number;
+};
+
 export const WikiLlm = memo(function WikiLlm({
   active = true,
   variant = "page",
   onClose,
   externalViewIntent,
+  externalClipIntent,
   onViewStateChange,
   onTodoCountsChange,
   onAiHistoryNavigate,
@@ -532,6 +531,8 @@ export const WikiLlm = memo(function WikiLlm({
   onClose?: () => void;
   /** Imperative view/page jump from mobile bottom nav or shortcuts. */
   externalViewIntent?: AiViewIntent | null;
+  /** Attach a clipped item (calendar event, etc.) and focus chat. */
+  externalClipIntent?: AiClipIntent | null;
   /** Reports active AI view + whether Wiki is showing Todos (for mobile nav). */
   onViewStateChange?: (state: { view: AiSubView; wikiShowingTodos: boolean }) => void;
   /** Bubbles todo counts up to AppShell's mobile bottom bar badge. */
@@ -582,6 +583,7 @@ export const WikiLlm = memo(function WikiLlm({
   const [pickedView, setPickedView] = useState<AiView | null>(null);
   const view = isOverlay ? "chat" : (pickedView ?? storedView);
   const lastIntentNonceRef = useRef<number | null>(null);
+  const lastClipNonceRef = useRef<number | null>(null);
   const queryFocusAppliedRef = useRef(false);
 
   let unresolvedApproval: { index: number; pending: PendingApproval } | null = null;
@@ -946,6 +948,32 @@ export const WikiLlm = memo(function WikiLlm({
     if (!active || view !== "chat" || skillForm !== null) return;
     composerRef.current?.focus(opts);
   }, [active, view, skillForm]);
+
+  // Board calendar (and similar) “Add to chat” — same pending-attachment path as wiki clips.
+  useEffect(() => {
+    if (!externalClipIntent) return;
+    if (lastClipNonceRef.current === externalClipIntent.nonce) return;
+    lastClipNonceRef.current = externalClipIntent.nonce;
+    const attachment = externalClipIntent.attachment;
+    // Defer setState — react-hooks/set-state-in-effect forbids sync updates here
+    // (same pattern as externalViewIntent / wikiKeepAlive).
+    const t = window.setTimeout(() => {
+      setPending((prev) => {
+        if (prev.some((a) => a.name === attachment.name && a.text === attachment.text)) {
+          return prev;
+        }
+        if (prev.length >= 3) {
+          setError("Attach up to 3 files per message.");
+          return prev;
+        }
+        setError(null);
+        return [...prev, attachment];
+      });
+      if (!isOverlay) selectView("chat");
+      focusPrompt({ force: true });
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [externalClipIntent, focusPrompt, isOverlay, selectView]);
 
   useEffect(() => {
     if (busy === "chat") return;
