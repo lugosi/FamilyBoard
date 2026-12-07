@@ -20,6 +20,8 @@ import {
   pathForNewPage,
   searchPages,
   splitWikiSections,
+  countChecklistItems,
+  toggleChecklistItemInBody,
   toWikiPage,
   withChanges,
 } from "../src/lib/wiki-format.ts";
@@ -354,4 +356,24 @@ test("index lists pages, prioritizes folders, and truncates with a pointer to se
   assert.doesNotMatch(packed, /INDEX\.md/);
   // Tight budget still keeps the higher-priority people page before dropping recipes.
   assert.ok(packed.indexOf("people/members.md") < packed.indexOf("recipes/long.md") || !packed.includes("recipes/long.md"));
+});
+
+test("countChecklistItems and toggleChecklistItemInBody handle shopping lists", () => {
+  const body = `# Black Friday
+
+## Electronics
+- [ ] Headphones
+- [x] Batteries
+- not a task
+\`\`\`
+- [ ] inside fence
+\`\`\`
+- [ ] USB-C hub
+`;
+  assert.equal(countChecklistItems(body), 3);
+  const checked = toggleChecklistItemInBody(body, 0, true);
+  assert.match(checked, /^- \[x\] Headphones$/m);
+  const reopened = toggleChecklistItemInBody(checked, 1, false);
+  assert.match(reopened, /^- \[ \] Batteries$/m);
+  assert.equal(toggleChecklistItemInBody(body, 99), null);
 });

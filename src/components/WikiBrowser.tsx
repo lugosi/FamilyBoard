@@ -5,7 +5,13 @@ import { ChatMarkdown } from "@/components/ChatMarkdown";
 import { TodoListView } from "@/components/TodoListView";
 import { truncateLines, type ChatAttachment } from "@/lib/tabular";
 import { getTodoDueStatus, type FamilyTodo } from "@/lib/todo-wiki-format";
-import { splitWikiSections, type WikiSectionSlice } from "@/lib/wiki-format";
+import {
+  countChecklistItems,
+  splitWikiSections,
+  toggleChecklistItemInBody,
+  withChanges,
+  type WikiSectionSlice,
+} from "@/lib/wiki-format";
 
 const TODOS_PAGE_PATH = "todos/list.md";
 
@@ -211,7 +217,7 @@ export function WikiBrowser({
       setPage(json.page);
       selectedRef.current = json.page.path;
       setSelected(json.page.path);
-      // Reveal the category that owns this page; keep sections collapsed.
+      // Reveal the category that owns this page.
       const catKey = json.page.category || "_root";
       setExpandedCats((prev) => {
         if (prev.has(catKey)) return prev;
@@ -219,6 +225,13 @@ export function WikiBrowser({
         next.add(catKey);
         return next;
       });
+      // Shopping / packing lists hide their checkboxes when ## sections stay
+      // collapsed — open any section that already has a task list.
+      const { sections: pageSections } = splitWikiSections(bodyWithoutTitle(json.page));
+      const withLists = pageSections
+        .filter((s) => countChecklistItems(s.body) > 0)
+        .map((s) => s.title);
+      if (withLists.length) setExpandedSections(new Set(withLists));
     } catch (e) {
       if (selectedRef.current !== path) return;
       setPage(null);
@@ -259,8 +272,12 @@ export function WikiBrowser({
   useEffect(() => {
     if (!active || !focusPath) return;
     if (focusNonce !== undefined && lastFocusNonceRef.current === focusNonce) return;
-    lastFocusNonceRef.current = focusNonce;
+    // Defer the open, but only mark the nonce consumed after the timeout fires.
+    // Marking it first made React Strict Mode (and any quick re-run) cancel the
+    // open and then skip the retry — mobile Todos / PWA shortcuts landed on the
+    // wiki index with no checklist.
     const t = window.setTimeout(() => {
+      lastFocusNonceRef.current = focusNonce;
       if (focusPath === "__index__") {
         clearSelectionToIndex();
         return;
@@ -329,6 +346,20 @@ export function WikiBrowser({
 
   const viewBody = useMemo(() => (page ? bodyWithoutTitle(page) : ""), [page]);
   const { preamble, sections } = useMemo(() => splitWikiSections(viewBody), [viewBody]);
+  const preambleChecklistCount = useMemo(() => countChecklistItems(preamble), [preamble]);
+  const checklistOffsets = useMemo(
+    () =>
+      sections.reduce<{ offsets: number[]; running: number }>(
+        (acc, section) => ({
+          offsets: [...acc.offsets, acc.running],
+          running: acc.running + countChecklistItems(section.body),
+        }),
+        { offsets: [], running: preambleChecklistCount },
+      ).offsets,
+    [preambleChecklistCount, sections],
+  );
+  const pageHasChecklists =
+    preambleChecklistCount > 0 || sections.some((s) => countChecklistItems(s.body) > 0);
 
   async function run<T>(key: string, fn: () => Promise<T>): Promise<T | undefined> {
     setBusy(key);
@@ -357,6 +388,28 @@ export function WikiBrowser({
     setMode("view");
     setNotice("Saved.");
     void loadList();
+  }
+
+  async function toggleChecklist(index: number, nextChecked: boolean) {
+    if (!page || busy) return;
+    const nextBody = toggleChecklistItemInBody(page.body, index, nextChecked);
+    if (nextBody == null || nextBody === page.body) return;
+    const content = withChanges(page.content, {
+      body: nextBody,
+      updated: localTodayKey(),
+    });
+    const json = await run("checklist", () =>
+      control<{ page: WikiPage }>({
+        action: "save_page",
+        path: page.path,
+        sha: page.sha,
+        content,
+      }),
+    );
+    if (!json) return;
+    setPage(json.page);
+    setNotice(nextChecked ? "Checked off." : "Reopened.");
+    if (isTodosPagePath(json.page.path)) void loadTodoCounts();
   }
 
   async function movePage() {
@@ -897,9 +950,20 @@ export function WikiBrowser({
                   </div>
                 ) : null}
 
+                {pageHasChecklists ? (
+                  <p className="mb-3 text-sm text-slate-400 sm:text-base">
+                    Tap a box to check items off — works for shopping lists and other wiki checklists.
+                  </p>
+                ) : null}
+
                 {preamble.trim() ? (
                   <div className="mb-5">
-                    <ChatMarkdown size="wiki" onRelativeLink={openLink}>
+                    <ChatMarkdown
+                      size="wiki"
+                      onRelativeLink={openLink}
+                      onToggleChecklist={(index, next) => void toggleChecklist(index, next)}
+                      checklistBaseIndex={0}
+                    >
                       {preamble}
                     </ChatMarkdown>
                   </div>
@@ -907,7 +971,7 @@ export function WikiBrowser({
 
                 {sections.length ? (
                   <div className="space-y-2.5">
-                    {sections.map((section) => {
+                    {sections.map((section, sectionIndex) => {
                       const open = expandedSections.has(section.title);
                       return (
                         <section
@@ -939,7 +1003,12 @@ export function WikiBrowser({
                           {open ? (
                             <div className="px-3 py-3.5 sm:px-4">
                               {section.body.trim() ? (
-                                <ChatMarkdown size="wiki" onRelativeLink={openLink}>
+                                <ChatMarkdown
+                                  size="wiki"
+                                  onRelativeLink={openLink}
+                                  onToggleChecklist={(index, next) => void toggleChecklist(index, next)}
+                                  checklistBaseIndex={checklistOffsets[sectionIndex] ?? 0}
+                                >
                                   {section.body}
                                 </ChatMarkdown>
                               ) : (

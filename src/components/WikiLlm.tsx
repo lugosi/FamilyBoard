@@ -1355,25 +1355,58 @@ export const WikiLlm = memo(function WikiLlm({
             aria-label="Assistant view"
             className="hidden gap-1 rounded-md bg-slate-900 p-0.5 md:flex"
           >
-            {(["chat", "wiki", "tools"] as const).map((v) => (
-              <button
-                key={v}
-                type="button"
-                role="tab"
-                aria-selected={view === v}
-                className={`rounded-md px-3.5 py-2 text-lg font-medium ${
-                  view === v ? "bg-slate-700 text-white" : "text-slate-400 hover:text-slate-200"
-                }`}
-                onClick={() => selectView(v)}
-              >
-                {v === "chat" ? "Chat" : v === "wiki" ? "Wiki" : "Tools"}
-                {v === "tools" && unprocessed > 0 ? (
-                  <span className="ml-1.5 inline-flex min-w-[1.25rem] justify-center rounded-md bg-sky-600 px-1.5 text-sm text-white">
-                    {unprocessed}
-                  </span>
-                ) : null}
-              </button>
-            ))}
+            {(
+              [
+                { id: "chat" as const, label: "Chat" },
+                { id: "todos" as const, label: "Todos" },
+                { id: "wiki" as const, label: "Wiki" },
+                { id: "tools" as const, label: "Tools" },
+              ] as const
+            ).map(({ id, label }) => {
+              const selected =
+                id === "todos"
+                  ? view === "wiki" && wikiShowingTodos
+                  : id === "wiki"
+                    ? view === "wiki" && !wikiShowingTodos
+                    : view === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  className={`rounded-md px-3.5 py-2 text-lg font-medium ${
+                    selected ? "bg-slate-700 text-white" : "text-slate-400 hover:text-slate-200"
+                  }`}
+                  onClick={() => {
+                    if (id === "todos") {
+                      setWikiFocus((prev) => ({
+                        path: "todos/list.md",
+                        nonce: (prev?.nonce ?? 0) + 1,
+                      }));
+                      selectView("wiki");
+                      return;
+                    }
+                    if (id === "wiki") {
+                      setWikiFocus((prev) => ({
+                        path: "__index__",
+                        nonce: (prev?.nonce ?? 0) + 1,
+                      }));
+                      selectView("wiki");
+                      return;
+                    }
+                    selectView(id);
+                  }}
+                >
+                  {label}
+                  {id === "tools" && unprocessed > 0 ? (
+                    <span className="ml-1.5 inline-flex min-w-[1.25rem] justify-center rounded-md bg-sky-600 px-1.5 text-sm text-white">
+                      {unprocessed}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
           </div>
         )}
         <div className="relative ml-auto flex min-w-0 items-center gap-1.5">

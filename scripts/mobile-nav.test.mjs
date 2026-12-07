@@ -59,6 +59,14 @@ test("parseInitialAppDeepLink resolves PWA shortcut URLs", () => {
     wikiFocus: "house/wifi.md",
   });
 
+  // ?view=todos opens the interactive checklist.
+  assert.deepEqual(parseInitialAppDeepLink("?view=todos"), {
+    tab: "ai",
+    mobilePane: null,
+    aiView: "wiki",
+    wikiFocus: TODOS_WIKI_PATH,
+  });
+
   // Legacy ?tab=widgets lands on Board -> Home pane on phones.
   assert.deepEqual(parseInitialAppDeepLink("?tab=widgets"), {
     tab: "board",

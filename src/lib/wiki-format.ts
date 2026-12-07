@@ -497,6 +497,64 @@ export type WikiSectionSlice = {
  * remain in the preamble (the UI usually strips a duplicate H1 already).
  * Fenced code is ignored for heading detection.
  */
+const CHECKLIST_LINE_RE = /^(\s*)- \[([ xX])\](.*)$/;
+
+/** Count GFM task-list items in a markdown body (fenced code ignored). */
+export function countChecklistItems(markdown: string): number {
+  let count = 0;
+  let fence: string | null = null;
+  for (const line of normalizeNewlines(markdown).split("\n")) {
+    const f = line.match(/^\s*(```|~~~)/);
+    if (f) {
+      if (!fence) fence = f[1];
+      else if (f[1] === fence) fence = null;
+      continue;
+    }
+    if (fence) continue;
+    if (CHECKLIST_LINE_RE.test(line)) count += 1;
+  }
+  return count;
+}
+
+/**
+ * Toggle the Nth GFM task-list item (0-based) in a markdown body.
+ * Returns null when the index is out of range.
+ */
+export function toggleChecklistItemInBody(
+  markdown: string,
+  index: number,
+  checked?: boolean,
+): string | null {
+  if (!Number.isInteger(index) || index < 0) return null;
+  const lines = normalizeNewlines(markdown).split("\n");
+  let seen = 0;
+  let fence: string | null = null;
+  let changed = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const f = line.match(/^\s*(```|~~~)/);
+    if (f) {
+      if (!fence) fence = f[1];
+      else if (f[1] === fence) fence = null;
+      continue;
+    }
+    if (fence) continue;
+    const m = line.match(CHECKLIST_LINE_RE);
+    if (!m) continue;
+    if (seen === index) {
+      const currentlyDone = m[2].toLowerCase() === "x";
+      const nextDone = checked === undefined ? !currentlyDone : Boolean(checked);
+      if (currentlyDone !== nextDone) {
+        lines[i] = `${m[1]}- [${nextDone ? "x" : " "}]${m[3]}`;
+        changed = true;
+      }
+      return changed ? lines.join("\n") : markdown;
+    }
+    seen += 1;
+  }
+  return null;
+}
+
 export function splitWikiSections(body: string): {
   preamble: string;
   sections: WikiSectionSlice[];
