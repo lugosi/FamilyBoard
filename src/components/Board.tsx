@@ -1260,12 +1260,22 @@ export const Board = memo(function Board({
   }, [busy]);
 
   const widgetEnabledRef = useRef(widgetLayout.enabled);
+  const widgetsExpandedRef = useRef(widgetsExpanded);
   const fetchBoardRef = useRef<(signal?: AbortSignal) => Promise<void>>(
     async () => {},
   );
   useEffect(() => {
     widgetEnabledRef.current = widgetLayout.enabled;
   }, [widgetLayout.enabled]);
+  useEffect(() => {
+    const wasExpanded = widgetsExpandedRef.current;
+    widgetsExpandedRef.current = widgetsExpanded;
+    // Expanded page shows the full catalog — refetch so disabled widgets
+    // are not stuck on "Loading…" after fetchBoard previously skipped them.
+    if (widgetsExpanded && !wasExpanded) {
+      void fetchBoardRef.current().catch(() => {});
+    }
+  }, [widgetsExpanded]);
 
   async function persistWidgetLayout(next: BoardWidgetLayout) {
     const prevEnabled = widgetLayout.enabled;
@@ -1531,18 +1541,21 @@ export const Board = memo(function Board({
         setTodayEvents([]);
       }
 
-      // Skip cloud/LAN fetches for widgets the wall has turned off. Weather still
-      // feeds calendar day icons even when the Weather widget is hidden.
-      // Run enabled widgets in parallel — a slow Hue rediscovery or CatLink
-      // login must not block Spotify / Petlibro / Nest on the same poll.
+      // Skip cloud/LAN fetches for widgets the wall has turned off — unless the
+      // dedicated Widgets page is expanded, which shows the full catalog.
+      // Weather still feeds calendar day icons even when the Weather widget is
+      // hidden. Run wanted widgets in parallel — a slow Hue rediscovery or
+      // CatLink login must not block Spotify / Petlibro / Nest on the same poll.
       const runWidgetTask = (task: () => Promise<void>) =>
         task().catch(() => {
           /* one widget failure must not reject the whole poll */
         });
 
       const widgetTasks: Promise<void>[] = [];
+      const wantWidget = (key: BoardWidgetKey) =>
+        enabled[key] || widgetsExpandedRef.current;
 
-      if (s.hueReady && enabled.hue) {
+      if (s.hueReady && wantWidget("hue")) {
         widgetTasks.push(
           runWidgetTask(async () => {
             const [hTimed, lTimed] = await Promise.all([
@@ -1595,7 +1608,7 @@ export const Board = memo(function Board({
         setHueNeedsPair(false);
       }
 
-      if (s.spotifyConfigured && s.spotifyLinked && enabled.spotify) {
+      if (s.spotifyConfigured && s.spotifyLinked && wantWidget("spotify")) {
         if (s.spotifyHasStreamingScope === false) {
           setSpotifyNotice(
             "Spotify link is missing the streaming scope. Re-link Spotify for the FamilyBoard Web Player.",
@@ -1668,7 +1681,7 @@ export const Board = memo(function Board({
         setWeather(null);
       }
 
-      if (s.catlinkConfigured && enabled.catlink) {
+      if (s.catlinkConfigured && wantWidget("catlink")) {
         widgetTasks.push(
           runWidgetTask(async () => {
             const { res: catRes, part } = await timedFetch(
@@ -1691,7 +1704,7 @@ export const Board = memo(function Board({
         setCatlink(null);
       }
 
-      if (s.petlibroConfigured && enabled.petlibro) {
+      if (s.petlibroConfigured && wantWidget("petlibro")) {
         widgetTasks.push(
           runWidgetTask(async () => {
             const { res: petRes, part } = await timedFetch(
@@ -1720,7 +1733,7 @@ export const Board = memo(function Board({
         setPetlibro(null);
       }
 
-      if (s.googleLinked && s.nestConfigured && enabled.nest) {
+      if (s.googleLinked && s.nestConfigured && wantWidget("nest")) {
         widgetTasks.push(
           runWidgetTask(async () => {
             const { res: nRes, part } = await timedFetch(
@@ -1748,7 +1761,7 @@ export const Board = memo(function Board({
         setIndoorClimate(null);
       }
 
-      if (enabled.presence) {
+      if (wantWidget("presence")) {
         widgetTasks.push(
           runWidgetTask(async () => {
             const { res: pRes, part } = await timedFetch(
@@ -1814,7 +1827,8 @@ export const Board = memo(function Board({
     return () => window.clearInterval(id);
   }, [fetchBoard, pollsActive]);
 
-  const spotifyWidgetEnabled = widgetLayout.enabled.spotify;
+  const spotifyWidgetEnabled =
+    widgetLayout.enabled.spotify || widgetsExpanded;
   const spotifyIsPlayingForPoll = Boolean(spotifyPlayback?.is_playing);
 
   useEffect(() => {
@@ -5086,9 +5100,7 @@ export const Board = memo(function Board({
                       />
                       <span className="truncate font-medium">
                         {BOARD_WIDGET_META[key].title}
-                        {!widgetsExpanded && !widgetLayout.enabled[key]
-                          ? " (hidden on Board)"
-                          : ""}
+                        {!widgetLayout.enabled[key] ? " (hidden on Board)" : ""}
                       </span>
                     </label>
                     <button
@@ -5114,20 +5126,16 @@ export const Board = memo(function Board({
               };
 
               if (widgetsExpanded) {
-                // Arrange shows every widget (with enable checkboxes). Otherwise
-                // only enabled widgets — matching fetchBoard skip so we never
-                // leave Petlibro/Indoor stuck on "Loading…" without a poll.
-                const keys = widgetArrangeMode
-                  ? widgetLayout.order
-                  : boardColumnKeys(widgetLayout);
+                // Dedicated Widgets page: full catalog (ignore Board-column
+                // enabled flags). fetchBoard polls disabled widgets while
+                // expanded so none stick on "Loading…".
+                const keys = widgetLayout.order;
                 return (
                   <div className="columns-1 gap-x-3 sm:columns-2 lg:columns-3 2xl:columns-4">
                     {keys.map((key) => (
                       <div key={key} className="mb-3 min-w-0 break-inside-avoid">
                         {arrangeChrome(key)}
-                        {widgetLayout.enabled[key] || widgetArrangeMode
-                          ? widgetNodes[key]
-                          : null}
+                        {widgetNodes[key]}
                       </div>
                     ))}
                   </div>
