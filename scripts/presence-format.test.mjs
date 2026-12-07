@@ -5,6 +5,7 @@ import {
   DEFAULT_AWAY_AFTER_MS,
   devicesForPresenceStore,
   formatPresenceSummary,
+  isBogusPresenceRosterEntry,
   isValidIpv4,
   localPersonPathFromName,
   mergePresencePeople,
@@ -90,6 +91,47 @@ test("mergePresencePeople can rematch by stored display name", () => {
     [{ personPath: "people/caroline.md", ip: "192.168.1.51", name: "Caro" }],
   );
   assert.equal(people.find((p) => p.name === "Caro")?.ip, "192.168.1.51");
+});
+
+test("mergePresencePeople rematches Caroline via (Caro) nickname alias", () => {
+  const people = mergePresencePeople(
+    [{ path: "members/caroline", name: "Caroline", aliases: ["Caro"] }],
+    [{ personPath: "members/caro", ip: "192.168.86.10", name: "Caro" }],
+  );
+  assert.equal(people.find((p) => p.name === "Caroline")?.ip, "192.168.86.10");
+  assert.equal(
+    people.find((p) => p.name === "Caroline")?.personPath,
+    "members/caroline",
+  );
+});
+
+test("mergePresencePeople drops bogus Name roster rows", () => {
+  const people = mergePresencePeople(
+    [
+      { path: "members/name", name: "Name" },
+      { path: "members/rose", name: "Rose" },
+    ],
+    [
+      { personPath: "members/name", ip: null, name: "Name" },
+      { personPath: "members/rose", ip: "192.168.86.184", name: "Rose" },
+    ],
+  );
+  assert.equal(people.length, 1);
+  assert.equal(people[0].name, "Rose");
+  assert.equal(isBogusPresenceRosterEntry("Name", "members/name"), true);
+});
+
+test("normalizePresenceDevicesPut skips Name placeholder rows", () => {
+  const result = normalizePresenceDevicesPut({
+    devices: [
+      { personPath: "members/name", name: "Name", ip: null },
+      { personPath: "members/hugo", name: "Hugo", ip: "192.168.1.10" },
+    ],
+  });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.equal(result.devices.length, 1);
+  assert.equal(result.devices[0].personPath, "members/hugo");
 });
 
 test("preserveUnmappedPresenceDevices keeps leftover IPs", () => {

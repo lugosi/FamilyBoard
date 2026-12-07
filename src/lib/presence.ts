@@ -49,7 +49,7 @@ export function presenceReportAuthorized(request: Request): boolean {
 
 /** Family members from wiki `people/members.md` (not every people/* topic page). */
 export async function listWikiPresencePeople(): Promise<{
-  people: { path: string; name: string }[];
+  people: { path: string; name: string; aliases: string[] }[];
   membersPageFound: boolean;
 }> {
   if (!isWikilmGithubConfigured()) {
@@ -60,6 +60,7 @@ export async function listWikiPresencePeople(): Promise<{
     const people = parsePresenceMembersMarkdown(page.content).map((m) => ({
       path: m.personPath,
       name: m.name,
+      aliases: m.aliases,
     }));
     return { people, membersPageFound: true };
   } catch {
@@ -72,7 +73,7 @@ export async function listWikiPresencePeople(): Promise<{
  * can alias them, without dropping unmatched IPs still on disk.
  */
 async function migratePresenceDeviceKeysIfNeeded(
-  wikiPeople: { path: string; name: string }[],
+  wikiPeople: { path: string; name: string; aliases?: string[] }[],
   stored: Awaited<ReturnType<typeof readStoredPresenceDevices>>,
   merged: PresenceDeviceMapping[],
 ): Promise<void> {

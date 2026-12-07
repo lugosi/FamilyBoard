@@ -4,6 +4,7 @@ import {
   memberPersonPathFromName,
   parsePresenceMembersMarkdown,
   PRESENCE_MEMBERS_WIKI_PATH,
+  stripMarkdownFences,
 } from "../src/lib/presence-members-format.ts";
 
 const SAMPLE = `---
@@ -85,5 +86,36 @@ test("parsePresenceMembersMarkdown unwraps wiki links and nickname suffixes", ()
     ["Hugo", "Caroline", "Elliott", "Rose"],
   );
   assert.equal(people[1].personPath, "members/caroline");
+  assert.deepEqual(people[1].aliases, ["Caro"]);
   assert.ok(!people.some((p) => /bounty|born|notable|\[/i.test(p.name)));
+});
+
+test("parsePresenceMembersMarkdown ignores literal Name template rows", () => {
+  const people = parsePresenceMembersMarkdown(`## Family
+
+- **Name**: …
+- **Hugo**: Parent
+- **[Name](name.md)**: example
+`);
+  assert.deepEqual(
+    people.map((p) => p.name),
+    ["Hugo"],
+  );
+  assert.ok(!people.some((p) => p.personPath === "members/name"));
+});
+
+test("stripMarkdownFences drops template examples before parse", () => {
+  const raw = `\`\`\`
+## [Name]
+- **Born**: [Date]
+- **Name**: placeholder
+\`\`\`
+
+- **Rose**: Kid
+`;
+  assert.equal(stripMarkdownFences(raw).includes("**Name**: placeholder"), false);
+  assert.deepEqual(
+    parsePresenceMembersMarkdown(raw).map((p) => p.name),
+    ["Rose"],
+  );
 });

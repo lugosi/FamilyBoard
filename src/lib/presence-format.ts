@@ -118,16 +118,26 @@ type StoredPresenceRow = {
   personPath: string;
 };
 
+function presenceSlugFromLabel(label: string): string {
+  return label
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
 /**
  * Find a stored IP row for a members.md (or other) path.
  * Aliases legacy keys: exact path, local/<slug>, members/<slug>, people/<slug>.md,
- * plus a case-insensitive name match when the stored row has a name.
+ * plus a case-insensitive name match when the stored row has a name, and optional
+ * nicknames (e.g. wiki "Caroline" with alias "Caro" → stored members/caro).
  */
 export function lookupStoredPresenceRow(
   personPath: string,
   displayName: string | null | undefined,
   storedByPath: Map<string, StoredPresenceRow>,
   storedByName: Map<string, StoredPresenceRow>,
+  aliases: string[] = [],
 ): StoredPresenceRow | null {
   const path = normalizePersonPath(personPath);
   if (!path) return null;
@@ -142,7 +152,32 @@ export function lookupStoredPresenceRow(
       ? storedByName.get(displayName.trim().toLowerCase())
       : undefined) ||
     storedByName.get(slug.replace(/-/g, " "));
-  return hit ?? null;
+  if (hit) return hit;
+
+  for (const rawAlias of aliases) {
+    const alias = rawAlias.trim();
+    if (!alias) continue;
+    const aliasSlug = presenceSlugFromLabel(alias);
+    const aliasHit =
+      storedByName.get(alias.toLowerCase()) ||
+      (aliasSlug
+        ? storedByPath.get(`local/${aliasSlug}`) ||
+          storedByPath.get(`members/${aliasSlug}`) ||
+          storedByPath.get(`people/${aliasSlug}.md`)
+        : undefined);
+    if (aliasHit) return aliasHit;
+  }
+  return null;
+}
+
+/** Template / docs placeholder rows that must never appear in Settings. */
+export function isBogusPresenceRosterEntry(
+  name: string | null | undefined,
+  personPath: string,
+): boolean {
+  const n = (name ?? "").trim().toLowerCase();
+  if (n === "name") return true;
+  return presencePersonSlug(personPath) === "name";
 }
 
 function indexStoredPresenceRows(
@@ -171,7 +206,11 @@ function indexStoredPresenceRows(
 
 /** Merge eligible wiki people with stored mappings (aliases legacy path keys). */
 export function mergePresencePeople(
-  wikiPeople: { path: string; name: string }[],
+  wikiPeople: {
+    path: string;
+    name: string;
+    aliases?: string[];
+  }[],
   stored: { personPath: string; ip: string | null; name?: string | null }[],
 ): PresenceDeviceMapping[] {
   const { byPath: storedByPath, byName: storedByName } =
@@ -182,11 +221,13 @@ export function mergePresencePeople(
   for (const p of wikiPeople) {
     const path = normalizePersonPath(p.path);
     if (!path) continue;
+    if (isBogusPresenceRosterEntry(p.name, path)) continue;
     const storedRow = lookupStoredPresenceRow(
       path,
       p.name,
       storedByPath,
       storedByName,
+      p.aliases ?? [],
     );
     out.push({
       personPath: path,
@@ -221,6 +262,11 @@ export function preserveUnmappedPresenceDevices(
   for (const row of stored) {
     const path = normalizePersonPath(row.personPath);
     if (!path) continue;
+    const name =
+      typeof row.name === "string" && row.name.trim()
+        ? row.name.trim()
+        : displayNameFromPersonPath(path);
+    if (isBogusPresenceRosterEntry(name, path)) continue;
     const ip = normalizeIp(row.ip);
     if (!ip) continue;
     if (usedIps.has(ip)) continue;
@@ -229,10 +275,7 @@ export function preserveUnmappedPresenceDevices(
     leftovers.push({
       personPath: path,
       ip,
-      name:
-        typeof row.name === "string" && row.name.trim()
-          ? row.name.trim()
-          : displayNameFromPersonPath(path),
+      name,
     });
   }
   return leftovers;
@@ -243,11 +286,13 @@ export function devicesForPresenceStore(
   wikiMerged: PresenceDeviceMapping[],
   stored: { personPath: string; ip: string | null; name?: string | null }[],
 ): { personPath: string; ip: string | null; name: string | null }[] {
-  const primary = wikiMerged.map((p) => ({
-    personPath: p.personPath,
-    ip: p.ip,
-    name: p.name,
-  }));
+  const primary = wikiMerged
+    .filter((p) => !isBogusPresenceRosterEntry(p.name, p.personPath))
+    .map((p) => ({
+      personPath: p.personPath,
+      ip: p.ip,
+      name: p.name,
+    }));
   return [...primary, ...preserveUnmappedPresenceDevices(wikiMerged, stored)];
 }
 
@@ -297,6 +342,10 @@ export function normalizePresenceDevicesPut(body: unknown): PresenceDevicesPutRe
     }
     if (!personPath) {
       return { ok: false, error: "Invalid personPath", status: 400 };
+    }
+    // Ignore template placeholder rows if a stale client still POSTs them.
+    if (isBogusPresenceRosterEntry(name, personPath)) {
+      continue;
     }
     const key = personPath.toLowerCase();
     if (seenPath.has(key)) {
