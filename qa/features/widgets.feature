@@ -15,10 +15,10 @@ Feature: Right-column widgets
 
   Scenario: All widgets can expand over the calendar
     Then I see an expand control on the calendar/widgets divider (desktop) or widget stack top (mobile)
-    And expanding shows every enabled widget in a multi-column scrolling layout
-    And Arrange mode can still list disabled widgets with enable checkboxes
+    And expanding shows every widget (full catalog, including ones hidden on the Board column) in a multi-column scrolling layout
+    And Arrange mode can still list enable checkboxes / reorder for the Board column
     And the same control collapses back to the board column
-    # fetchBoard skips disabled widgets; expand must not show them stuck on "Loading…"
+    # Expanded page polls disabled widgets so none stick on "Loading…"
 
   Scenario: Settings pane configures model, night mode, theme, and who's-home IPs
     Then the top nav has a Settings gear control
