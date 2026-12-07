@@ -14,6 +14,7 @@ import {
   fetchNestSdmState,
   getNestAccessToken,
 } from "./nest-sdm";
+import { noteManualNestHeatOverride } from "./nest-presence-heat";
 import {
   ThermostatError,
   applyPlanToState,
@@ -363,6 +364,9 @@ export function buildDeviceTools(ready: {
             heatF: args.heatF,
             coolF: args.coolF,
           });
+          if (!result.unchanged) {
+            void noteManualNestHeatOverride().catch(() => {});
+          }
           const t = applyPlanToState(result.thermostat, result.plan);
           const what =
             t.mode === "HEATCOOL"

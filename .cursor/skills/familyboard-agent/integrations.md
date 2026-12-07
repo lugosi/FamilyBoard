@@ -16,6 +16,7 @@ Read this when editing CatLink, Spotify, Hue, Nest, Google Calendar, Weather, or
 | `cat-diet-history.json` | Rolling ~180 local days of cat weight + food + water |
 | `board-widget-layout.json` | Board widget order + enabled flags (Arrange / expand-all overlay) |
 | `nest-climate-history.json` | Indoor climate samples |
+| `nest-presence-heat.json` | Who’s-home → Nest heat rules + quiet/override runtime (`enabled:false` by default) |
 | `todos.json` | Legacy local todos only when wiki is not configured; with wiki, tasks live in `todos/list.md` |
 | `chat-conversations.json` | Slack bot short-term memory per DM / channel thread (30 min TTL) |
 | `agent-chat-sessions.json` | Board/AI web chat sessions (multi-conversation history; not wiki) |
@@ -132,6 +133,7 @@ Env: `PETLIBRO_EMAIL`, `PETLIBRO_PASSWORD`, optional `PETLIBRO_REGION`, `PETLIBR
 - Scope: the existing `sdm.service` scope already covers read **and** `executeCommand` (SetMode, SetHeat, SetCool, SetRange) — no re-link just for this. A 403 means the PCM grant lacks device control: re-run `/api/auth/nest/pcm` and tick the thermostat.
 - Rules: targets 50–90 °F, heat/cool gap ≥ 3 °F; HEAT/COOL take `targetF`, HEATCOOL takes `heatF`+`coolF`, OFF refuses temps. Eco (`MANUAL_ECO`) and offline devices are refused with 409 (we never silently turn Eco off). Mode change runs before setpoint. Clear errors carry a `code`.
 - Agent tool `nest_thermostat` (`status` | `set`, `device` matched by room name like "downstairs") only appears when Google is linked and `GOOGLE_NEST_PROJECT_ID` is set. Tests: `scripts/nest-thermostat.test.mjs`. Untested against a live Nest at time of writing.
+- **Presence heat** (`nest-presence-heat-format.ts` / `nest-presence-heat.ts`): background tick maps Who’s Home buckets → HEAT setpoints after a **15 min** quiet period, then **auto-applies** via `changeNestThermostat` (no Approve gate). Soft band **55–72°F**; manual Nest/board/agent changes pause automation **60 min**. Default `enabled: false`; env `NEST_PRESENCE_HEAT_ENABLED=0` forces off. Status: `GET/PATCH /api/nest/presence-heat`. Tests: `scripts/nest-presence-heat.test.mjs`.
 
 ## Status codes (Board expectations)
 

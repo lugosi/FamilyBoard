@@ -64,6 +64,7 @@ import {
 import { wmoLabel } from "@/lib/wmo";
 import { IndoorClimateCharts } from "@/components/IndoorClimateCharts";
 import { NestThermostatControls } from "@/components/NestThermostatControls";
+import { NestPresenceHeatStatus } from "@/components/NestPresenceHeatStatus";
 import type { ThermostatState } from "@/lib/nest-thermostat";
 import { nightWindowFromSettings } from "@/lib/board-settings";
 import { useBoardSettings } from "@/components/useBoardSettings";
@@ -5297,6 +5298,7 @@ export const Board = memo(function Board({
                     </p>
                   ) : indoorClimate?.hasData ? (
                     <div className="mt-3 space-y-3">
+                      <NestPresenceHeatStatus />
                       <NestThermostatControls
                         thermostats={indoorClimate.thermostats ?? []}
                         onUpdate={(t) =>

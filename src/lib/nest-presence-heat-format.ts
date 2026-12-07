@@ -1,0 +1,672 @@
+/**
+ * Pure Nest presence-heat planner (no I/O) — occupancy buckets, quiet period,
+ * soft clamps, and override pause. Unit-tested via node --test.
+ */
+
+/** Final path segment without `.md` (mirrors presence-format; kept local for node --test). */
+function presencePersonSlug(personPath: string): string {
+  const lower = personPath.trim().toLowerCase().replace(/\\/g, "/");
+  const slash = lower.lastIndexOf("/");
+  const rest = slash >= 0 ? lower.slice(slash + 1) : lower;
+  return rest.replace(/\.md$/i, "");
+}
+
+export const OCCUPANCY_BUCKETS = [
+  "at_least_one_kid",
+  "both_parents",
+  "just_hugo",
+  "just_caroline",
+  "nobody_home",
+] as const;
+
+export type OccupancyBucket = (typeof OCCUPANCY_BUCKETS)[number];
+
+export const PRESENCE_HEAT_ROLES = ["parent_hugo", "parent_caroline", "kid"] as const;
+export type PresenceHeatRole = (typeof PRESENCE_HEAT_ROLES)[number];
+
+export const DEFAULT_QUIET_PERIOD_MINUTES = 15;
+export const MIN_QUIET_PERIOD_MINUTES = 15;
+export const MAX_QUIET_PERIOD_MINUTES = 20;
+export const DEFAULT_OVERRIDE_PAUSE_MINUTES = 60;
+export const DEFAULT_SOFT_MIN_F = 55;
+export const DEFAULT_SOFT_MAX_F = 72;
+/** Ignore ±1°F drift when deciding the Nest was changed by a human. */
+export const OVERRIDE_TARGET_EPSILON_F = 1;
+
+export type PresenceHeatRule = {
+  mode: "HEAT";
+  targetF: number;
+};
+
+export const DEFAULT_HEAT_RULES: Record<OccupancyBucket, PresenceHeatRule> = {
+  nobody_home: { mode: "HEAT", targetF: 62 },
+  just_hugo: { mode: "HEAT", targetF: 66 },
+  just_caroline: { mode: "HEAT", targetF: 68 },
+  both_parents: { mode: "HEAT", targetF: 67 },
+  at_least_one_kid: { mode: "HEAT", targetF: 70 },
+};
+
+export type PresenceHeatPerson = {
+  personPath: string;
+  home: boolean;
+  name?: string | null;
+};
+
+export type PresenceHeatConfig = {
+  enabled: boolean;
+  quietPeriodMinutes: number;
+  overridePauseMinutes: number;
+  softMinF: number;
+  softMaxF: number;
+  /** personPath → role; missing keys use defaultRoleForPersonPath. */
+  roles: Record<string, PresenceHeatRole>;
+  rules: Record<OccupancyBucket, PresenceHeatRule>;
+};
+
+export type PresenceHeatRuntime = {
+  pendingBucket: OccupancyBucket | null;
+  pendingSince: string | null;
+  lastAppliedBucket: OccupancyBucket | null;
+  lastAppliedAt: string | null;
+  lastAppliedMode: "HEAT" | null;
+  lastAppliedTargetF: number | null;
+  /** ISO until which automation stays paused after a manual Nest/board/agent change. */
+  overrideUntil: string | null;
+  lastSkipReason: string | null;
+  lastError: string | null;
+  lastTickAt: string | null;
+};
+
+export type PresenceHeatStatus = {
+  enabled: boolean;
+  envKillSwitch: boolean;
+  active: boolean;
+  bucket: OccupancyBucket;
+  pendingBucket: OccupancyBucket | null;
+  quietRemainingMs: number;
+  overrideActive: boolean;
+  overrideUntil: string | null;
+  lastAppliedBucket: OccupancyBucket | null;
+  lastAppliedAt: string | null;
+  lastAppliedTargetF: number | null;
+  desiredTargetF: number;
+  lastSkipReason: string | null;
+  lastError: string | null;
+  quietPeriodMinutes: number;
+  overridePauseMinutes: number;
+  softMinF: number;
+  softMaxF: number;
+};
+
+export type PresenceHeatTickDecision =
+  | {
+      action: "noop";
+      reason: string;
+      bucket: OccupancyBucket;
+      desiredTargetF: number;
+      runtime: PresenceHeatRuntime;
+    }
+  | {
+      action: "wait";
+      reason: string;
+      bucket: OccupancyBucket;
+      desiredTargetF: number;
+      quietRemainingMs: number;
+      runtime: PresenceHeatRuntime;
+    }
+  | {
+      action: "apply";
+      reason: string;
+      bucket: OccupancyBucket;
+      mode: "HEAT";
+      targetF: number;
+      runtime: PresenceHeatRuntime;
+    }
+  | {
+      action: "skip";
+      reason: string;
+      bucket: OccupancyBucket;
+      desiredTargetF: number;
+      runtime: PresenceHeatRuntime;
+    };
+
+export function emptyPresenceHeatRuntime(): PresenceHeatRuntime {
+  return {
+    pendingBucket: null,
+    pendingSince: null,
+    lastAppliedBucket: null,
+    lastAppliedAt: null,
+    lastAppliedMode: null,
+    lastAppliedTargetF: null,
+    overrideUntil: null,
+    lastSkipReason: null,
+    lastError: null,
+    lastTickAt: null,
+  };
+}
+
+export function defaultPresenceHeatConfig(): PresenceHeatConfig {
+  return {
+    enabled: false,
+    quietPeriodMinutes: DEFAULT_QUIET_PERIOD_MINUTES,
+    overridePauseMinutes: DEFAULT_OVERRIDE_PAUSE_MINUTES,
+    softMinF: DEFAULT_SOFT_MIN_F,
+    softMaxF: DEFAULT_SOFT_MAX_F,
+    roles: {},
+    rules: { ...DEFAULT_HEAT_RULES },
+  };
+}
+
+/** Hugo / Caroline by slug; everyone else is a kid. */
+export function defaultRoleForPersonPath(personPath: string): PresenceHeatRole {
+  const slug = presencePersonSlug(personPath);
+  if (slug === "hugo") return "parent_hugo";
+  if (slug === "caroline" || slug === "caro") return "parent_caroline";
+  return "kid";
+}
+
+export function resolvePresenceHeatRole(
+  personPath: string,
+  roles: Record<string, PresenceHeatRole>,
+): PresenceHeatRole {
+  const path = personPath.trim().replace(/^\/+/, "");
+  const lower = path.toLowerCase();
+  const slug = presencePersonSlug(path);
+  const candidates = [
+    lower,
+    `members/${slug}`,
+    `local/${slug}`,
+    `people/${slug}.md`,
+  ];
+  for (const key of candidates) {
+    const hit = roles[key] ?? roles[key.toLowerCase()];
+    if (hit && PRESENCE_HEAT_ROLES.includes(hit)) return hit;
+  }
+  for (const [k, v] of Object.entries(roles)) {
+    if (k.toLowerCase() === lower && PRESENCE_HEAT_ROLES.includes(v)) return v;
+  }
+  return defaultRoleForPersonPath(path);
+}
+
+/**
+ * Kid-home wins. Then both parents, then solo Hugo / Caroline, else nobody.
+ */
+export function deriveOccupancyBucket(
+  people: PresenceHeatPerson[],
+  roles: Record<string, PresenceHeatRole> = {},
+): OccupancyBucket {
+  let hugoHome = false;
+  let carolineHome = false;
+  let kidHome = false;
+
+  for (const p of people) {
+    if (!p.home) continue;
+    const role = resolvePresenceHeatRole(p.personPath, roles);
+    if (role === "parent_hugo") hugoHome = true;
+    else if (role === "parent_caroline") carolineHome = true;
+    else kidHome = true;
+  }
+
+  if (kidHome) return "at_least_one_kid";
+  if (hugoHome && carolineHome) return "both_parents";
+  if (hugoHome) return "just_hugo";
+  if (carolineHome) return "just_caroline";
+  return "nobody_home";
+}
+
+export function clampSoftTargetF(
+  targetF: number,
+  softMinF: number = DEFAULT_SOFT_MIN_F,
+  softMaxF: number = DEFAULT_SOFT_MAX_F,
+): number {
+  const min = Math.min(softMinF, softMaxF);
+  const max = Math.max(softMinF, softMaxF);
+  const n = Math.round(targetF);
+  if (n < min) return min;
+  if (n > max) return max;
+  return n;
+}
+
+export function ruleTargetF(
+  bucket: OccupancyBucket,
+  config: Pick<PresenceHeatConfig, "rules" | "softMinF" | "softMaxF">,
+): number {
+  const rule = config.rules[bucket] ?? DEFAULT_HEAT_RULES[bucket];
+  return clampSoftTargetF(rule.targetF, config.softMinF, config.softMaxF);
+}
+
+export function isOverrideActive(
+  runtime: Pick<PresenceHeatRuntime, "overrideUntil">,
+  now: Date,
+): boolean {
+  if (!runtime.overrideUntil) return false;
+  const until = Date.parse(runtime.overrideUntil);
+  return Number.isFinite(until) && until > now.getTime();
+}
+
+export function quietRemainingMs(
+  runtime: Pick<PresenceHeatRuntime, "pendingBucket" | "pendingSince">,
+  bucket: OccupancyBucket,
+  quietPeriodMinutes: number,
+  now: Date,
+): number {
+  if (runtime.pendingBucket !== bucket || !runtime.pendingSince) return quietPeriodMinutes * 60_000;
+  const since = Date.parse(runtime.pendingSince);
+  if (!Number.isFinite(since)) return quietPeriodMinutes * 60_000;
+  const elapsed = now.getTime() - since;
+  const need = quietPeriodMinutes * 60_000;
+  return Math.max(0, need - elapsed);
+}
+
+export function nestLooksManuallyChanged(
+  live: { mode: string | null; targetF: number | null },
+  lastApplied: { mode: "HEAT" | null; targetF: number | null },
+): boolean {
+  if (lastApplied.targetF == null || lastApplied.mode == null) return false;
+  if (live.mode && live.mode !== lastApplied.mode) return true;
+  if (live.targetF == null) return false;
+  return Math.abs(live.targetF - lastApplied.targetF) > OVERRIDE_TARGET_EPSILON_F;
+}
+
+export function withManualOverride(
+  runtime: PresenceHeatRuntime,
+  now: Date,
+  overridePauseMinutes: number = DEFAULT_OVERRIDE_PAUSE_MINUTES,
+): PresenceHeatRuntime {
+  const until = new Date(now.getTime() + overridePauseMinutes * 60_000).toISOString();
+  return {
+    ...runtime,
+    overrideUntil: until,
+    pendingBucket: null,
+    pendingSince: null,
+    lastSkipReason: "manual_override",
+  };
+}
+
+export type PlanPresenceHeatTickInput = {
+  config: PresenceHeatConfig;
+  runtime: PresenceHeatRuntime;
+  people: PresenceHeatPerson[];
+  now: Date;
+  /** When false (env kill-switch), never apply. */
+  envAllowed: boolean;
+  /** Live Nest reading for override detection; omit to skip that check. */
+  liveNest?: { mode: string | null; targetF: number | null; online?: boolean; eco?: boolean } | null;
+};
+
+/**
+ * Advance quiet-period / override state and decide whether to auto-apply.
+ * Does not perform I/O — caller applies Nest when action === "apply".
+ */
+export function planPresenceHeatTick(input: PlanPresenceHeatTickInput): PresenceHeatTickDecision {
+  const { config, people, now, envAllowed } = input;
+  let runtime: PresenceHeatRuntime = {
+    ...input.runtime,
+    lastTickAt: now.toISOString(),
+  };
+  const bucket = deriveOccupancyBucket(people, config.roles);
+  const desiredTargetF = ruleTargetF(bucket, config);
+
+  if (!envAllowed) {
+    runtime = {
+      ...runtime,
+      lastSkipReason: "env_kill_switch",
+      pendingBucket: null,
+      pendingSince: null,
+    };
+    return {
+      action: "skip",
+      reason: "env_kill_switch",
+      bucket,
+      desiredTargetF,
+      runtime,
+    };
+  }
+
+  if (!config.enabled) {
+    runtime = {
+      ...runtime,
+      lastSkipReason: "disabled",
+      pendingBucket: null,
+      pendingSince: null,
+    };
+    return {
+      action: "skip",
+      reason: "disabled",
+      bucket,
+      desiredTargetF,
+      runtime,
+    };
+  }
+
+  if (
+    input.liveNest &&
+    nestLooksManuallyChanged(input.liveNest, {
+      mode: runtime.lastAppliedMode,
+      targetF: runtime.lastAppliedTargetF,
+    })
+  ) {
+    runtime = withManualOverride(runtime, now, config.overridePauseMinutes);
+    return {
+      action: "skip",
+      reason: "manual_override_detected",
+      bucket,
+      desiredTargetF,
+      runtime,
+    };
+  }
+
+  if (isOverrideActive(runtime, now)) {
+    runtime = { ...runtime, lastSkipReason: "override_active" };
+    return {
+      action: "skip",
+      reason: "override_active",
+      bucket,
+      desiredTargetF,
+      runtime,
+    };
+  }
+
+  // Clear expired override stamp.
+  if (runtime.overrideUntil && !isOverrideActive(runtime, now)) {
+    runtime = { ...runtime, overrideUntil: null };
+  }
+
+  if (input.liveNest?.eco) {
+    runtime = { ...runtime, lastSkipReason: "eco_mode" };
+    return {
+      action: "skip",
+      reason: "eco_mode",
+      bucket,
+      desiredTargetF,
+      runtime,
+    };
+  }
+
+  if (input.liveNest && input.liveNest.online === false) {
+    runtime = { ...runtime, lastSkipReason: "offline" };
+    return {
+      action: "skip",
+      reason: "offline",
+      bucket,
+      desiredTargetF,
+      runtime,
+    };
+  }
+
+  if (
+    runtime.lastAppliedBucket === bucket &&
+    runtime.lastAppliedTargetF === desiredTargetF &&
+    runtime.lastAppliedMode === "HEAT"
+  ) {
+    runtime = {
+      ...runtime,
+      pendingBucket: null,
+      pendingSince: null,
+      lastSkipReason: null,
+    };
+    return {
+      action: "noop",
+      reason: "already_applied",
+      bucket,
+      desiredTargetF,
+      runtime,
+    };
+  }
+
+  if (runtime.pendingBucket !== bucket) {
+    runtime = {
+      ...runtime,
+      pendingBucket: bucket,
+      pendingSince: now.toISOString(),
+      lastSkipReason: null,
+    };
+  }
+
+  const remaining = quietRemainingMs(
+    runtime,
+    bucket,
+    config.quietPeriodMinutes,
+    now,
+  );
+
+  if (remaining > 0) {
+    return {
+      action: "wait",
+      reason: "quiet_period",
+      bucket,
+      desiredTargetF,
+      quietRemainingMs: remaining,
+      runtime,
+    };
+  }
+
+  return {
+    action: "apply",
+    reason: "quiet_period_elapsed",
+    bucket,
+    mode: "HEAT",
+    targetF: desiredTargetF,
+    runtime,
+  };
+}
+
+/** After a successful Nest write from automation. */
+export function withSuccessfulApply(
+  runtime: PresenceHeatRuntime,
+  bucket: OccupancyBucket,
+  targetF: number,
+  now: Date,
+): PresenceHeatRuntime {
+  return {
+    ...runtime,
+    pendingBucket: null,
+    pendingSince: null,
+    lastAppliedBucket: bucket,
+    lastAppliedAt: now.toISOString(),
+    lastAppliedMode: "HEAT",
+    lastAppliedTargetF: targetF,
+    lastSkipReason: null,
+    lastError: null,
+    lastTickAt: now.toISOString(),
+  };
+}
+
+export function buildPresenceHeatStatus(args: {
+  config: PresenceHeatConfig;
+  runtime: PresenceHeatRuntime;
+  bucket: OccupancyBucket;
+  envKillSwitch: boolean;
+  now: Date;
+}): PresenceHeatStatus {
+  const { config, runtime, bucket, envKillSwitch, now } = args;
+  const overrideActive = isOverrideActive(runtime, now);
+  const quietRemaining =
+    runtime.pendingBucket === bucket && !overrideActive && config.enabled && !envKillSwitch
+      ? quietRemainingMs(runtime, bucket, config.quietPeriodMinutes, now)
+      : 0;
+  return {
+    enabled: config.enabled,
+    envKillSwitch,
+    active: config.enabled && !envKillSwitch,
+    bucket,
+    pendingBucket: runtime.pendingBucket,
+    quietRemainingMs: quietRemaining,
+    overrideActive,
+    overrideUntil: overrideActive ? runtime.overrideUntil : null,
+    lastAppliedBucket: runtime.lastAppliedBucket,
+    lastAppliedAt: runtime.lastAppliedAt,
+    lastAppliedTargetF: runtime.lastAppliedTargetF,
+    desiredTargetF: ruleTargetF(bucket, config),
+    lastSkipReason: runtime.lastSkipReason,
+    lastError: runtime.lastError,
+    quietPeriodMinutes: config.quietPeriodMinutes,
+    overridePauseMinutes: config.overridePauseMinutes,
+    softMinF: config.softMinF,
+    softMaxF: config.softMaxF,
+  };
+}
+
+export function normalizeQuietPeriodMinutes(raw: unknown): number {
+  const n = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(n)) return DEFAULT_QUIET_PERIOD_MINUTES;
+  return Math.min(
+    MAX_QUIET_PERIOD_MINUTES,
+    Math.max(MIN_QUIET_PERIOD_MINUTES, Math.round(n)),
+  );
+}
+
+export function normalizeOverridePauseMinutes(raw: unknown): number {
+  const n = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(n) || n < 1) return DEFAULT_OVERRIDE_PAUSE_MINUTES;
+  return Math.min(24 * 60, Math.max(1, Math.round(n)));
+}
+
+export function normalizeSoftBand(
+  minRaw: unknown,
+  maxRaw: unknown,
+): { softMinF: number; softMaxF: number } {
+  let softMinF =
+    typeof minRaw === "number" && Number.isFinite(minRaw)
+      ? Math.round(minRaw)
+      : DEFAULT_SOFT_MIN_F;
+  let softMaxF =
+    typeof maxRaw === "number" && Number.isFinite(maxRaw)
+      ? Math.round(maxRaw)
+      : DEFAULT_SOFT_MAX_F;
+  softMinF = Math.min(90, Math.max(50, softMinF));
+  softMaxF = Math.min(90, Math.max(50, softMaxF));
+  if (softMinF > softMaxF) {
+    const t = softMinF;
+    softMinF = softMaxF;
+    softMaxF = t;
+  }
+  return { softMinF, softMaxF };
+}
+
+export function bucketLabel(bucket: OccupancyBucket): string {
+  switch (bucket) {
+    case "nobody_home":
+      return "Nobody home";
+    case "just_hugo":
+      return "Just Hugo";
+    case "just_caroline":
+      return "Just Caroline";
+    case "both_parents":
+      return "Both parents";
+    case "at_least_one_kid":
+      return "Kid(s) home";
+  }
+}
+
+export function formatQuietRemaining(ms: number): string {
+  if (ms <= 0) return "now";
+  const mins = Math.ceil(ms / 60_000);
+  if (mins <= 1) return "about 1 min";
+  return `about ${mins} min`;
+}
+
+export type StoredPresenceHeat = {
+  config: PresenceHeatConfig;
+  runtime: PresenceHeatRuntime;
+};
+
+function parseRule(raw: unknown, fallback: PresenceHeatRule): PresenceHeatRule {
+  if (!raw || typeof raw !== "object") return fallback;
+  const o = raw as { mode?: unknown; targetF?: unknown };
+  const targetF =
+    typeof o.targetF === "number" && Number.isFinite(o.targetF)
+      ? Math.round(o.targetF)
+      : fallback.targetF;
+  return { mode: "HEAT", targetF };
+}
+
+function parseRoles(raw: unknown): Record<string, PresenceHeatRole> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, PresenceHeatRole> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v === "string" && (PRESENCE_HEAT_ROLES as readonly string[]).includes(v)) {
+      out[k] = v as PresenceHeatRole;
+    }
+  }
+  return out;
+}
+
+function parseBucket(raw: unknown): OccupancyBucket | null {
+  return typeof raw === "string" && (OCCUPANCY_BUCKETS as readonly string[]).includes(raw)
+    ? (raw as OccupancyBucket)
+    : null;
+}
+
+function parseRuntime(raw: unknown): PresenceHeatRuntime {
+  const empty = emptyPresenceHeatRuntime();
+  if (!raw || typeof raw !== "object") return empty;
+  const o = raw as Record<string, unknown>;
+  const iso = (v: unknown) =>
+    typeof v === "string" && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : null;
+  const num = (v: unknown) =>
+    typeof v === "number" && Number.isFinite(v) ? Math.round(v) : null;
+  return {
+    pendingBucket: parseBucket(o.pendingBucket),
+    pendingSince: iso(o.pendingSince),
+    lastAppliedBucket: parseBucket(o.lastAppliedBucket),
+    lastAppliedAt: iso(o.lastAppliedAt),
+    lastAppliedMode: o.lastAppliedMode === "HEAT" ? "HEAT" : null,
+    lastAppliedTargetF: num(o.lastAppliedTargetF),
+    overrideUntil: iso(o.overrideUntil),
+    lastSkipReason: typeof o.lastSkipReason === "string" ? o.lastSkipReason : null,
+    lastError: typeof o.lastError === "string" ? o.lastError : null,
+    lastTickAt: iso(o.lastTickAt),
+  };
+}
+
+function parseConfig(raw: unknown): PresenceHeatConfig {
+  if (!raw || typeof raw !== "object") return defaultPresenceHeatConfig();
+  const o = raw as Record<string, unknown>;
+  const { softMinF, softMaxF } = normalizeSoftBand(o.softMinF, o.softMaxF);
+  const rulesIn =
+    o.rules && typeof o.rules === "object" && !Array.isArray(o.rules)
+      ? (o.rules as Record<string, unknown>)
+      : {};
+  const rules = { ...DEFAULT_HEAT_RULES } as Record<OccupancyBucket, PresenceHeatRule>;
+  for (const bucket of OCCUPANCY_BUCKETS) {
+    rules[bucket] = parseRule(rulesIn[bucket], DEFAULT_HEAT_RULES[bucket]);
+  }
+  return {
+    enabled: o.enabled === true,
+    quietPeriodMinutes: normalizeQuietPeriodMinutes(o.quietPeriodMinutes),
+    overridePauseMinutes: normalizeOverridePauseMinutes(o.overridePauseMinutes),
+    softMinF,
+    softMaxF,
+    roles: parseRoles(o.roles),
+    rules,
+  };
+}
+
+/** Normalize on-disk / API JSON into config + runtime (no I/O). */
+export function normalizeStoredPresenceHeat(raw: unknown): StoredPresenceHeat {
+  if (!raw || typeof raw !== "object") {
+    return { config: defaultPresenceHeatConfig(), runtime: emptyPresenceHeatRuntime() };
+  }
+  const o = raw as Record<string, unknown>;
+  const configRaw = o.config && typeof o.config === "object" ? o.config : o;
+  const runtimeRaw =
+    o.runtime && typeof o.runtime === "object"
+      ? o.runtime
+      : {
+          pendingBucket: o.pendingBucket,
+          pendingSince: o.pendingSince,
+          lastAppliedBucket: o.lastAppliedBucket,
+          lastAppliedAt: o.lastAppliedAt,
+          lastAppliedMode: o.lastAppliedMode,
+          lastAppliedTargetF: o.lastAppliedTargetF,
+          overrideUntil: o.overrideUntil,
+          lastSkipReason: o.lastSkipReason,
+          lastError: o.lastError,
+          lastTickAt: o.lastTickAt,
+        };
+  return {
+    config: parseConfig(configRaw),
+    runtime: parseRuntime(runtimeRaw),
+  };
+}
