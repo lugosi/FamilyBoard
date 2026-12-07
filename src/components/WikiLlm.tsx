@@ -955,19 +955,24 @@ export const WikiLlm = memo(function WikiLlm({
     if (lastClipNonceRef.current === externalClipIntent.nonce) return;
     lastClipNonceRef.current = externalClipIntent.nonce;
     const attachment = externalClipIntent.attachment;
-    setPending((prev) => {
-      if (prev.some((a) => a.name === attachment.name && a.text === attachment.text)) {
-        return prev;
-      }
-      if (prev.length >= 3) {
-        setError("Attach up to 3 files per message.");
-        return prev;
-      }
-      setError(null);
-      return [...prev, attachment];
-    });
-    if (!isOverlay) selectView("chat");
-    window.setTimeout(() => focusPrompt({ force: true }), 0);
+    // Defer setState — react-hooks/set-state-in-effect forbids sync updates here
+    // (same pattern as externalViewIntent / wikiKeepAlive).
+    const t = window.setTimeout(() => {
+      setPending((prev) => {
+        if (prev.some((a) => a.name === attachment.name && a.text === attachment.text)) {
+          return prev;
+        }
+        if (prev.length >= 3) {
+          setError("Attach up to 3 files per message.");
+          return prev;
+        }
+        setError(null);
+        return [...prev, attachment];
+      });
+      if (!isOverlay) selectView("chat");
+      focusPrompt({ force: true });
+    }, 0);
+    return () => window.clearTimeout(t);
   }, [externalClipIntent, focusPrompt, isOverlay, selectView]);
 
   useEffect(() => {
