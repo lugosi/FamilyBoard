@@ -27,6 +27,7 @@ import {
   weekdayCodeFromDateKey,
   type WeekdayCode,
 } from "@/lib/calendar-recurrence";
+import { calendarEventToChatAttachment } from "@/lib/calendar-chat-clip";
 import {
   addDays,
   dateKeyLocal,
@@ -48,6 +49,7 @@ import {
   type CalendarRangeKeys,
   type GEvent,
 } from "@/lib/calendar-layout";
+import type { ChatAttachment } from "@/lib/tabular";
 import { WeatherDayParts } from "@/components/WeatherDayParts";
 import { WeatherIcon } from "@/components/WeatherIcon";
 import {
@@ -1287,6 +1289,7 @@ export const Board = memo(function Board({
   navActionsSlot,
   mobilePane = "calendar",
   visible = true,
+  onClipToChat,
 }: {
   /** Right side of the app top row; the widgets page puts its controls here. */
   navActionsSlot?: HTMLElement | null;
@@ -1297,6 +1300,8 @@ export const Board = memo(function Board({
    * DOM + polls so Board↔AI switches (desktop or phone) are not reconciling ~5k nodes.
    */
   visible?: boolean;
+  /** Clip a calendar event into the AI composer (AppShell opens Ask / AI chat). */
+  onClipToChat?: (attachment: ChatAttachment) => void;
 } = {}) {
   const search = useSearchParams();
   const [mobileCalendarView, setMobileCalendarView] = useState<"agenda" | "grid">(
@@ -2752,6 +2757,29 @@ export const Board = memo(function Board({
     setEventModalMode("view");
     setEditAllDay(false);
     setEventPlaceWeather(null);
+  }
+
+  function addOpenEventToChat() {
+    if (!editOpen || !onClipToChat) return;
+    const when = eventWhenLabel(editOpen, displayTz.displayTimeZone);
+    onClipToChat(
+      calendarEventToChatAttachment({
+        id: editOpen.id,
+        summary: editOpen.summary,
+        description: editOpen.description,
+        location: editOpen.location,
+        htmlLink: editOpen.htmlLink,
+        hangoutLink: editOpen.hangoutLink,
+        recurringEventId: editOpen.recurringEventId,
+        sourceCalendarId: editOpen.sourceCalendarId,
+        sourceCalendarSummary: editOpen.sourceCalendarSummary,
+        start: editOpen.start,
+        end: editOpen.end,
+        whenLabel: when.text,
+        allDay: when.allDay,
+      }),
+    );
+    closeEventModal();
   }
 
   const eventWeatherDateKeys = useMemo(
@@ -5800,6 +5828,15 @@ export const Board = memo(function Board({
                   >
                     Close
                   </button>
+                  {onClipToChat ? (
+                    <button
+                      type="button"
+                      className="rounded-md border border-emerald-700/60 bg-emerald-950/40 px-4 py-2.5 text-base font-medium text-emerald-100 hover:border-emerald-500 hover:bg-emerald-900/50 sm:text-lg"
+                      onClick={addOpenEventToChat}
+                    >
+                      Add to chat
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     className="rounded-md bg-sky-600 px-4 py-2.5 text-base font-medium text-white hover:bg-sky-500 sm:text-lg"

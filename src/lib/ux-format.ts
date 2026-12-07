@@ -16,6 +16,7 @@ export const UX_EVENT_NAMES = [
   "shell.ai_view",
   "shell.settings",
   "shell.ask",
+  "shell.clip_to_chat",
   "shell.visibility",
   "auth.signin_start",
   "auth.signin_error",

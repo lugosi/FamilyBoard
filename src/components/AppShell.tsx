@@ -10,7 +10,7 @@ import {
 import { Board } from "@/components/Board";
 import { OnekoCat } from "@/components/OnekoCat";
 import { GearIcon, SettingsPane } from "@/components/SettingsPane";
-import { WikiLlm, type AiViewIntent } from "@/components/WikiLlm";
+import { WikiLlm, type AiClipIntent, type AiViewIntent } from "@/components/WikiLlm";
 import {
   MOBILE_NAV_ORDER,
   TODOS_WIKI_PATH,
@@ -28,6 +28,7 @@ import {
   type BoardMobilePane,
   type MobileNavDestination,
 } from "@/lib/mobile-nav";
+import type { ChatAttachment } from "@/lib/tabular";
 import { getTodoDueStatus, type FamilyTodo } from "@/lib/todo-wiki-format";
 import { ensureUxContext, trackUx } from "@/lib/ux-client";
 
@@ -253,6 +254,7 @@ export function AppShell() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [navActionsSlot, setNavActionsSlot] = useState<HTMLElement | null>(null);
   const [aiIntent, setAiIntent] = useState<AiViewIntent | null>(null);
+  const [clipIntent, setClipIntent] = useState<AiClipIntent | null>(null);
   const [aiState, setAiState] = useState<{
     view: AiSubView;
     wikiShowingTodos: boolean;
@@ -412,6 +414,27 @@ export function AppShell() {
     trackUx("shell.ask", { open: false });
     setBoardChatOpen(false);
   }, []);
+  /** Calendar (and similar) clips: desktop opens Ask overlay; phones jump to AI chat. */
+  const clipToChat = useCallback(
+    (attachment: ChatAttachment) => {
+      trackUx("shell.clip_to_chat", {
+        kind: attachment.name.replace(/^\/+/, "").startsWith("calendar/")
+          ? "calendar"
+          : attachment.kind,
+      });
+      setClipIntent({ attachment, nonce: Date.now() + Math.random() });
+      setSettingsOpen(false);
+      const desktop =
+        typeof window !== "undefined" &&
+        window.matchMedia("(min-width: 768px)").matches;
+      if (desktop) {
+        setBoardChatOpen(true);
+        return;
+      }
+      selectMobileDestination("ai");
+    },
+    [selectMobileDestination],
+  );
   const openSettings = useCallback(() => {
     setBoardChatOpen(false);
     trackUx("shell.settings", { open: true });
@@ -580,6 +603,7 @@ export function AppShell() {
               tab === "board" && !settingsOpen ? navActionsSlot : null
             }
             mobilePane={mobilePane}
+            onClipToChat={clipToChat}
           />
         </div>
 
@@ -618,6 +642,7 @@ export function AppShell() {
               variant={showAiOverlay ? "overlay" : "page"}
               onClose={showAiOverlay ? closeBoardChat : undefined}
               externalViewIntent={showAiPage ? aiIntent : null}
+              externalClipIntent={clipIntent}
               onViewStateChange={showAiPage ? setAiState : undefined}
               onTodoCountsChange={setTodoCounts}
               onAiHistoryNavigate={showAiPage ? onAiHistoryNavigate : undefined}
