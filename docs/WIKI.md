@@ -98,7 +98,7 @@ Kids / contacts who never Sign In only need `slack:` when you want Scheduled-che
 
 ### Household roster (`people/members.md`)
 
-Who’s home and the Todos assignee picker read **only** this page’s person bullets (`- **Name**: …` or `- **[Name](name.md)**: …`). Do not put cats, pets, or topic pages on that list — keep Bounty under a pet section with field bullets (`Born`, `Notable Info`), and keep relationship / directory notes on their own pages (`relationships.md`, individual `people/<name>.md`).
+Who’s home and the Todos assignee picker read **only** this page’s person bullets (`- **Hugo**: Parent` or `- **[Caroline](caroline.md)** (Caro): Parent`). Do not put cats, pets, or topic pages on that list — keep Bounty under a pet section with field bullets (`Born`, `Notable Info`), and keep relationship / directory notes on their own pages (`relationships.md`, individual `people/<name>.md`). A literal `- **Name**: …` placeholder is ignored so it does not show up as a fake Who’s-home row.
 
 - **summary** is what the assistant sees in its index, so make it say what's on the page. Pages without frontmatter fall back to their first paragraph.
 - **tags** help search. **updated** is stamped automatically on every save.

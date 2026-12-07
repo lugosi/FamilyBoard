@@ -145,8 +145,8 @@ export function PresenceSettingsSection() {
           Missing{" "}
           <code className="text-slate-300">{membersPath}</code>. Add family
           members there as{" "}
-          <code className="text-slate-300">- **Name**: …</code> lines (see the
-          page template), then Refresh.
+          <code className="text-slate-300">- **Hugo**: Parent</code> lines (see
+          the page template), then Refresh.
         </p>
       ) : people.length === 0 ? (
         <p className="rounded-lg border border-slate-700 bg-slate-950/50 px-3 py-2 text-sm text-slate-400">
