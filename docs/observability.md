@@ -62,7 +62,7 @@ Instrumented API routes:
 - `hue.areas`, `hue.lights`
 - `nest.indoor`
 - `spotify.now-playing`, `spotify.devices`
-- `calendar.calendars`, `calendar.events`
+- `calendar.calendars`, `calendar.events` (board also reports `calendar.events.today`; on the home weeks view that part is derived client-side at 0ms from the range fetch)
 
 Responses also stamp:
 

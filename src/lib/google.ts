@@ -71,23 +71,67 @@ export function createOAuth2(redirectUri: string) {
   return new google.auth.OAuth2(clientId, clientSecret, redirectUri);
 }
 
+/** Access tokens are usable until ~60s before expiry (matches Spotify/Strava). */
+export function isGoogleAccessTokenFresh(
+  tokens: StoredGoogleTokens,
+  now = Date.now(),
+): boolean {
+  return Boolean(
+    tokens.access_token &&
+      tokens.expiry_date &&
+      tokens.expiry_date - now > 60_000,
+  );
+}
+
+/**
+ * OAuth2 client for Calendar / Nest / Gmail / Sheets.
+ * Reuses a stored access_token when still fresh so each board-poll route does
+ * not force a Google token refresh. Persists refreshed credentials on `tokens`.
+ */
 export async function getOAuth2WithRefresh(redirectUri: string) {
   const tokens = await readGoogleTokens();
   if (!tokens?.refresh_token) {
     throw new Error("Google account not linked");
   }
   const oauth2 = createOAuth2(redirectUri);
-  oauth2.setCredentials({ refresh_token: tokens.refresh_token });
+  if (isGoogleAccessTokenFresh(tokens)) {
+    oauth2.setCredentials({
+      refresh_token: tokens.refresh_token,
+      access_token: tokens.access_token,
+      expiry_date: tokens.expiry_date,
+    });
+  } else {
+    // Only the refresh token — googleapis refreshes on the first API call.
+    oauth2.setCredentials({ refresh_token: tokens.refresh_token });
+  }
+  oauth2.on("tokens", (creds) => {
+    void writeGoogleTokens({
+      access_token: creds.access_token ?? undefined,
+      expiry_date: creds.expiry_date ?? undefined,
+      refresh_token: creds.refresh_token ?? undefined,
+    }).catch(() => {
+      /* disk errors must not break the request */
+    });
+  });
   return oauth2;
 }
 
 /** Refresh access token; clears stored tokens on invalid_grant (stale/wrong OAuth client). */
 export async function getGoogleAccessToken(redirectUri: string): Promise<string> {
+  const stored = await readGoogleTokens();
+  if (stored && isGoogleAccessTokenFresh(stored) && stored.access_token) {
+    return stored.access_token;
+  }
   const oauth2 = await getOAuth2WithRefresh(redirectUri);
   try {
     const res = await oauth2.getAccessToken();
     const token = res.token?.trim();
     if (!token) throw new Error("Google token unavailable after refresh");
+    const expiry = oauth2.credentials.expiry_date ?? undefined;
+    await writeGoogleTokens({
+      access_token: token,
+      expiry_date: expiry,
+    });
     return token;
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
