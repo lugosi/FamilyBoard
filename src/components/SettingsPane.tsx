@@ -14,6 +14,7 @@ import { PwaInstallCard } from "@/components/PwaManager";
 import { PresenceSettingsSection } from "@/components/PresenceSettingsSection";
 import { useBoardSettings } from "@/components/useBoardSettings";
 import { useDisplayTimeZone } from "@/components/useDisplayTimeZone";
+import { clearUxActor, setUxActor, trackUx } from "@/lib/ux-client";
 
 const FIELD_LABEL =
   "text-sm font-medium uppercase tracking-wide text-slate-300 sm:text-base";
@@ -79,6 +80,7 @@ export function SettingsPane({ onClose }: { onClose: () => void }) {
         googleSignInConfigured?: boolean;
         signedInGoogle?: { email?: string; name?: string } | null;
         personalContextLink?: PersonalContextLinkInfo | null;
+        chatSessionsEnabled?: boolean;
       };
       const signedIn = data.signedInGoogle;
       setUnlockSession({
@@ -88,6 +90,11 @@ export function SettingsPane({ onClose }: { onClose: () => void }) {
             ? { email: signedIn.email, name: signedIn.name }
             : null,
         personalContextLink: data.personalContextLink ?? null,
+      });
+      setUxActor({
+        email: signedIn?.email ?? null,
+        signedIn: Boolean(signedIn?.email),
+        wall: Boolean(signedIn?.email && data.chatSessionsEnabled),
       });
     } catch {
       /* Settings still works without unlock metadata. */
@@ -157,12 +164,14 @@ export function SettingsPane({ onClose }: { onClose: () => void }) {
     setSignOutError(null);
     setSigningOut(true);
     try {
+      trackUx("auth.signout", {});
       const res = await fetch("/api/auth/signout", { method: "POST" });
       if (!res.ok) {
         setSignOutError("Could not sign out. Try again.");
         setSigningOut(false);
         return;
       }
+      clearUxActor();
       window.location.assign("/unlock");
     } catch {
       setSignOutError("Could not sign out. Try again.");

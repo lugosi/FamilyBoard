@@ -29,6 +29,7 @@ import {
   type MobileNavDestination,
 } from "@/lib/mobile-nav";
 import { getTodoDueStatus, type FamilyTodo } from "@/lib/todo-wiki-format";
+import { ensureUxContext, trackUx } from "@/lib/ux-client";
 
 export type { AppTab };
 
@@ -310,7 +311,11 @@ export function AppShell() {
 
   const selectTab = useCallback(
     (next: AppTab) => {
+      const from = tabRef.current;
       persistTab(next);
+      if (from !== next) {
+        trackUx("shell.tab", { from, to: next });
+      }
       if (applyingHistoryRef.current) return;
       const snap = historySnapshot(
         next,
@@ -328,6 +333,7 @@ export function AppShell() {
       const next = appHistoryForMobileDestination(dest, {
         mobilePane: mobilePaneRef.current,
       });
+      trackUx("shell.mobile", { to: dest });
       if (next.tab === "board") {
         persistMobilePane(next.mobilePane);
         persistTab("board");
@@ -381,6 +387,10 @@ export function AppShell() {
   const onAiHistoryNavigate = useCallback(
     (loc: { view: AiSubView; wikiFocus: string | null }) => {
       if (applyingHistoryRef.current) return;
+      trackUx("shell.ai_view", {
+        to: loc.view,
+        todos: loc.wikiFocus === TODOS_WIKI_PATH,
+      });
       writeHistory(
         {
           tab: "ai",
@@ -394,13 +404,35 @@ export function AppShell() {
     [],
   );
 
-  const openBoardChat = useCallback(() => setBoardChatOpen(true), []);
-  const closeBoardChat = useCallback(() => setBoardChatOpen(false), []);
+  const openBoardChat = useCallback(() => {
+    trackUx("shell.ask", { open: true });
+    setBoardChatOpen(true);
+  }, []);
+  const closeBoardChat = useCallback(() => {
+    trackUx("shell.ask", { open: false });
+    setBoardChatOpen(false);
+  }, []);
   const openSettings = useCallback(() => {
     setBoardChatOpen(false);
+    trackUx("shell.settings", { open: true });
     setSettingsOpen(true);
   }, []);
-  const closeSettings = useCallback(() => setSettingsOpen(false), []);
+  const closeSettings = useCallback(() => {
+    trackUx("shell.settings", { open: false });
+    setSettingsOpen(false);
+  }, []);
+
+  useEffect(() => {
+    void ensureUxContext();
+  }, []);
+
+  useEffect(() => {
+    const onVis = () => {
+      trackUx("shell.visibility", { visible: document.visibilityState === "visible" });
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
 
   // Light initial fetch for the mobile bottom-bar Todos badge.
   useEffect(() => {

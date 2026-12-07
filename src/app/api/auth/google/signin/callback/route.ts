@@ -11,13 +11,44 @@ import {
   safeNextPath,
 } from "@/lib/google-signin-oauth-state";
 import { createGoogleSignInSession } from "@/lib/google-signin-sessions";
+import { isSharedWallGoogleEmail } from "@/lib/board-wall-google";
+import { logUxEvent } from "@/lib/obs";
 import { getUserSessionCookieName } from "@/lib/security-gate";
+import type { UxActor, UxPlatform } from "@/lib/ux-format";
+
+function anonActor(): UxActor {
+  return { email: null, sub: null, role: "anon" };
+}
+
+function actorFromIdentity(identity: {
+  email: string;
+  sub?: string;
+}): UxActor {
+  const wall = isSharedWallGoogleEmail(identity.email);
+  return {
+    email: identity.email.trim().toLowerCase(),
+    sub: identity.sub ?? null,
+    role: wall ? "wall" : "member",
+  };
+}
+
+function platformForActor(actor: UxActor): UxPlatform {
+  return actor.role === "wall" ? "wall" : "desktop";
+}
 
 function unlockErrorRedirect(
   request: Request,
   code: string,
   nextPath: string,
+  actor: UxActor = anonActor(),
 ): NextResponse {
+  logUxEvent({
+    kind: "ux",
+    name: "auth.signin_error",
+    props: { code: code.slice(0, 48) },
+    actor,
+    platform: platformForActor(actor),
+  });
   const url = new URL("/unlock", getAppOrigin(request));
   url.searchParams.set("error", code);
   if (nextPath && nextPath !== "/") {
@@ -84,10 +115,22 @@ export async function GET(request: NextRequest) {
   }
 
   if (!isEmailAllowlisted(identity.email)) {
-    return unlockErrorRedirect(request, "not_allowlisted", nextPath);
+    return unlockErrorRedirect(request, "not_allowlisted", nextPath, {
+      email: identity.email.trim().toLowerCase(),
+      sub: identity.sub ?? null,
+      role: "anon",
+    });
   }
 
   const { token, maxAgeSeconds } = await createGoogleSignInSession(identity);
+  const actor = actorFromIdentity(identity);
+  logUxEvent({
+    kind: "ux",
+    name: "auth.signin_ok",
+    props: { wall: actor.role === "wall" },
+    actor,
+    platform: platformForActor(actor),
+  });
   const destination = new URL(nextPath, getAppOrigin(request));
   const response = NextResponse.redirect(destination);
   response.cookies.set({

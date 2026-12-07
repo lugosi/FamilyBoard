@@ -42,6 +42,8 @@ import {
   fbBtnDenyLg,
   fbBtnSecondarySm,
 } from "@/lib/ui-buttons";
+import { setUxActor, trackUx } from "@/lib/ux-client";
+import { bucketCharCount } from "@/lib/ux-format";
 
 const DEFAULT_MONITOR_FORM = {
   title: "",
@@ -941,6 +943,13 @@ export const WikiLlm = memo(function WikiLlm({
       const statusJson = (await statusRes.json()) as Status;
       if (signalArg?.aborted) return;
       setStatus(statusJson);
+      setUxActor({
+        email: statusJson.signedInGoogle?.email ?? null,
+        signedIn: Boolean(statusJson.signedInGoogle?.email),
+        wall: Boolean(
+          statusJson.signedInGoogle?.email && statusJson.chatSessionsEnabled,
+        ),
+      });
 
       if (statusJson.gmailReady) {
         const gmailRes = await fetch("/api/gmail", { signal: signalArg });
@@ -1142,6 +1151,14 @@ export const WikiLlm = memo(function WikiLlm({
         ? "Folding that into the reply…"
         : null,
     );
+    const lastUser = [...nextChat].reverse().find((t) => t.role === "user");
+    const contentLen = lastUser?.content?.length ?? 0;
+    const attachmentCount = lastUser?.attachments?.length ?? 0;
+    trackUx("chat.send", {
+      chars: bucketCharCount(contentLen),
+      attachments: attachmentCount > 0,
+      steered: Boolean(opts?.steered),
+    });
     const statusTimer = window.setTimeout(() => {
       if (myGen !== chatRequestGenRef.current) return;
       setChatStatus("Still working (Gemini may be retrying) — hit Stop anytime.");

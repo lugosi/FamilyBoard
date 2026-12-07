@@ -86,6 +86,8 @@ import {
 } from "@/lib/board-widget-layout";
 import { reportBoardObs, timedFetch } from "@/lib/obs-client";
 import type { ObsPart } from "@/lib/obs-format";
+import { setUxActor, trackUx } from "@/lib/ux-client";
+import { sanitizeUxActionKey } from "@/lib/ux-format";
 
 type HueArea = {
   id: string;
@@ -110,6 +112,8 @@ type Status = {
   petlibroConfigured?: boolean;
   petlibroLinked?: boolean;
   presenceConfigured?: boolean;
+  chatSessionsEnabled?: boolean;
+  signedInGoogle?: { email: string; name: string } | null;
 };
 
 type PresenceSnapshot = {
@@ -1240,8 +1244,18 @@ export const Board = memo(function Board({
   }, [pollsActive]);
 
   function toggleWidgetCollapse(key: RightWidgetKey) {
-    setCollapsedWidgets((prev) => ({ ...prev, [key]: !prev[key] }));
+    setCollapsedWidgets((prev) => {
+      const nextCollapsed = !prev[key];
+      trackUx("widget.collapse", { widget: key, collapsed: nextCollapsed });
+      return { ...prev, [key]: nextCollapsed };
+    });
   }
+
+  // Widget / calendar mutations set a busy key — log scrubbed action names only.
+  useEffect(() => {
+    if (!busy) return;
+    trackUx("widget.action", { action: sanitizeUxActionKey(busy) });
+  }, [busy]);
 
   const widgetEnabledRef = useRef(widgetLayout.enabled);
   const fetchBoardRef = useRef<(signal?: AbortSignal) => Promise<void>>(
@@ -1277,9 +1291,9 @@ export const Board = memo(function Board({
   }
 
   function toggleWidgetEnabled(key: BoardWidgetKey) {
-    void persistWidgetLayout(
-      setBoardWidgetEnabled(widgetLayout, key, !widgetLayout.enabled[key]),
-    );
+    const enabled = !widgetLayout.enabled[key];
+    trackUx("widget.enable", { widget: key, enabled });
+    void persistWidgetLayout(setBoardWidgetEnabled(widgetLayout, key, enabled));
   }
 
   function moveWidget(key: BoardWidgetKey, direction: "up" | "down") {
@@ -1378,6 +1392,11 @@ export const Board = memo(function Board({
       const s = (await sRes.json()) as Status;
       if (signal?.aborted) return;
       setStatus(s);
+      setUxActor({
+        email: s.signedInGoogle?.email ?? null,
+        signedIn: Boolean(s.signedInGoogle?.email),
+        wall: Boolean(s.signedInGoogle?.email && s.chatSessionsEnabled),
+      });
 
       try {
         const { res: layoutRes, part: layoutPart } = await timedFetch(
@@ -3481,7 +3500,12 @@ export const Board = memo(function Board({
                           ? "border-sky-500 bg-sky-600 text-white hover:bg-sky-500"
                           : "border-slate-700 bg-slate-900/80 text-slate-300 hover:border-slate-500 hover:text-white"
                       }`}
-                      onClick={() => setWidgetArrangeMode((v) => !v)}
+                      onClick={() =>
+                        setWidgetArrangeMode((v) => {
+                          trackUx("widget.arrange", { on: !v });
+                          return !v;
+                        })
+                      }
                       aria-pressed={widgetArrangeMode}
                       aria-label={
                         widgetArrangeMode ? "Done arranging widgets" : "Arrange widgets"

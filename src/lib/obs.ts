@@ -7,9 +7,18 @@ import {
   type BoardObsPayload,
   type ObsOutcome,
 } from "./obs-format";
+import {
+  formatUxLine,
+  shouldLogUx,
+  type UxEvent,
+} from "./ux-format";
 
 function obsMode(): string {
   return process.env.BOARD_OBS ?? "1";
+}
+
+function uxMode(): string {
+  return process.env.BOARD_UX ?? process.env.BOARD_OBS ?? "1";
 }
 
 export function obsSlowMs(): number {
@@ -104,7 +113,17 @@ export function ingestBoardObs(payload: BoardObsPayload): void {
   logObsEvent(payload);
 }
 
-/** Tiny JSON ack used by POST /api/obs/board. */
+/** Log a privacy-scrubbed UX event (`[fb-ux]`). */
+export function logUxEvent(event: UxEvent): void {
+  if (!shouldLogUx(uxMode())) return;
+  console.log(formatUxLine(event));
+}
+
+export function ingestUxEvent(event: UxEvent): void {
+  logUxEvent(event);
+}
+
+/** Tiny JSON ack used by POST /api/obs/board and /api/obs/ux. */
 export function obsAck(): NextResponse {
   return NextResponse.json({ ok: true });
 }

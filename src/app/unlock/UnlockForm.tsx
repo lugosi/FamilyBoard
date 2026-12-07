@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { trackUx } from "@/lib/ux-client";
 
 function errorCopy(key: string): string {
   const map: Record<string, string> = {
@@ -60,6 +61,7 @@ export function UnlockForm({ googleSignIn }: UnlockFormProps) {
 
   const startGoogleSignIn = () => {
     // Replace /unlock in history so Back after Sign-In does not re-hit OAuth.
+    trackUx("auth.signin_start", {});
     setStarting(true);
     window.location.replace(googleHref);
   };
