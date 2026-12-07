@@ -688,8 +688,9 @@ export function AppShell() {
         </div>
       </nav>
 
-      {/* Outside tab panels so the cat stays on Board and AI (desktop fine-pointer only). */}
-      <OnekoCat enabled />
+      {/* Desktop fine-pointer only; park on AI/Settings so Board calendar is not
+          sharing a sprite RAF/wander loop with the chat megatree. */}
+      <OnekoCat enabled={tab === "board" && !settingsOpen} />
     </div>
   );
 }

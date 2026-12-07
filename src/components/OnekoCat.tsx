@@ -8,8 +8,8 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
  * Asset: /public/oneko.gif
  *
  * Wall / Pi note: RAF only runs while the cat is moving or animating. Fully idle /
- * sleeping parks the frame loop until pointer motion or a wander retarget, so a
- * kiosk board is not paying continuous compositor work for a sleeping sprite.
+ * sleeping parks the frame loop until pointer motion. Wander is disabled until a
+ * real pointer move this session, so a kiosk board never walks the sprite forever.
  */
 
 const SPRITE = 32;
@@ -152,6 +152,8 @@ export function OnekoCat({ enabled }: { enabled: boolean }) {
     let idleAnimationFrame = 0;
     let lastFrameTimestamp: number | undefined;
     let lastPointerMs = Date.now();
+    /** Wall kiosks never get a pointer — do not wander forever every 30s. */
+    let sawPointer = false;
     let running = false;
 
     function clearPark() {
@@ -306,6 +308,7 @@ export function OnekoCat({ enabled }: { enabled: boolean }) {
     }
 
     function onPointerMove(e: PointerEvent) {
+      sawPointer = true;
       lastPointerMs = Date.now();
       mousePosX = e.clientX;
       mousePosY = e.clientY;
@@ -317,6 +320,9 @@ export function OnekoCat({ enabled }: { enabled: boolean }) {
     setSprite(nekoEl, "idle", 0);
 
     const wanderTimer = window.setInterval(() => {
+      // No wander until someone actually moved a pointer this session (skip
+      // wall / Pi kiosk displays that would otherwise walk forever).
+      if (!sawPointer) return;
       if (Date.now() - lastPointerMs < POINTER_QUIET_MS) return;
       randomWanderTarget();
       idleTime = 0;
