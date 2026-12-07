@@ -3,7 +3,11 @@
 export type FamilyTodo = {
   id: string;
   title: string;
-  /** Family member responsible (e.g. "Caroline", "Antoine", "Family"). */
+  /**
+   * One or more household assignees, stored as a comma-separated string
+   * (e.g. "Caroline" or "Hugo, Caroline"). Prefer `parseTodoOwners` /
+   * `formatTodoOwners` over hand-splitting.
+   */
   owner?: string;
   /** Structured due date (YYYY-MM-DD in family timezone). */
   dueDate?: string;
@@ -43,16 +47,51 @@ export function isValidDateKey(value: string | undefined | null): value is strin
   );
 }
 
+/** Split a stored owner string into unique display names (preserves first casing). */
+export function parseTodoOwners(raw: string | undefined | null): string[] {
+  if (!raw) return [];
+  const seen = new Map<string, string>();
+  for (const part of raw.split(/[,&/|]+/)) {
+    const clean = part
+      .trim()
+      .replace(/^@+/, "")
+      .replace(/[;>\r\n]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 48);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) seen.set(key, clean);
+  }
+  return [...seen.values()];
+}
+
+/** Join assignee names for storage / meta (`owner=`). */
+export function formatTodoOwners(names: Iterable<string>): string | undefined {
+  const owners = parseTodoOwners([...names].join(", "));
+  if (!owners.length) return undefined;
+  // Cap total length so checklist meta stays readable.
+  let out = owners[0];
+  for (let i = 1; i < owners.length; i++) {
+    const next = `${out}, ${owners[i]}`;
+    if (next.length > 96) break;
+    out = next;
+  }
+  return out;
+}
+
 export function normalizeTodoOwner(raw: string | undefined | null): string | undefined {
-  if (!raw) return undefined;
-  const clean = raw
-    .trim()
-    .replace(/^@+/, "")
-    .replace(/[;>\r\n]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 48);
-  return clean || undefined;
+  return formatTodoOwners(parseTodoOwners(raw));
+}
+
+/** True when `todo.owner` includes `name` (case-insensitive). */
+export function todoHasOwner(
+  todo: Pick<FamilyTodo, "owner">,
+  name: string | undefined | null,
+): boolean {
+  const want = name?.trim().toLowerCase();
+  if (!want) return false;
+  return parseTodoOwners(todo.owner).some((o) => o.toLowerCase() === want);
 }
 
 export function normalizeTodoDue(input: {
@@ -118,11 +157,11 @@ export function formatTodoTitleForChecklist(t: FamilyTodo): string {
   return `[${title}](${t.url.trim()})`;
 }
 
-/** Visible checklist body (title + optional @Owner + optional due date). */
+/** Visible checklist body (title + optional @Owner(s) + optional due date). */
 export function formatTodoVisibleForChecklist(t: FamilyTodo): string {
   const parts = [formatTodoTitleForChecklist(t)];
-  const owner = normalizeTodoOwner(t.owner);
-  if (owner) parts.push(`@${owner}`);
+  const owners = parseTodoOwners(t.owner);
+  if (owners.length) parts.push(owners.map((o) => `@${o}`).join(", "));
   const due = t.dueDate?.trim() || t.dueHint?.trim();
   if (due) parts.push(`due ${due}`);
   return parts.join(" · ");
@@ -150,9 +189,10 @@ function parseVisibleLine(raw: string): {
       rest = rest.slice(0, dueMatch.index).trim();
       continue;
     }
-    const ownerMatch = rest.match(/\s+·\s+@([^·]+)$/);
+    const ownerMatch = rest.match(/\s+·\s+(@[^·]+)$/);
     if (ownerMatch && !owner) {
-      owner = normalizeTodoOwner(ownerMatch[1]);
+      // `@Hugo, @Caroline` or legacy `@Hugo, Caroline`
+      owner = normalizeTodoOwner(ownerMatch[1].replace(/@/g, " "));
       rest = rest.slice(0, ownerMatch.index).trim();
       continue;
     }

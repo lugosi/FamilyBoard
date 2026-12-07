@@ -61,7 +61,7 @@ import { fetchPublicUrl } from "./fetch-url";
 import { getDefaultTimeZone, readGoogleTokens } from "./google";
 import { scanInboxToTodos } from "./gmail";
 import { addTodo, listTodos, removeTodo, setTodoDone, updateTodo } from "./todos";
-import { isValidDateKey } from "./todo-wiki-format";
+import { isValidDateKey, todoHasOwner } from "./todo-wiki-format";
 import { buildDeviceTools, deviceToolsAvailable } from "./agent-device-tools";
 import { buildObsTools } from "./agent-obs-tools";
 import { markApprovalResolvedInSessions } from "./agent-chat-sessions";
@@ -641,21 +641,26 @@ const todoTools: Tool[] = [
   {
     declaration: {
       name: "list_todos",
-      description: "List family todos (wiki todos/list.md when the wiki is linked), including owner and dueDate.",
+      description:
+        "List family todos (wiki todos/list.md when the wiki is linked), including owner(s) and dueDate. A todo may list multiple assignees as a comma-separated owner string.",
       parameters: {
         type: "object",
         properties: {
           includeDone: { type: "boolean", description: "Include completed todos" },
-          owner: { type: "string", description: "Optional filter by owner name (case-insensitive)" },
+          owner: {
+            type: "string",
+            description:
+              "Optional filter by assignee name (case-insensitive; matches if that person is among the owners)",
+          },
         },
       },
     },
     async run(args) {
       const all = await listTodos();
-      const ownerFilter = str(args.owner)?.toLowerCase();
+      const ownerFilter = str(args.owner);
       const todos = all
         .filter((t) => (bool(args.includeDone) ? true : !t.done))
-        .filter((t) => (!ownerFilter ? true : (t.owner ?? "").toLowerCase() === ownerFilter))
+        .filter((t) => (!ownerFilter ? true : todoHasOwner(t, ownerFilter)))
         .slice(0, 50)
         .map(({ id, title, owner, dueDate, dueHint, notes, url, done, completedAt }) => ({
           id,
@@ -682,7 +687,8 @@ const todoTools: Tool[] = [
           title: { type: "string" },
           owner: {
             type: "string",
-            description: "Family member responsible (e.g. 'Caroline', 'Antoine', 'Family'). Omit if unassigned.",
+            description:
+              "Household person(s) responsible. One name, or comma-separated for multiple (e.g. 'Caroline' or 'Hugo, Caroline'). Use people from people/members.md, not cats or wiki folder pages. Omit if unassigned.",
           },
           dueDate: {
             type: "string",
@@ -764,7 +770,11 @@ const todoTools: Tool[] = [
         properties: {
           id: { type: "string" },
           title: { type: "string" },
-          owner: { type: "string", description: "Responsible person; empty string clears it" },
+          owner: {
+            type: "string",
+            description:
+              "Responsible person(s); comma-separated for multiple. Empty string clears assignees.",
+          },
           dueDate: { type: "string", description: "Due date as YYYY-MM-DD; empty string clears it" },
           dueHint: { type: "string", description: "Optional non-date timing; empty string clears it" },
           notes: { type: "string" },

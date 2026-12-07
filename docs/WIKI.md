@@ -29,7 +29,7 @@ One page per person or topic, in a folder:
 
 | Folder | For |
 |--------|-----|
-| `people/` | Family members, friends, contacts: birthdays, sizes, allergies, preferences |
+| `people/` | Individual person pages (`caroline.md`, …), plus roster/topic pages. **Household roster** is `people/members.md` (Who’s home + todo assignees). Pets and folder pages (`bounty-cat.md`, `relationships.md`) stay here for notes but are **not** assignees. |
 | `house/` | Wi-Fi, utilities, appliances, maintenance, warranties, where things are |
 | `recipes/` | Family recipes and meal ideas |
 | `school/` | Schools, teachers, class schedules, activities, portals |
@@ -95,6 +95,10 @@ Checklist for Slack → web continuity:
 3. Open **Settings** while signed in — “Personal memory linked” should show the people path, Slack id, and `.context/U…/` folder. If amber, the hint lists which field is missing.
 
 Kids / contacts who never Sign In only need `slack:` when you want Scheduled-check DMs.
+
+### Household roster (`people/members.md`)
+
+Who’s home and the Todos assignee picker read **only** this page’s person bullets (`- **Name**: …` or `- **[Name](name.md)**: …`). Do not put cats, pets, or topic pages on that list — keep Bounty under a pet section with field bullets (`Born`, `Notable Info`), and keep relationship / directory notes on their own pages (`relationships.md`, individual `people/<name>.md`).
 
 - **summary** is what the assistant sees in its index, so make it say what's on the page. Pages without frontmatter fall back to their first paragraph.
 - **tags** help search. **updated** is stamped automatically on every save.

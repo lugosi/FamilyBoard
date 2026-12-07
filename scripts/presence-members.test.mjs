@@ -43,6 +43,26 @@ When adding a new family member, use this template:
 - **Notable Info**: Family cat — see [Bounty (Cat)](people/bounty-cat.md) for care notes and devices.
 `;
 
+const LINKED_SAMPLE = `---
+title: Family Members
+---
+
+## Hugo & Caroline (Parents)
+
+- **[Hugo](hugo.md)**: Parent (Slack: @lugosi)
+- **[Caroline](caroline.md)** (Caro): Parent (Slack: @Caro)
+
+## Elliott & Rose (Kids)
+
+- **[Elliott](elliott.md)**: Kid
+- **[Rose](rose.md)**: Kid
+
+## Bounty (Cat)
+
+- **Born**: August 15, 2024
+- **Notable Info**: Family cat — see [Bounty (Cat)](bounty-cat.md).
+`;
+
 test("PRESENCE_MEMBERS_WIKI_PATH is people/members.md", () => {
   assert.equal(PRESENCE_MEMBERS_WIKI_PATH, "people/members.md");
   assert.equal(memberPersonPathFromName("Caro"), "members/caro");
@@ -56,4 +76,14 @@ test("parsePresenceMembersMarkdown reads people and skips cat fields", () => {
   );
   assert.equal(people[0].personPath, "members/hugo");
   assert.ok(!people.some((p) => /bounty|born|notable/i.test(p.name)));
+});
+
+test("parsePresenceMembersMarkdown unwraps wiki links and nickname suffixes", () => {
+  const people = parsePresenceMembersMarkdown(LINKED_SAMPLE);
+  assert.deepEqual(
+    people.map((p) => p.name),
+    ["Hugo", "Caroline", "Elliott", "Rose"],
+  );
+  assert.equal(people[1].personPath, "members/caroline");
+  assert.ok(!people.some((p) => /bounty|born|notable|\[/i.test(p.name)));
 });

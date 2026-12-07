@@ -13,6 +13,10 @@ import {
   TODOS_WIKI_PATH,
   type FamilyTodo,
 } from "./todo-wiki-format";
+import {
+  parsePresenceMembersMarkdown,
+  PRESENCE_MEMBERS_WIKI_PATH,
+} from "./presence-members-format";
 import { isWikilmGithubConfigured, readWikiPage, saveWikiPageRaw, WikiError } from "./wikilm-github";
 import { parseFrontmatter } from "./wiki-format";
 
@@ -148,6 +152,21 @@ export async function listTodos(): Promise<FamilyTodo[]> {
   }
   const data = await readJsonFile();
   return sortTodos(data.todos);
+}
+
+/**
+ * Household people for the todo assignee picker.
+ * Source of truth: wiki `people/members.md` (same roster as Who's home) —
+ * never every `people/*` title (those include cats, folder pages, relationships).
+ */
+export async function listTodoAssigneeNames(): Promise<string[]> {
+  if (!(await wikiBackendEnabled())) return [];
+  try {
+    const page = await readWikiPage(PRESENCE_MEMBERS_WIKI_PATH);
+    return parsePresenceMembersMarkdown(page.content).map((m) => m.name);
+  } catch {
+    return [];
+  }
 }
 
 export async function addTodo(input: NewTodoInput): Promise<FamilyTodo> {
