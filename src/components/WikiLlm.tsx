@@ -42,6 +42,8 @@ import {
   fbBtnDenyLg,
   fbBtnSecondarySm,
 } from "@/lib/ui-buttons";
+import { trackUx } from "@/lib/ux-client";
+import { bucketCharCount } from "@/lib/ux-format";
 
 const DEFAULT_MONITOR_FORM = {
   title: "",
@@ -1142,6 +1144,14 @@ export const WikiLlm = memo(function WikiLlm({
         ? "Folding that into the reply…"
         : null,
     );
+    const lastUser = [...nextChat].reverse().find((t) => t.role === "user");
+    const contentLen = lastUser?.content?.length ?? 0;
+    const attachmentCount = lastUser?.attachments?.length ?? 0;
+    trackUx("chat.send", {
+      chars: bucketCharCount(contentLen),
+      attachments: attachmentCount > 0,
+      steered: Boolean(opts?.steered),
+    });
     const statusTimer = window.setTimeout(() => {
       if (myGen !== chatRequestGenRef.current) return;
       setChatStatus("Still working (Gemini may be retrying) — hit Stop anytime.");

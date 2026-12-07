@@ -11,6 +11,8 @@ import {
   safeNextPath,
 } from "@/lib/google-signin-oauth-state";
 import { createGoogleSignInSession } from "@/lib/google-signin-sessions";
+import { canPersistSharedChatSessions } from "@/lib/board-wall-google";
+import { logUxEvent } from "@/lib/obs";
 import { getUserSessionCookieName } from "@/lib/security-gate";
 
 function unlockErrorRedirect(
@@ -18,6 +20,11 @@ function unlockErrorRedirect(
   code: string,
   nextPath: string,
 ): NextResponse {
+  logUxEvent({
+    kind: "ux",
+    name: "auth.signin_error",
+    props: { code: code.slice(0, 48) },
+  });
   const url = new URL("/unlock", getAppOrigin(request));
   url.searchParams.set("error", code);
   if (nextPath && nextPath !== "/") {
@@ -88,6 +95,13 @@ export async function GET(request: NextRequest) {
   }
 
   const { token, maxAgeSeconds } = await createGoogleSignInSession(identity);
+  logUxEvent({
+    kind: "ux",
+    name: "auth.signin_ok",
+    // Wall vs personal only — never log the email itself.
+    props: { wall: canPersistSharedChatSessions(identity.email) },
+    surface: canPersistSharedChatSessions(identity.email) ? "wall" : undefined,
+  });
   const destination = new URL(nextPath, getAppOrigin(request));
   const response = NextResponse.redirect(destination);
   response.cookies.set({

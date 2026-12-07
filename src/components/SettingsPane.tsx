@@ -14,6 +14,7 @@ import { PwaInstallCard } from "@/components/PwaManager";
 import { PresenceSettingsSection } from "@/components/PresenceSettingsSection";
 import { useBoardSettings } from "@/components/useBoardSettings";
 import { useDisplayTimeZone } from "@/components/useDisplayTimeZone";
+import { trackUx } from "@/lib/ux-client";
 
 const FIELD_LABEL =
   "text-sm font-medium uppercase tracking-wide text-slate-300 sm:text-base";
@@ -157,6 +158,7 @@ export function SettingsPane({ onClose }: { onClose: () => void }) {
     setSignOutError(null);
     setSigningOut(true);
     try {
+      trackUx("auth.signout", {});
       const res = await fetch("/api/auth/signout", { method: "POST" });
       if (!res.ok) {
         setSignOutError("Could not sign out. Try again.");
