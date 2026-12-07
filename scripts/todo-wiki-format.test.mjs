@@ -6,11 +6,13 @@ import {
   formatTodoDueLabel,
   formatTodoOwners,
   getTodoDueStatus,
+  isTodoList,
   isValidDateKey,
   parseTodoChecklist,
   parseTodoOwners,
   sortTodos,
   todoHasOwner,
+  todoListProgress,
 } from "../src/lib/todo-wiki-format.ts";
 
 test("round-trips checklist items with owner, dueDate, notes, and completedAt", () => {
@@ -198,4 +200,84 @@ test("multi-assignee owner round-trips as comma-separated @names", () => {
   assert.equal(items.length, 1);
   assert.equal(items[0].owner, "Hugo, Caroline");
   assert.deepEqual(parseTodoOwners(items[0].owner), ["Hugo", "Caroline"]);
+});
+
+test("round-trips named checklist lists with nested line items", () => {
+  const todos = [
+    {
+      id: "list1",
+      title: "Shopping",
+      owner: "Caroline",
+      kind: "list",
+      items: [
+        { id: "i1", title: "Bananas", done: false },
+        {
+          id: "i2",
+          title: "Butter",
+          done: true,
+          completedAt: "2026-12-07T01:00:00.000Z",
+        },
+        {
+          id: "i3",
+          title: "AirPods",
+          url: "https://www.amazon.com/s?k=AirPods",
+          done: false,
+        },
+      ],
+      done: false,
+      createdAt: "2026-12-06T12:00:00.000Z",
+    },
+    {
+      id: "pack1",
+      title: "Tahoe packing",
+      kind: "list",
+      items: [
+        { id: "p1", title: "Rain shell", done: false },
+        { id: "p2", title: "Stove fuel", done: false },
+      ],
+      done: false,
+      createdAt: "2026-12-06T13:00:00.000Z",
+    },
+  ];
+  const md = composeTodoChecklistPage(todos, "2026-12-07");
+  assert.match(md, /kind=list/);
+  assert.match(md, /  - \[ \] Bananas/);
+  assert.match(md, /  - \[x\] Butter/);
+  assert.match(md, /  - \[ \] \[AirPods\]\(https:\/\/www\.amazon\.com\/s\?k=AirPods\)/);
+  assert.match(md, /  - \[ \] Rain shell/);
+
+  const body = md.replace(/^---[\s\S]*?---\n/, "");
+  const parsed = parseTodoChecklist(body);
+  assert.equal(parsed.length, 2);
+  const shopping = parsed.find((t) => t.id === "list1");
+  const packing = parsed.find((t) => t.id === "pack1");
+  assert.ok(shopping && isTodoList(shopping));
+  assert.equal(shopping.kind, "list");
+  assert.equal(shopping.items?.length, 3);
+  assert.equal(shopping.items?.[0].title, "Bananas");
+  assert.equal(shopping.items?.[1].done, true);
+  assert.equal(shopping.items?.[2].url, "https://www.amazon.com/s?k=AirPods");
+  assert.deepEqual(todoListProgress(shopping), { total: 3, done: 1, open: 2 });
+  assert.ok(packing && isTodoList(packing));
+  assert.equal(packing.items?.[1].title, "Stove fuel");
+
+  const md2 = composeTodoChecklistPage(parsed, "2026-12-07");
+  assert.equal(md2, md);
+});
+
+test("parses indented GFM children under a parent as list items", () => {
+  const body = `# Todos
+
+## Open
+
+- [ ] PCT weekend
+  - [ ] Tent
+  - [x] Fuel
+`;
+  const items = parseTodoChecklist(body);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].kind, "list");
+  assert.equal(items[0].items?.length, 2);
+  assert.equal(items[0].items?.[0].title, "Tent");
+  assert.equal(items[0].items?.[1].done, true);
 });

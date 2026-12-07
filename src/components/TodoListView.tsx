@@ -2,13 +2,17 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  DEFAULT_SHOPPING_LIST_TITLE,
   formatTodoDueLabel,
   formatTodoOwners,
   getTodoDueStatus,
+  isTodoList,
   parseTodoOwners,
   sortTodos,
   todoHasOwner,
+  todoListProgress,
   type FamilyTodo,
+  type FamilyTodoItem,
 } from "@/lib/todo-wiki-format";
 
 type TodoFormState = {
@@ -17,6 +21,10 @@ type TodoFormState = {
   dueDate: string;
   notes: string;
   url: string;
+  /** task = chore; list = named checklist (shopping, packing, …). */
+  kind: "task" | "list";
+  /** One line item per line when creating a list. */
+  itemsText: string;
 };
 
 const EMPTY_FORM: TodoFormState = {
@@ -25,7 +33,16 @@ const EMPTY_FORM: TodoFormState = {
   dueDate: "",
   notes: "",
   url: "",
+  kind: "task",
+  itemsText: "",
 };
+
+function parseItemsText(raw: string): string[] {
+  return raw
+    .split(/\n+/)
+    .map((line) => line.replace(/^[-*]\s*\[[ xX]?\]\s*/, "").replace(/^[-*]\s+/, "").trim())
+    .filter(Boolean);
+}
 
 const inputClass =
   "w-full rounded-xl border border-slate-700/80 bg-slate-950/80 px-3 py-2 text-base text-white outline-none placeholder:text-slate-500 focus:border-slate-500 sm:text-lg";
@@ -199,6 +216,7 @@ export function TodoListView({
   const [confirmCompleteId, setConfirmCompleteId] = useState<string | null>(null);
   const [confirmClearDone, setConfirmClearDone] = useState(false);
   const [showDone, setShowDone] = useState(true);
+  const [draftItems, setDraftItems] = useState<Record<string, string>>({});
   const [todayKey] = useState<string>(() => localTodayKey());
 
   const reportCounts = useCallback(
@@ -302,20 +320,131 @@ export function TodoListView({
     setError(null);
     setNotice(null);
     try {
+      const seedItems = parseItemsText(addForm.itemsText);
       const json = await todoControl<{ todo: FamilyTodo }>({
         action: "add",
         title: addForm.title.trim(),
         owner: formatTodoOwners(addForm.owners),
         dueDate: addForm.dueDate.trim() || undefined,
         notes: addForm.notes.trim() || undefined,
-        url: addForm.url.trim() || undefined,
+        url: addForm.kind === "list" ? undefined : addForm.url.trim() || undefined,
+        kind: addForm.kind,
+        items: addForm.kind === "list" ? seedItems : undefined,
       });
-      applyNextList([...(todos ?? []), json.todo], `Added “${json.todo.title}”.`);
+      applyNextList(
+        [...(todos ?? []), json.todo],
+        addForm.kind === "list"
+          ? `Added list “${json.todo.title}”${seedItems.length ? ` with ${seedItems.length} item${seedItems.length === 1 ? "" : "s"}` : ""}.`
+          : `Added “${json.todo.title}”.`,
+      );
       setAddForm(EMPTY_FORM);
       setShowAddMore(false);
       setShowAdd(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not add todo");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleToggleItem(list: FamilyTodo, item: FamilyTodoItem) {
+    const busyKey = `item:${list.id}:${item.id}`;
+    if (busy === busyKey || busy === "load") return;
+    const previous = todos;
+    const optimisticItems = (list.items ?? []).map((i) =>
+      i.id === item.id
+        ? {
+            ...i,
+            done: !i.done,
+            completedAt: !i.done ? new Date().toISOString() : undefined,
+          }
+        : i,
+    );
+    setBusy(busyKey);
+    setError(null);
+    setNotice(null);
+    applyNextList(
+      (todos ?? []).map((t) =>
+        t.id === list.id ? { ...t, kind: "list", items: optimisticItems } : t,
+      ),
+    );
+    try {
+      const json = await todoControl<{ list: FamilyTodo; item: FamilyTodoItem }>({
+        action: item.done ? "uncomplete_item" : "complete_item",
+        id: list.id,
+        itemId: item.id,
+      });
+      applyNextList((previous ?? []).map((t) => (t.id === list.id ? json.list : t)));
+    } catch (err) {
+      if (previous) applyNextList(previous);
+      setError(err instanceof Error ? err.message : "Could not update list item");
+    } finally {
+      setBusy((prev) => (prev === busyKey ? null : prev));
+    }
+  }
+
+  async function handleAddItem(list: FamilyTodo) {
+    const title = (draftItems[list.id] ?? "").trim();
+    if (!title || busy) return;
+    setBusy(`add-item:${list.id}`);
+    setError(null);
+    setNotice(null);
+    try {
+      const json = await todoControl<{ list: FamilyTodo; item: FamilyTodoItem }>({
+        action: "add_item",
+        id: list.id,
+        title,
+      });
+      applyNextList(
+        (todos ?? []).map((t) => (t.id === list.id ? json.list : t)),
+        `Added “${json.item.title}” to “${json.list.title}”.`,
+      );
+      setDraftItems((prev) => ({ ...prev, [list.id]: "" }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not add list item");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleRemoveItem(list: FamilyTodo, item: FamilyTodoItem) {
+    const busyKey = `remove-item:${list.id}:${item.id}`;
+    if (busy) return;
+    setBusy(busyKey);
+    setError(null);
+    setNotice(null);
+    try {
+      const json = await todoControl<{ list: FamilyTodo }>({
+        action: "remove_item",
+        id: list.id,
+        itemId: item.id,
+      });
+      applyNextList((todos ?? []).map((t) => (t.id === list.id ? json.list : t)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not remove list item");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleClearCheckedItems(list: FamilyTodo) {
+    if (busy) return;
+    setBusy(`clear-items:${list.id}`);
+    setError(null);
+    setNotice(null);
+    try {
+      const json = await todoControl<{ list: FamilyTodo; removed: number }>({
+        action: "clear_checked_items",
+        id: list.id,
+      });
+      applyNextList(
+        (todos ?? []).map((t) => (t.id === list.id ? json.list : t)),
+        json.removed
+          ? `Cleared ${json.removed} checked item${json.removed === 1 ? "" : "s"} on “${json.list.title}”.`
+          : undefined,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not clear checked items");
     } finally {
       setBusy(null);
     }
@@ -443,6 +572,8 @@ export function TodoListView({
       dueDate: todo.dueDate ?? "",
       notes: todo.notes ?? "",
       url: todo.url ?? "",
+      kind: isTodoList(todo) ? "list" : "task",
+      itemsText: "",
     });
   }
 
@@ -478,7 +609,7 @@ export function TodoListView({
             ) : null}
           </div>
           <p className="mt-1 text-sm text-slate-400 sm:text-base">
-            Tap a row or box to complete. Add shopping items with an optional link.
+            Chores need a Complete confirm. Checklist lists (shopping, packing) check items off in one tap.
           </p>
         </div>
 
@@ -492,7 +623,7 @@ export function TodoListView({
               setNotice(null);
             }}
           >
-            {showAdd ? "Close" : "+ Add todo"}
+            {showAdd ? "Close" : "+ Add"}
           </button>
           <button
             type="button"
@@ -532,15 +663,57 @@ export function TodoListView({
           <form
             onSubmit={(e) => void handleAdd(e)}
             className="mb-5 rounded-2xl border border-slate-700/80 bg-slate-900/70 p-4"
-            aria-label="Add todo"
+            aria-label="Add todo or list"
           >
+            <div
+              className="mb-3 flex flex-wrap gap-1.5"
+              role="group"
+              aria-label="Add as todo or checklist list"
+            >
+              <button
+                type="button"
+                className={`rounded-md border px-3 py-1.5 text-sm font-medium ${
+                  addForm.kind === "task"
+                    ? "border-sky-500/70 bg-sky-950/50 text-sky-100"
+                    : "border-slate-700 bg-slate-900/80 text-slate-300 hover:border-slate-500"
+                }`}
+                aria-pressed={addForm.kind === "task"}
+                onClick={() => setAddForm({ ...addForm, kind: "task" })}
+              >
+                Todo
+              </button>
+              <button
+                type="button"
+                className={`rounded-md border px-3 py-1.5 text-sm font-medium ${
+                  addForm.kind === "list"
+                    ? "border-sky-500/70 bg-sky-950/50 text-sky-100"
+                    : "border-slate-700 bg-slate-900/80 text-slate-300 hover:border-slate-500"
+                }`}
+                aria-pressed={addForm.kind === "list"}
+                onClick={() =>
+                  setAddForm({
+                    ...addForm,
+                    kind: "list",
+                    title: addForm.title.trim() || DEFAULT_SHOPPING_LIST_TITLE,
+                    url: "",
+                  })
+                }
+              >
+                Checklist list
+              </button>
+            </div>
+
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[minmax(0,1fr)_11.5rem]">
               <input
                 className={inputClass}
-                placeholder="Item or task, e.g. Milk or Pay field trip"
+                placeholder={
+                  addForm.kind === "list"
+                    ? "List name, e.g. Shopping or Tahoe packing"
+                    : "Task, e.g. Pay field trip"
+                }
                 value={addForm.title}
                 onChange={(e) => setAddForm({ ...addForm, title: e.target.value })}
-                aria-label="Todo title"
+                aria-label={addForm.kind === "list" ? "List name" : "Todo title"}
                 required
                 autoFocus
               />
@@ -561,15 +734,27 @@ export function TodoListView({
               />
             </div>
 
-            <div className="mt-2.5">
-              <input
-                className={inputClass}
-                placeholder="Shopping link https://… (optional)"
-                value={addForm.url}
-                onChange={(e) => setAddForm({ ...addForm, url: e.target.value })}
-                aria-label="Link URL"
-              />
-            </div>
+            {addForm.kind === "list" ? (
+              <div className="mt-2.5">
+                <textarea
+                  className={`${inputClass} min-h-[6.5rem] resize-y`}
+                  placeholder={"Line items (one per line)\ne.g. Bananas\nButter\nRain shell"}
+                  value={addForm.itemsText}
+                  onChange={(e) => setAddForm({ ...addForm, itemsText: e.target.value })}
+                  aria-label="List items"
+                />
+              </div>
+            ) : (
+              <div className="mt-2.5">
+                <input
+                  className={inputClass}
+                  placeholder="Link https://… (optional)"
+                  value={addForm.url}
+                  onChange={(e) => setAddForm({ ...addForm, url: e.target.value })}
+                  aria-label="Link URL"
+                />
+              </div>
+            )}
 
             {showAddMore ? (
               <div className="mt-2.5">
@@ -607,7 +792,11 @@ export function TodoListView({
                   className={primaryBtn}
                   disabled={Boolean(busy) || !addForm.title.trim()}
                 >
-                  {busy === "add" ? "Adding…" : "Add todo"}
+                  {busy === "add"
+                    ? "Adding…"
+                    : addForm.kind === "list"
+                      ? "Add list"
+                      : "Add todo"}
                 </button>
               </div>
             </div>
@@ -732,7 +921,10 @@ export function TodoListView({
                         ) : isConfirmingComplete ? (
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <p className="min-w-0 flex-1 text-base text-slate-200">
-                              Mark <span className="font-medium text-white">“{todo.title}”</span> done?
+                              Mark{" "}
+                              <span className="font-medium text-white">“{todo.title}”</span>{" "}
+                              {isTodoList(todo) ? "list " : ""}
+                              done?
                             </p>
                             <div className="flex shrink-0 items-center gap-1.5">
                               <button
@@ -753,92 +945,218 @@ export function TodoListView({
                             </div>
                           </div>
                         ) : (
-                          <div className="flex items-start gap-3">
-                            <button
-                              type="button"
-                              role="checkbox"
-                              aria-checked={false}
-                              aria-label={`Mark “${todo.title}” complete`}
-                              disabled={busy === `toggle:${todo.id}` || busy === "load"}
-                              onClick={() => requestComplete(todo)}
-                              className="mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border-2 border-slate-600 bg-slate-950/70 text-transparent transition-colors hover:border-emerald-400 hover:bg-emerald-950/40 disabled:opacity-50 sm:h-9 sm:w-9"
-                            >
-                              <CheckIcon className="h-5 w-5" />
-                            </button>
+                          <div className="space-y-2.5">
+                            <div className="flex items-start gap-3">
+                              <button
+                                type="button"
+                                role="checkbox"
+                                aria-checked={false}
+                                aria-label={
+                                  isTodoList(todo)
+                                    ? `Mark list “${todo.title}” complete`
+                                    : `Mark “${todo.title}” complete`
+                                }
+                                disabled={busy === `toggle:${todo.id}` || busy === "load"}
+                                onClick={() => requestComplete(todo)}
+                                className="mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border-2 border-slate-600 bg-slate-950/70 text-transparent transition-colors hover:border-emerald-400 hover:bg-emerald-950/40 disabled:opacity-50 sm:h-9 sm:w-9"
+                              >
+                                <CheckIcon className="h-5 w-5" />
+                              </button>
 
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                                {todo.url ? (
-                                  <a
-                                    href={todo.url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="text-xl font-medium text-sky-200 underline decoration-sky-500/60 underline-offset-4 hover:text-white"
-                                  >
-                                    {todo.title}
-                                  </a>
-                                ) : (
-                                  <span className="text-left text-xl font-medium text-white">
-                                    {todo.title}
-                                  </span>
-                                )}
-                                <OwnerBadges owner={todo.owner} />
-                                {todo.dueDate ? (
-                                  <DueBadge status={status} label={formatTodoDueLabel(todo.dueDate, todayKey)} />
-                                ) : todo.dueHint ? (
-                                  <DueBadge status="upcoming" label={todo.dueHint} />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                  {todo.url && !isTodoList(todo) ? (
+                                    <a
+                                      href={todo.url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="text-xl font-medium text-sky-200 underline decoration-sky-500/60 underline-offset-4 hover:text-white"
+                                    >
+                                      {todo.title}
+                                    </a>
+                                  ) : (
+                                    <span className="text-left text-xl font-medium text-white">
+                                      {todo.title}
+                                    </span>
+                                  )}
+                                  {isTodoList(todo) ? (
+                                    <span className="rounded-md border border-slate-700/80 bg-slate-950/70 px-2 py-0.5 text-sm font-medium tabular-nums text-slate-300">
+                                      {(() => {
+                                        const p = todoListProgress(todo);
+                                        return p.total
+                                          ? `${p.done}/${p.total}`
+                                          : "List";
+                                      })()}
+                                    </span>
+                                  ) : null}
+                                  <OwnerBadges owner={todo.owner} />
+                                  {todo.dueDate ? (
+                                    <DueBadge status={status} label={formatTodoDueLabel(todo.dueDate, todayKey)} />
+                                  ) : todo.dueHint ? (
+                                    <DueBadge status="upcoming" label={todo.dueHint} />
+                                  ) : null}
+                                </div>
+                                {todo.notes ? (
+                                  <p className="mt-1 text-base leading-snug text-slate-400">
+                                    {todo.notes}
+                                  </p>
                                 ) : null}
                               </div>
-                              {todo.notes ? (
-                                <p className="mt-1 text-base leading-snug text-slate-400">
-                                  {todo.notes}
-                                </p>
-                              ) : null}
+
+                              <div className="flex shrink-0 items-center gap-1">
+                                {isConfirmingDelete ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className="rounded-md bg-red-600 px-2.5 py-1.5 text-sm font-semibold text-white hover:bg-red-500 disabled:opacity-50"
+                                      disabled={Boolean(busy)}
+                                      onClick={() => void handleDelete(todo)}
+                                    >
+                                      {busy === `delete:${todo.id}` ? "Deleting…" : "Delete"}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className={ghostBtn}
+                                      onClick={() => setConfirmDeleteId(null)}
+                                    >
+                                      Cancel
+                                    </button>
+                                  </>
+                                ) : (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className={`${ghostBtn} min-h-11 min-w-11 sm:min-h-0 sm:min-w-0`}
+                                      disabled={Boolean(busy)}
+                                      onClick={() => startEditing(todo)}
+                                    >
+                                      Edit
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="min-h-11 min-w-11 rounded-md px-2.5 py-1.5 text-base font-medium text-slate-400 hover:bg-red-950/60 hover:text-red-200 disabled:opacity-50 sm:min-h-0 sm:min-w-0"
+                                      disabled={Boolean(busy)}
+                                      onClick={() => {
+                                        setConfirmCompleteId(null);
+                                        setConfirmDeleteId(todo.id);
+                                      }}
+                                    >
+                                      Delete
+                                    </button>
+                                  </>
+                                )}
+                              </div>
                             </div>
 
-                            <div className="flex shrink-0 items-center gap-1">
-                              {isConfirmingDelete ? (
-                                <>
+                            {isTodoList(todo) ? (
+                              <div className="ml-0 space-y-1.5 border-l border-slate-800/90 pl-3 sm:ml-12 sm:pl-3">
+                                {(todo.items ?? []).map((item) => {
+                                  const itemBusy =
+                                    busy === `item:${todo.id}:${item.id}` ||
+                                    busy === `remove-item:${todo.id}:${item.id}`;
+                                  return (
+                                    <div
+                                      key={item.id}
+                                      className="flex items-center gap-2.5 rounded-lg px-1 py-1 hover:bg-slate-950/40"
+                                    >
+                                      <button
+                                        type="button"
+                                        role="checkbox"
+                                        aria-checked={item.done}
+                                        aria-label={
+                                          item.done
+                                            ? `Uncheck “${item.title}”`
+                                            : `Check off “${item.title}”`
+                                        }
+                                        disabled={itemBusy || busy === "load"}
+                                        onClick={() => void handleToggleItem(todo, item)}
+                                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border-2 transition-colors disabled:opacity-50 ${
+                                          item.done
+                                            ? "border-emerald-600/80 bg-emerald-600/25 text-emerald-300"
+                                            : "border-slate-600 bg-slate-950/70 text-transparent hover:border-emerald-400 hover:bg-emerald-950/40"
+                                        }`}
+                                      >
+                                        <CheckIcon className="h-4 w-4" />
+                                      </button>
+                                      {item.url ? (
+                                        <a
+                                          href={item.url}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className={`min-w-0 flex-1 text-base underline decoration-sky-500/50 underline-offset-2 ${
+                                            item.done
+                                              ? "text-slate-500 line-through"
+                                              : "text-sky-200 hover:text-white"
+                                          }`}
+                                        >
+                                          {item.title}
+                                        </a>
+                                      ) : (
+                                        <span
+                                          className={`min-w-0 flex-1 text-base ${
+                                            item.done
+                                              ? "text-slate-500 line-through"
+                                              : "text-slate-100"
+                                          }`}
+                                        >
+                                          {item.title}
+                                        </span>
+                                      )}
+                                      <button
+                                        type="button"
+                                        className="shrink-0 rounded-md px-2 py-1 text-sm text-slate-500 hover:bg-red-950/50 hover:text-red-200 disabled:opacity-50"
+                                        disabled={Boolean(busy)}
+                                        onClick={() => void handleRemoveItem(todo, item)}
+                                        aria-label={`Remove “${item.title}”`}
+                                      >
+                                        ×
+                                      </button>
+                                    </div>
+                                  );
+                                })}
+                                <form
+                                  className="flex flex-wrap items-center gap-2 pt-1"
+                                  onSubmit={(e) => {
+                                    e.preventDefault();
+                                    void handleAddItem(todo);
+                                  }}
+                                >
+                                  <input
+                                    className={`${inputClass} min-w-0 flex-1 py-1.5 text-sm sm:text-base`}
+                                    placeholder="Add item…"
+                                    value={draftItems[todo.id] ?? ""}
+                                    onChange={(e) =>
+                                      setDraftItems((prev) => ({
+                                        ...prev,
+                                        [todo.id]: e.target.value,
+                                      }))
+                                    }
+                                    aria-label={`Add item to ${todo.title}`}
+                                  />
                                   <button
-                                    type="button"
-                                    className="rounded-md bg-red-600 px-2.5 py-1.5 text-sm font-semibold text-white hover:bg-red-500 disabled:opacity-50"
-                                    disabled={Boolean(busy)}
-                                    onClick={() => void handleDelete(todo)}
+                                    type="submit"
+                                    className={btn}
+                                    disabled={
+                                      Boolean(busy) || !(draftItems[todo.id] ?? "").trim()
+                                    }
                                   >
-                                    {busy === `delete:${todo.id}` ? "Deleting…" : "Delete"}
+                                    {busy === `add-item:${todo.id}` ? "Adding…" : "Add"}
                                   </button>
-                                  <button
-                                    type="button"
-                                    className={ghostBtn}
-                                    onClick={() => setConfirmDeleteId(null)}
-                                  >
-                                    Cancel
-                                  </button>
-                                </>
-                              ) : (
-                                <>
-                                  <button
-                                    type="button"
-                                    className={`${ghostBtn} min-h-11 min-w-11 sm:min-h-0 sm:min-w-0`}
-                                    disabled={Boolean(busy)}
-                                    onClick={() => startEditing(todo)}
-                                  >
-                                    Edit
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="min-h-11 min-w-11 rounded-md px-2.5 py-1.5 text-base font-medium text-slate-400 hover:bg-red-950/60 hover:text-red-200 disabled:opacity-50 sm:min-h-0 sm:min-w-0"
-                                    disabled={Boolean(busy)}
-                                    onClick={() => {
-                                      setConfirmCompleteId(null);
-                                      setConfirmDeleteId(todo.id);
-                                    }}
-                                  >
-                                    Delete
-                                  </button>
-                                </>
-                              )}
-                            </div>
+                                  {(todo.items ?? []).some((i) => i.done) ? (
+                                    <button
+                                      type="button"
+                                      className={ghostBtn}
+                                      disabled={Boolean(busy)}
+                                      onClick={() => void handleClearCheckedItems(todo)}
+                                    >
+                                      {busy === `clear-items:${todo.id}`
+                                        ? "Clearing…"
+                                        : "Clear checked"}
+                                    </button>
+                                  ) : null}
+                                </form>
+                              </div>
+                            ) : null}
                           </div>
                         )}
                       </li>

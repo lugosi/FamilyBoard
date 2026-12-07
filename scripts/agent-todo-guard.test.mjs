@@ -26,6 +26,8 @@ test("allows add_todo when the user explicitly asks to add a todo or shopping it
     "Remind Caroline to sign the field trip form tomorrow",
     "Please add this to my to-dos",
     "Add batteries to our Black Friday list",
+    "Put rain shell on the packing list",
+    "Add stove fuel to our Tahoe packing list",
   ];
   for (const msg of allowed) {
     assert.equal(isTodoAddRequested([userTurn(msg)]), true, `expected allowed: ${msg}`);

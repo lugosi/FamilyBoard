@@ -5,13 +5,17 @@ import { getDataDir } from "./data-dir";
 import { getDefaultTimeZone } from "./google";
 import {
   composeTodoChecklistPage,
+  DEFAULT_SHOPPING_LIST_TITLE,
   emptyTodoPage,
+  isTodoList,
   normalizeTodoDue,
   normalizeTodoOwner,
   parseTodoChecklist,
   sortTodos,
   TODOS_WIKI_PATH,
   type FamilyTodo,
+  type FamilyTodoItem,
+  type FamilyTodoKind,
 } from "./todo-wiki-format";
 import {
   parsePresenceMembersMarkdown,
@@ -20,13 +24,18 @@ import {
 import { isWikilmGithubConfigured, readWikiPage, saveWikiPageRaw, WikiError } from "./wikilm-github";
 import { parseFrontmatter } from "./wiki-format";
 
-export type { FamilyTodo } from "./todo-wiki-format";
-export { TODOS_WIKI_PATH } from "./todo-wiki-format";
+export type { FamilyTodo, FamilyTodoItem, FamilyTodoKind } from "./todo-wiki-format";
+export { DEFAULT_SHOPPING_LIST_TITLE, TODOS_WIKI_PATH, isTodoList } from "./todo-wiki-format";
 
 const TODOS_FILE = "todos.json";
 
 type TodosFile = {
   todos: FamilyTodo[];
+};
+
+export type NewTodoItemInput = {
+  title: string;
+  url?: string;
 };
 
 export type NewTodoInput = {
@@ -37,6 +46,10 @@ export type NewTodoInput = {
   notes?: string;
   url?: string;
   sourceMessageId?: string;
+  /** `list` creates a named checklist (shopping, packing, trip prep). */
+  kind?: FamilyTodoKind;
+  /** Seed line items when creating a list. */
+  items?: NewTodoItemInput[];
 };
 
 export type UpdateTodoPatch = {
@@ -47,6 +60,19 @@ export type UpdateTodoPatch = {
   notes?: string | null;
   url?: string | null;
   done?: boolean;
+  kind?: FamilyTodoKind;
+};
+
+export type UpdateTodoItemPatch = {
+  title?: string;
+  url?: string | null;
+  done?: boolean;
+};
+
+export type AddListItemsResult = {
+  list: FamilyTodo;
+  items: FamilyTodoItem[];
+  createdList: boolean;
 };
 
 function todayStamp(): string {
@@ -129,8 +155,25 @@ async function ensureWikiSeeded(): Promise<{ todos: FamilyTodo[]; sha?: string }
   return { todos: seed, sha: saved.sha };
 }
 
+function buildTodoItem(input: NewTodoItemInput): FamilyTodoItem {
+  return {
+    id: randomUUID(),
+    title: input.title.trim(),
+    url: input.url?.trim() || undefined,
+    done: false,
+  };
+}
+
 function buildTodo(input: NewTodoInput): FamilyTodo {
   const due = normalizeTodoDue({ dueDate: input.dueDate, dueHint: input.dueHint });
+  const kind: FamilyTodoKind | undefined =
+    input.kind === "list" || (input.items && input.items.length > 0) ? "list" : input.kind;
+  const items =
+    kind === "list"
+      ? (input.items ?? [])
+          .filter((i) => i.title?.trim())
+          .map((i) => buildTodoItem(i))
+      : undefined;
   return {
     id: randomUUID(),
     title: input.title.trim(),
@@ -138,11 +181,31 @@ function buildTodo(input: NewTodoInput): FamilyTodo {
     dueDate: due.dueDate,
     dueHint: due.dueHint,
     notes: input.notes?.trim() || undefined,
-    url: input.url?.trim() || undefined,
+    url: kind === "list" ? undefined : input.url?.trim() || undefined,
     sourceMessageId: input.sourceMessageId,
+    kind,
+    items: kind === "list" ? items ?? [] : undefined,
     done: false,
     createdAt: new Date().toISOString(),
   };
+}
+
+function ensureListItems(todo: FamilyTodo): FamilyTodoItem[] {
+  todo.kind = "list";
+  if (!todo.items) todo.items = [];
+  return todo.items;
+}
+
+/** Find an open list by title (case-insensitive). */
+export function findOpenListByTitle(
+  todos: readonly FamilyTodo[],
+  title: string,
+): FamilyTodo | undefined {
+  const want = title.trim().toLowerCase();
+  if (!want) return undefined;
+  return todos.find(
+    (t) => !t.done && isTodoList(t) && t.title.trim().toLowerCase() === want,
+  );
 }
 
 export async function listTodos(): Promise<FamilyTodo[]> {
@@ -260,6 +323,13 @@ export async function updateTodo(
           ? undefined
           : String(patch.url).trim();
     }
+    if (patch.kind === "list") {
+      todo.kind = "list";
+      if (!todo.items) todo.items = [];
+    } else if (patch.kind === "task") {
+      todo.kind = "task";
+      todo.items = undefined;
+    }
     if (patch.done !== undefined) {
       todo.done = patch.done;
       todo.completedAt = patch.done ? todo.completedAt || new Date().toISOString() : undefined;
@@ -341,4 +411,211 @@ export async function clearCompletedTodos(): Promise<{ removed: number }> {
   const removed = data.todos.length - next.length;
   if (removed > 0) await writeJsonFile({ todos: next });
   return { removed };
+}
+
+/**
+ * Append line items to a named open checklist list (create the list if missing).
+ * Used for shopping, packing, trip prep — never creates one top-level todo per item.
+ */
+export async function addItemsToList(input: {
+  listTitle: string;
+  items: NewTodoItemInput[];
+  owner?: string;
+  dueDate?: string;
+  dueHint?: string;
+  notes?: string;
+}): Promise<AddListItemsResult> {
+  const listTitle = input.listTitle.trim() || DEFAULT_SHOPPING_LIST_TITLE;
+  const cleaned = input.items.filter((i) => i.title?.trim());
+  if (!cleaned.length) {
+    throw new Error("At least one list item title is required");
+  }
+
+  const apply = (todos: FamilyTodo[]): AddListItemsResult => {
+    let createdList = false;
+    let list = findOpenListByTitle(todos, listTitle);
+    if (!list) {
+      list = buildTodo({
+        title: listTitle,
+        owner: input.owner,
+        dueDate: input.dueDate,
+        dueHint: input.dueHint,
+        notes: input.notes,
+        kind: "list",
+        items: [],
+      });
+      todos.push(list);
+      createdList = true;
+    } else {
+      ensureListItems(list);
+      if (input.owner?.trim()) list.owner = normalizeTodoOwner(input.owner);
+      if (input.dueDate !== undefined || input.dueHint !== undefined) {
+        const due = normalizeTodoDue({
+          dueDate: input.dueDate ?? list.dueDate,
+          dueHint: input.dueHint ?? list.dueHint,
+        });
+        list.dueDate = due.dueDate;
+        list.dueHint = due.dueHint;
+      }
+      if (input.notes?.trim()) list.notes = input.notes.trim();
+    }
+    const added: FamilyTodoItem[] = [];
+    for (const raw of cleaned) {
+      const item = buildTodoItem(raw);
+      ensureListItems(list).push(item);
+      added.push(item);
+    }
+    return { list, items: added, createdList };
+  };
+
+  if (await wikiBackendEnabled()) {
+    return withWikiTodoWriteRetry(async (todos, sha) => {
+      const result = apply(todos);
+      await saveWikiTodos(todos, sha);
+      return result;
+    });
+  }
+
+  const data = await readJsonFile();
+  const result = apply(data.todos);
+  await writeJsonFile(data);
+  return result;
+}
+
+export async function addTodoItem(
+  listId: string,
+  input: NewTodoItemInput,
+): Promise<{ list: FamilyTodo; item: FamilyTodoItem } | null> {
+  if (!input.title?.trim()) return null;
+
+  const apply = (todos: FamilyTodo[]): { list: FamilyTodo; item: FamilyTodoItem } | null => {
+    const list = todos.find((t) => t.id === listId);
+    if (!list) return null;
+    const item = buildTodoItem(input);
+    ensureListItems(list).push(item);
+    return { list, item };
+  };
+
+  if (await wikiBackendEnabled()) {
+    return withWikiTodoWriteRetry(async (todos, sha) => {
+      const result = apply(todos);
+      if (!result) return null;
+      await saveWikiTodos(todos, sha);
+      return result;
+    });
+  }
+
+  const data = await readJsonFile();
+  const result = apply(data.todos);
+  if (!result) return null;
+  await writeJsonFile(data);
+  return result;
+}
+
+export async function updateTodoItem(
+  listId: string,
+  itemId: string,
+  patch: UpdateTodoItemPatch,
+): Promise<{ list: FamilyTodo; item: FamilyTodoItem } | null> {
+  const apply = (todos: FamilyTodo[]): { list: FamilyTodo; item: FamilyTodoItem } | null => {
+    const list = todos.find((t) => t.id === listId);
+    if (!list) return null;
+    const item = ensureListItems(list).find((i) => i.id === itemId);
+    if (!item) return null;
+    if (patch.title !== undefined && patch.title.trim()) item.title = patch.title.trim();
+    if (patch.url !== undefined) {
+      item.url =
+        patch.url === null || !String(patch.url).trim()
+          ? undefined
+          : String(patch.url).trim();
+    }
+    if (patch.done !== undefined) {
+      item.done = patch.done;
+      item.completedAt = patch.done ? item.completedAt || new Date().toISOString() : undefined;
+    }
+    return { list, item };
+  };
+
+  if (await wikiBackendEnabled()) {
+    return withWikiTodoWriteRetry(async (todos, sha) => {
+      const result = apply(todos);
+      if (!result) return null;
+      await saveWikiTodos(todos, sha);
+      return result;
+    });
+  }
+
+  const data = await readJsonFile();
+  const result = apply(data.todos);
+  if (!result) return null;
+  await writeJsonFile(data);
+  return result;
+}
+
+export async function setTodoItemDone(
+  listId: string,
+  itemId: string,
+  done: boolean,
+): Promise<{ list: FamilyTodo; item: FamilyTodoItem } | null> {
+  return updateTodoItem(listId, itemId, { done });
+}
+
+export async function removeTodoItem(
+  listId: string,
+  itemId: string,
+): Promise<{ list: FamilyTodo; removed: boolean } | null> {
+  const apply = (todos: FamilyTodo[]): { list: FamilyTodo; removed: boolean } | null => {
+    const list = todos.find((t) => t.id === listId);
+    if (!list) return null;
+    const items = ensureListItems(list);
+    const next = items.filter((i) => i.id !== itemId);
+    if (next.length === items.length) return { list, removed: false };
+    list.items = next;
+    return { list, removed: true };
+  };
+
+  if (await wikiBackendEnabled()) {
+    return withWikiTodoWriteRetry(async (todos, sha) => {
+      const result = apply(todos);
+      if (!result) return null;
+      if (result.removed) await saveWikiTodos(todos, sha);
+      return result;
+    });
+  }
+
+  const data = await readJsonFile();
+  const result = apply(data.todos);
+  if (!result) return null;
+  if (result.removed) await writeJsonFile(data);
+  return result;
+}
+
+/** Clear checked-off line items on a list (keep the list open). */
+export async function clearCheckedTodoItems(
+  listId: string,
+): Promise<{ list: FamilyTodo; removed: number } | null> {
+  const apply = (todos: FamilyTodo[]): { list: FamilyTodo; removed: number } | null => {
+    const list = todos.find((t) => t.id === listId);
+    if (!list) return null;
+    const items = ensureListItems(list);
+    const next = items.filter((i) => !i.done);
+    const removed = items.length - next.length;
+    list.items = next;
+    return { list, removed };
+  };
+
+  if (await wikiBackendEnabled()) {
+    return withWikiTodoWriteRetry(async (todos, sha) => {
+      const result = apply(todos);
+      if (!result) return null;
+      if (result.removed > 0) await saveWikiTodos(todos, sha);
+      return result;
+    });
+  }
+
+  const data = await readJsonFile();
+  const result = apply(data.todos);
+  if (!result) return null;
+  if (result.removed > 0) await writeJsonFile(data);
+  return result;
 }
