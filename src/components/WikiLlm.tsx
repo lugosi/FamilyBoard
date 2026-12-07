@@ -1561,7 +1561,11 @@ export const WikiLlm = memo(function WikiLlm({
             <div
               className={
                 view === "wiki"
-                  ? "board-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-3 py-3 sm:px-5"
+                  ? // Todos is a first-class tab: flush shell like Chat (no wiki inset padding).
+                    // Wiki browse keeps the padded scroller around the sidebar + page card.
+                    wikiShowingTodos
+                      ? "flex min-h-0 flex-1 flex-col overflow-hidden"
+                      : "board-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-3 py-3 sm:px-5"
                   : "hidden"
               }
             >
