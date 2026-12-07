@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { wmoLabel } from "@/lib/wmo";
 
 type IconKind =
@@ -216,7 +217,12 @@ type Props = {
   className?: string;
 };
 
-export function WeatherIcon({ code, isNight = false, className = "h-10 w-10" }: Props) {
+/** Memoized — calendar day cells render ~20+ forecast icons plus event chips. */
+export const WeatherIcon = memo(function WeatherIcon({
+  code,
+  isNight = false,
+  className = "h-10 w-10",
+}: Props) {
   const kind = iconKindFromWmo(code);
   const label = wmoLabel(code);
   return (
@@ -228,4 +234,4 @@ export function WeatherIcon({ code, isNight = false, className = "h-10 w-10" }: 
       <IconSvg kind={kind} isNight={isNight} />
     </span>
   );
-}
+});

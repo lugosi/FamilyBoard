@@ -266,6 +266,7 @@ export function timedEventsForCompactDay(
 ): GEvent[] {
   const out: GEvent[] = [];
   for (const ev of events) {
+    if (ev.status === "cancelled") continue;
     const b = getEventBounds(ev);
     if (!b || b.kind !== "timed") continue;
     if (eventOverlapsLocalDay(ev, day, timeZone)) out.push(ev);
@@ -286,6 +287,7 @@ export function allDayEventsForCompactDay(
 ): GEvent[] {
   const out: Array<{ ev: GEvent; startKey: string; summary: string }> = [];
   for (const ev of events) {
+    if (ev.status === "cancelled") continue;
     const b = getEventBounds(ev);
     if (!b || b.kind !== "allday") continue;
     if (!eventOverlapsLocalDay(ev, day, timeZone)) continue;
@@ -300,6 +302,96 @@ export function allDayEventsForCompactDay(
     return a.summary.localeCompare(b.summary);
   });
   return out.map((x) => x.ev);
+}
+
+export type CompactDayBucket = {
+  allDay: GEvent[];
+  timed: GEvent[];
+};
+
+/**
+ * Bucket events into local day keys for a compact multi-week grid.
+ * Single pass over events (plus short multi-day spans) instead of
+ * filtering the full list once per day cell (O(days × N)).
+ */
+export function bucketCompactEventsByDayKeys(
+  events: GEvent[],
+  dayKeys: string[],
+  timeZone?: string,
+): Map<string, CompactDayBucket> {
+  const daySet = new Set(dayKeys);
+  const map = new Map<string, CompactDayBucket>();
+  for (const key of dayKeys) {
+    map.set(key, { allDay: [], timed: [] });
+  }
+  if (!dayKeys.length || !events.length) return map;
+
+  const firstKey = dayKeys[0]!;
+  const lastKey = dayKeys[dayKeys.length - 1]!;
+
+  for (const ev of events) {
+    if (ev.status === "cancelled") continue;
+    const b = getEventBounds(ev);
+    if (!b) continue;
+
+    if (b.kind === "allday") {
+      if (b.endExclusiveKey <= firstKey || b.startKey > lastKey) continue;
+      let cur = startOfDay(parseLocalDateKey(b.startKey));
+      const end = startOfDay(parseLocalDateKey(b.endExclusiveKey));
+      let guard = 0;
+      while (cur.getTime() < end.getTime() && guard++ < 62) {
+        const key = dateKeyLocal(cur);
+        if (daySet.has(key)) {
+          map.get(key)!.allDay.push(ev);
+        }
+        cur = addDays(cur, 1);
+      }
+      continue;
+    }
+
+    // Timed: walk local days the event overlaps within the visible range.
+    const startKey = timeZone
+      ? dateKeyInTimeZone(b.start, timeZone)
+      : dateKeyLocal(b.start);
+    const endProbe = new Date(b.end.getTime() - 1);
+    const endKey = timeZone
+      ? dateKeyInTimeZone(endProbe, timeZone)
+      : dateKeyLocal(endProbe);
+    if (endKey < firstKey || startKey > lastKey) continue;
+
+    let cur = startOfDay(parseLocalDateKey(startKey));
+    const last = startOfDay(parseLocalDateKey(endKey));
+    let guard = 0;
+    while (cur.getTime() <= last.getTime() && guard++ < 62) {
+      const key = dateKeyLocal(cur);
+      if (daySet.has(key) && eventOverlapsLocalDay(ev, cur, timeZone)) {
+        map.get(key)!.timed.push(ev);
+      }
+      cur = addDays(cur, 1);
+    }
+  }
+
+  for (const bucket of map.values()) {
+    if (bucket.allDay.length > 1) {
+      bucket.allDay.sort((a, c) => {
+        const ak = a.start?.date ?? "";
+        const ck = c.start?.date ?? "";
+        if (ak !== ck) return ak.localeCompare(ck);
+        return (a.summary ?? "")
+          .toLowerCase()
+          .localeCompare((c.summary ?? "").toLowerCase());
+      });
+    }
+    if (bucket.timed.length > 1) {
+      bucket.timed.sort(
+        (a, c) =>
+          new Date(a.start?.dateTime ?? 0).getTime() -
+          new Date(c.start?.dateTime ?? 0).getTime(),
+      );
+    }
+  }
+
+  return map;
 }
 
 export type AllDayBarInWeek = {
@@ -399,14 +491,26 @@ export function displayInstantForTimedOnDay(
   return new Date(Math.max(b.start.getTime(), day0.getTime()));
 }
 
-export function formatCompactTime(d: Date, timeZone?: string): string {
-  if (timeZone) {
-    const parts = new Intl.DateTimeFormat("en-US", {
+/** Reuse Intl formatters — constructing one per timed chip on a dense grid is costly. */
+const compactTimeFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function compactTimeFormatter(timeZone: string): Intl.DateTimeFormat {
+  let fmt = compactTimeFormatters.get(timeZone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-US", {
       timeZone,
       hour: "numeric",
       minute: "2-digit",
       hour12: true,
-    }).formatToParts(d);
+    });
+    compactTimeFormatters.set(timeZone, fmt);
+  }
+  return fmt;
+}
+
+export function formatCompactTime(d: Date, timeZone?: string): string {
+  if (timeZone) {
+    const parts = compactTimeFormatter(timeZone).formatToParts(d);
     const hour = parts.find((p) => p.type === "hour")?.value ?? "";
     const minute = parts.find((p) => p.type === "minute")?.value ?? "00";
     const dayPeriod = (
