@@ -15,6 +15,12 @@ import {
   tickPresenceProbe,
 } from "./presence-probe";
 import { presenceConfigured } from "./presence";
+import {
+  getNestPresenceHeatTickMs,
+  isNestPresenceHeatEnvAllowed,
+  tickNestPresenceHeat,
+} from "./nest-presence-heat";
+import { readPresenceHeatStore } from "./nest-presence-heat-store";
 import { startSlackBot } from "./slack-bot";
 
 const g = globalThis as typeof globalThis & { __familyboardBackground?: boolean };
@@ -117,6 +123,33 @@ function startPresenceProbeTicker(): void {
   });
 }
 
+function startNestPresenceHeatTicker(): void {
+  const tickMs = getNestPresenceHeatTickMs();
+  const run = async () => {
+    try {
+      await tickNestPresenceHeat();
+    } catch (e) {
+      console.warn(
+        "[nest-presence-heat] tick failed:",
+        e instanceof Error ? e.message : e,
+      );
+    }
+  };
+  setInterval(() => void run(), tickMs);
+  setTimeout(() => void run(), 28_000);
+  void (async () => {
+    if (!isNestPresenceHeatEnvAllowed()) {
+      console.log("[nest-presence-heat] disabled (NEST_PRESENCE_HEAT_ENABLED=0)");
+      return;
+    }
+    const { config } = await readPresenceHeatStore();
+    console.log(
+      `[nest-presence-heat] ticker every ${Math.round(tickMs / 1000)}s · ` +
+        (config.enabled ? "enabled" : "enabled:false (kill-switch until Master turns on)"),
+    );
+  })();
+}
+
 export function startBackgroundJobs(): void {
   if (g.__familyboardBackground) return;
   g.__familyboardBackground = true;
@@ -126,4 +159,5 @@ export function startBackgroundJobs(): void {
   startAgentMonitorsTicker();
   startCatDietHistoryTicker();
   startPresenceProbeTicker();
+  startNestPresenceHeatTicker();
 }

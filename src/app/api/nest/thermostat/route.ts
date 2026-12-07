@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getGoogleRedirectUri } from "@/lib/app-url";
 import { getNestProjectId, requireGoogleOAuthEnv } from "@/lib/google";
+import { noteManualNestHeatOverride } from "@/lib/nest-presence-heat";
 import {
   NEST_API_VERSION,
   changeNestThermostat,
@@ -44,6 +45,10 @@ async function handle(request: Request) {
       coolF: body.coolF,
       unit: body.unit,
     });
+    // Board/manual writes pause presence-heat automation (60m override).
+    if (!result.unchanged) {
+      void noteManualNestHeatOverride().catch(() => {});
+    }
     return NextResponse.json({
       ok: true,
       unchanged: result.unchanged,
