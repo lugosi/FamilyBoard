@@ -84,6 +84,8 @@ import {
   type BoardWidgetKey,
   type BoardWidgetLayout,
 } from "@/lib/board-widget-layout";
+import { reportBoardObs, timedFetch } from "@/lib/obs-client";
+import type { ObsPart } from "@/lib/obs-format";
 
 type HueArea = {
   id: string;
@@ -1327,8 +1329,16 @@ export const Board = memo(function Board({
   }, [alertText, dismissedAlertSignature]);
 
   const fetchSpotifyDevices = useCallback(
-    async (signal?: AbortSignal): Promise<SpotifyDevice[] | null> => {
-      const dRes = await fetch("/api/spotify/devices", { signal });
+    async (
+      signal?: AbortSignal,
+      parts?: ObsPart[],
+    ): Promise<SpotifyDevice[] | null> => {
+      const { res: dRes, part } = await timedFetch(
+        "spotify.devices",
+        "/api/spotify/devices",
+        { signal },
+      );
+      parts?.push(part);
       if (signal?.aborted) return null;
       if (dRes.status === 401) {
         setSpotifyDevices([]);
@@ -1355,14 +1365,27 @@ export const Board = memo(function Board({
 
   const fetchBoard = useCallback(
     async (signal?: AbortSignal) => {
-      const sRes = await fetch("/api/auth/status", { signal });
+      const pollStarted = performance.now();
+      const parts: ObsPart[] = [];
+
+      const { res: sRes, part: statusPart } = await timedFetch(
+        "auth.status",
+        "/api/auth/status",
+        { signal },
+      );
+      parts.push(statusPart);
       if (!sRes.ok) return;
       const s = (await sRes.json()) as Status;
       if (signal?.aborted) return;
       setStatus(s);
 
       try {
-        const layoutRes = await fetch("/api/board/widgets", { signal });
+        const { res: layoutRes, part: layoutPart } = await timedFetch(
+          "board.widgets",
+          "/api/board/widgets",
+          { signal },
+        );
+        parts.push(layoutPart);
         if (!signal?.aborted && layoutRes.ok) {
           const layoutJson = (await layoutRes.json()) as unknown;
           const nextLayout = normalizeBoardWidgetLayout(layoutJson);
@@ -1388,7 +1411,12 @@ export const Board = memo(function Board({
 
       if (s.googleLinked) {
         let activeCalendarId = selectedCalendarId;
-        const listRes = await fetch("/api/calendar/calendars", { signal });
+        const { res: listRes, part: calListPart } = await timedFetch(
+          "calendar.calendars",
+          "/api/calendar/calendars",
+          { signal },
+        );
+        parts.push(calListPart);
         if (signal?.aborted) return;
         if (listRes.ok) {
           const listData = (await listRes.json()) as { calendars: CalendarOption[] };
@@ -1418,10 +1446,12 @@ export const Board = memo(function Board({
           }
         }
 
-        const cRes = await fetch(
+        const { res: cRes, part: eventsPart } = await timedFetch(
+          "calendar.events",
           `/api/calendar/events?from=${encodeURIComponent(fetchIso.from)}&to=${encodeURIComponent(fetchIso.to)}&calendarId=${encodeURIComponent(activeCalendarId)}`,
           { signal },
         );
+        parts.push(eventsPart);
         if (signal?.aborted) return;
         if (cRes.status === 401) {
           setEvents([]);
@@ -1433,10 +1463,12 @@ export const Board = memo(function Board({
         todayFrom.setHours(0, 0, 0, 0);
         const todayTo = new Date(todayFrom);
         todayTo.setDate(todayTo.getDate() + 1);
-        const tRes = await fetch(
+        const { res: tRes, part: todayPart } = await timedFetch(
+          "calendar.events.today",
           `/api/calendar/events?from=${encodeURIComponent(todayFrom.toISOString())}&to=${encodeURIComponent(todayTo.toISOString())}&calendarId=${encodeURIComponent(activeCalendarId)}`,
           { signal },
         );
+        parts.push(todayPart);
         if (signal?.aborted) return;
         if (tRes.status === 401) {
           setTodayEvents([]);
@@ -1466,10 +1498,13 @@ export const Board = memo(function Board({
       if (s.hueReady && enabled.hue) {
         widgetTasks.push(
           runWidgetTask(async () => {
-            const [hRes, lRes] = await Promise.all([
-              fetch("/api/hue/areas", { signal }),
-              fetch("/api/hue/lights", { signal }),
+            const [hTimed, lTimed] = await Promise.all([
+              timedFetch("hue.areas", "/api/hue/areas", { signal }),
+              timedFetch("hue.lights", "/api/hue/lights", { signal }),
             ]);
+            parts.push(hTimed.part, lTimed.part);
+            const hRes = hTimed.res;
+            const lRes = lTimed.res;
             if (signal?.aborted) return;
             if (hRes.status === 501) {
               setAreas([]);
@@ -1516,7 +1551,12 @@ export const Board = memo(function Board({
       if (s.spotifyConfigured && s.spotifyLinked && enabled.spotify) {
         widgetTasks.push(
           runWidgetTask(async () => {
-            const pRes = await fetch("/api/spotify/now-playing", { signal });
+            const { res: pRes, part } = await timedFetch(
+              "spotify.now-playing",
+              "/api/spotify/now-playing",
+              { signal },
+            );
+            parts.push(part);
             if (signal?.aborted) return;
             if (pRes.status === 401) {
               setSpotifyPlayback(null);
@@ -1530,7 +1570,7 @@ export const Board = memo(function Board({
                 shouldApplySpotifyPlayback(prev, playback) ? playback : prev,
               );
             }
-            await fetchSpotifyDevices(signal);
+            await fetchSpotifyDevices(signal, parts);
           }),
         );
       } else {
@@ -1546,7 +1586,12 @@ export const Board = memo(function Board({
       if (s.weatherConfigured) {
         widgetTasks.push(
           runWidgetTask(async () => {
-            const wRes = await fetch("/api/weather", { signal });
+            const { res: wRes, part } = await timedFetch(
+              "weather",
+              "/api/weather",
+              { signal },
+            );
+            parts.push(part);
             if (signal?.aborted) return;
             if (wRes.status === 501) {
               setWeather(null);
@@ -1562,7 +1607,12 @@ export const Board = memo(function Board({
       if (s.catlinkConfigured && enabled.catlink) {
         widgetTasks.push(
           runWidgetTask(async () => {
-            const catRes = await fetch("/api/catlink", { signal });
+            const { res: catRes, part } = await timedFetch(
+              "catlink",
+              "/api/catlink",
+              { signal },
+            );
+            parts.push(part);
             if (signal?.aborted) return;
             if (catRes.status === 501) {
               setCatlink(null);
@@ -1580,7 +1630,12 @@ export const Board = memo(function Board({
       if (s.petlibroConfigured && enabled.petlibro) {
         widgetTasks.push(
           runWidgetTask(async () => {
-            const petRes = await fetch("/api/petlibro", { signal });
+            const { res: petRes, part } = await timedFetch(
+              "petlibro",
+              "/api/petlibro",
+              { signal },
+            );
+            parts.push(part);
             if (signal?.aborted) return;
             if (petRes.status === 501) {
               setPetlibro(null);
@@ -1604,7 +1659,12 @@ export const Board = memo(function Board({
       if (s.googleLinked && s.nestConfigured && enabled.nest) {
         widgetTasks.push(
           runWidgetTask(async () => {
-            const nRes = await fetch("/api/nest/indoor", { signal });
+            const { res: nRes, part } = await timedFetch(
+              "nest.indoor",
+              "/api/nest/indoor",
+              { signal },
+            );
+            parts.push(part);
             if (signal?.aborted) return;
             const data = (await nRes.json().catch(() => ({}))) as IndoorClimate & {
               error?: string;
@@ -1627,7 +1687,12 @@ export const Board = memo(function Board({
       if (enabled.presence) {
         widgetTasks.push(
           runWidgetTask(async () => {
-            const pRes = await fetch("/api/presence", { signal });
+            const { res: pRes, part } = await timedFetch(
+              "presence",
+              "/api/presence",
+              { signal },
+            );
+            parts.push(part);
             if (signal?.aborted) return;
             if (pRes.ok) {
               setPresence((await pRes.json()) as PresenceSnapshot);
@@ -1641,6 +1706,13 @@ export const Board = memo(function Board({
       }
 
       await Promise.all(widgetTasks);
+      if (signal?.aborted) return;
+      reportBoardObs({
+        kind: "board.poll",
+        totalMs: Math.round(performance.now() - pollStarted),
+        parts,
+        source: "board",
+      });
     },
     [fetchIso.from, fetchIso.to, selectedCalendarId, fetchSpotifyDevices],
   );
