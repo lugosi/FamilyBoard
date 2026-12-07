@@ -24,7 +24,7 @@ export async function requireSharedChatSessionsAccess(
       {
         error: "chat_sessions_disabled",
         detail:
-          "Saved chat sessions are only for the shared wall account. Personal Sign-In uses .context memory instead.",
+          "The shared wall chat is only for the wall account. Personal Sign-In uses .context memory instead.",
       },
       { status: 403 },
     ),

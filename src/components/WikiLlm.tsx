@@ -112,7 +112,7 @@ type Status = {
   stravaCallbackDomain?: string;
   stravaTrainingSkillInWiki?: boolean;
   shoppingListsSkillInWiki?: boolean;
-  /** Wall / unlocked board keeps multi-session history; personal Sign-In does not. */
+  /** Wall / unlocked board keeps one shared chat thread; personal Sign-In does not. */
   chatSessionsEnabled?: boolean;
   signedInGoogle?: { email: string; name: string; picture?: string | null } | null;
   personalContextLink?: {
@@ -272,66 +272,6 @@ const CALENDAR_WRITE_TOOLS = new Set(["create_event", "update_event", "delete_ev
 const TODO_WRITE_TOOLS = new Set(["add_todo", "update_todo", "complete_todo", "delete_todo"]);
 const ATTACH_ACCEPT =
   ".csv,.tsv,.xlsx,.xlsm,.pdf,.txt,.md,.json,.ics,.jpg,.jpeg,.png,.gif,.webp,application/pdf,text/*,image/jpeg,image/png,image/gif,image/webp";
-
-function ChatSessionList({
-  sessions,
-  sessionId,
-  onSelect,
-  onDelete,
-  className = "",
-}: {
-  sessions: ChatSessionMeta[];
-  sessionId: string | null;
-  onSelect: (id: string) => void;
-  onDelete: (id: string) => void;
-  className?: string;
-}) {
-  return (
-    <ul
-      className={`board-scrollbar min-h-0 flex-1 overflow-y-auto py-1 ${className}`}
-      role="listbox"
-      aria-label="Chat sessions"
-    >
-      {sessions.length === 0 ? (
-        <li className="px-3 py-3 text-lg text-slate-500">No saved chats yet</li>
-      ) : (
-        sessions.map((s) => (
-          <li key={s.id} className="flex items-stretch gap-0.5 px-1.5">
-            <button
-              type="button"
-              role="option"
-              aria-selected={s.id === sessionId}
-              className={`min-w-0 flex-1 rounded-lg px-3 py-2.5 text-left text-xl leading-snug ${
-                s.id === sessionId
-                  ? "bg-slate-800 text-white"
-                  : "text-slate-300 hover:bg-slate-900 hover:text-white"
-              }`}
-              onClick={() => onSelect(s.id)}
-            >
-              <span className="block truncate font-medium">{s.title}</span>
-              <span className="mt-0.5 block text-lg text-slate-500">
-                {new Date(s.updatedAt).toLocaleString(undefined, {
-                  month: "short",
-                  day: "numeric",
-                  hour: "numeric",
-                  minute: "2-digit",
-                })}
-              </span>
-            </button>
-            <button
-              type="button"
-              className="shrink-0 rounded-md px-2.5 text-xl leading-none text-slate-500 hover:bg-rose-950/50 hover:text-rose-200"
-              aria-label={`Delete ${s.title}`}
-              onClick={() => onDelete(s.id)}
-            >
-              ×
-            </button>
-          </li>
-        ))
-      )}
-    </ul>
-  );
-}
 
 function attachmentKindLabel(a: ChatAttachment): string {
   if (a.name.replace(/^\/+/, "").toLowerCase().startsWith("skills/")) return "Skill";
@@ -607,9 +547,7 @@ export const WikiLlm = memo(function WikiLlm({
   const [messages, setMessages] = useState<GmailMessage[]>([]);
   const [slack, setSlack] = useState<SlackSnapshot | null>(null);
   const [chat, setChat] = useState<ChatTurn[]>([]);
-  const [sessions, setSessions] = useState<ChatSessionMeta[]>([]);
   const [sessionId, setSessionId] = useState<string | null>(null);
-  const [sessionsOpen, setSessionsOpen] = useState(false);
   const [stravaMember, setStravaMember] = useState(() => {
     try {
       return localStorage.getItem(STRAVA_MEMBER_KEY) ?? "";
@@ -769,15 +707,6 @@ export const WikiLlm = memo(function WikiLlm({
     }
   }, []);
 
-  const refreshSessionList = useCallback(async (signalArg?: AbortSignal) => {
-    const res = await fetch("/api/agent/sessions", { signal: signalArg });
-    if (!res.ok) return [] as ChatSessionMeta[];
-    const json = (await res.json()) as { sessions?: ChatSessionMeta[] };
-    const list = json.sessions ?? [];
-    setSessions(list);
-    return list;
-  }, []);
-
   const loadSession = useCallback(
     async (id: string, signalArg?: AbortSignal) => {
       const res = await fetch(`/api/agent/sessions/${encodeURIComponent(id)}`, {
@@ -814,8 +743,6 @@ export const WikiLlm = memo(function WikiLlm({
     [rememberSessionId],
   );
 
-  const chatSessionsEnabled = Boolean(status?.chatSessionsEnabled);
-
   const persistSession = useCallback(
     async (turns: ChatTurn[]) => {
       // Wait until auth/status says sessions are allowed (wall / unlocked).
@@ -824,33 +751,22 @@ export const WikiLlm = memo(function WikiLlm({
       let id = sessionIdRef.current;
       try {
         if (!id) {
-          const first = stored.find((t) => t.role === "user" && t.content.trim());
-          const title = first?.content.trim().replace(/\s+/g, " ").slice(0, 80) || "New chat";
           const res = await fetch("/api/agent/sessions", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ title }),
+            body: JSON.stringify({}),
           });
           if (!res.ok) return;
           const json = (await res.json()) as { session?: ChatSessionMeta };
           if (!json.session?.id) return;
           id = json.session.id;
           rememberSessionId(id);
-          setSessions((prev) => [json.session!, ...prev.filter((s) => s.id !== id)]);
         }
-        const res = await fetch(`/api/agent/sessions/${encodeURIComponent(id)}`, {
+        await fetch(`/api/agent/sessions/${encodeURIComponent(id)}`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ turns: stored }),
         });
-        if (!res.ok) return;
-        const json = (await res.json()) as { session?: ChatSessionMeta };
-        if (json.session) {
-          setSessions((prev) => {
-            const rest = prev.filter((s) => s.id !== json.session!.id);
-            return [json.session!, ...rest];
-          });
-        }
       } catch {
         /* persistence is best-effort */
       }
@@ -891,38 +807,23 @@ export const WikiLlm = memo(function WikiLlm({
     return () => window.clearTimeout(timer);
   }, [chat, persistSession]);
 
-  const startNewSession = useCallback(async () => {
-    setChat([]);
-    setChatStatus(null);
-    setSkillForm(null);
-    setPending([]);
-    draftRef.current = "";
-    composerRef.current?.clear();
-    setSessionsOpen(false);
-    if (!status || status.chatSessionsEnabled === false) {
-      rememberSessionId(null);
-      setSessions([]);
-      return;
-    }
-    try {
+  const ensureWallSession = useCallback(
+    async (signalArg?: AbortSignal) => {
       const res = await fetch("/api/agent/sessions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: "New chat" }),
+        body: JSON.stringify({}),
+        signal: signalArg,
       });
-      if (res.ok) {
-        const json = (await res.json()) as { session?: ChatSessionMeta };
-        if (json.session?.id) {
-          rememberSessionId(json.session.id);
-          setSessions((prev) => [json.session!, ...prev.filter((s) => s.id !== json.session!.id)]);
-          return;
-        }
-      }
-    } catch {
-      /* fall through */
-    }
-    rememberSessionId(null);
-  }, [rememberSessionId, status]);
+      if (!res.ok) return null;
+      const json = (await res.json()) as { session?: ChatSessionMeta };
+      const id = json.session?.id;
+      if (!id) return null;
+      await loadSession(id, signalArg);
+      return id;
+    },
+    [loadSession],
+  );
 
   const refreshMonitors = useCallback(async (signalArg?: AbortSignal) => {
     try {
@@ -1018,9 +919,7 @@ export const WikiLlm = memo(function WikiLlm({
       sessionsLoadedRef.current = true;
       // Defer setState — react-hooks/set-state-in-effect forbids sync updates here.
       const t = window.setTimeout(() => {
-        setSessions([]);
         rememberSessionId(null);
-        setSessionsOpen(false);
       }, 0);
       return () => window.clearTimeout(t);
     }
@@ -1029,25 +928,13 @@ export const WikiLlm = memo(function WikiLlm({
     const ac = new AbortController();
     void (async () => {
       try {
-        const list = await refreshSessionList(ac.signal);
-        if (ac.signal.aborted) return;
-        let preferred: string | null = null;
-        try {
-          preferred = localStorage.getItem(SESSION_STORAGE_KEY);
-        } catch {
-          preferred = null;
-        }
-        const pick =
-          (preferred && list.find((s) => s.id === preferred)?.id) || list[0]?.id || null;
-        if (pick) {
-          await loadSession(pick, ac.signal);
-        }
+        await ensureWallSession(ac.signal);
       } catch {
         /* ignore */
       }
     })();
     return () => ac.abort();
-  }, [active, loadSession, refreshSessionList, rememberSessionId, status]);
+  }, [active, ensureWallSession, rememberSessionId, status]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ block: "end" });
@@ -1493,19 +1380,6 @@ export const WikiLlm = memo(function WikiLlm({
   const chipBtn = fbBtnChip;
   const unprocessed = messages.filter((m) => !m.processed).length;
 
-  const activeSessionTitle =
-    sessions.find((s) => s.id === sessionId)?.title ||
-    (chat.length ? "Current chat" : "New chat");
-
-  async function deleteSession(id: string) {
-    await fetch(`/api/agent/sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
-    const list = await refreshSessionList();
-    if (sessionIdRef.current === id) {
-      if (list[0]) await loadSession(list[0].id);
-      else await startNewSession();
-    }
-  }
-
   // Parked on Board (no Ask overlay): keep chat/session state, skip reconciling the AI DOM.
   if (!active) return null;
 
@@ -1587,75 +1461,6 @@ export const WikiLlm = memo(function WikiLlm({
           </div>
         )}
         <div className="relative ml-auto flex min-w-0 items-center gap-1.5">
-          {view === "chat" ? (
-            <>
-              {/* Session picker only for wall / unlocked shared board. */}
-              {chatSessionsEnabled ? (
-                <>
-                  <button
-                    type="button"
-                    className={`max-w-[10.5rem] truncate rounded-md border border-slate-700 px-2.5 py-1.5 text-sm text-slate-200 hover:border-slate-500 hover:bg-slate-900 sm:max-w-[18rem] md:px-3 md:py-2 md:text-lg ${
-                      isOverlay ? "" : "md:hidden"
-                    }`}
-                    onClick={() => setSessionsOpen((o) => !o)}
-                    aria-expanded={sessionsOpen}
-                    aria-haspopup="listbox"
-                    title={activeSessionTitle}
-                  >
-                    {activeSessionTitle}
-                  </button>
-                  {sessionsOpen ? (
-                    <div className="absolute right-0 top-full z-20 mt-1 flex w-[min(100vw-2rem,24rem)] flex-col overflow-hidden rounded-md border border-slate-700 bg-slate-950 shadow-xl">
-                      <button
-                        type="button"
-                        className="block w-full border-b border-slate-800 px-3.5 py-3 text-left text-base font-medium text-sky-200 hover:bg-slate-900 md:text-lg"
-                        onClick={() => void startNewSession()}
-                      >
-                        + New chat
-                      </button>
-                      <ChatSessionList
-                        className="max-h-72"
-                        sessions={sessions}
-                        sessionId={sessionId}
-                        onSelect={(id) => {
-                          setSessionsOpen(false);
-                          selectView("chat");
-                          void loadSession(id);
-                        }}
-                        onDelete={(id) => void deleteSession(id)}
-                      />
-                      {!isOverlay ? (
-                        <button
-                          type="button"
-                          className="block w-full border-t border-slate-800 px-3.5 py-3 text-left text-base font-medium text-slate-200 hover:bg-slate-900 md:text-lg"
-                          onClick={() => {
-                            setSessionsOpen(false);
-                            selectView("tools");
-                          }}
-                        >
-                          Tools
-                          {unprocessed > 0 ? ` · ${unprocessed}` : ""}
-                        </button>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </>
-              ) : null}
-              <button
-                type="button"
-                className="rounded-md px-2.5 py-1.5 text-sm text-slate-400 hover:bg-slate-900 hover:text-slate-200 disabled:opacity-50 md:px-3 md:py-2 md:text-lg"
-                disabled={busy === "chat"}
-                onClick={() => void startNewSession()}
-                title={
-                  chatSessionsEnabled
-                    ? "Start a new saved chat"
-                    : "Clear this chat (personal memory lives in .context)"
-                }
-              >
-                New
-              </button>
-            </>
-          ) : null}
           {view === "chat" &&
           chat.some((m) => m.role === "model") &&
           busy !== "chat" &&
@@ -1723,55 +1528,6 @@ export const WikiLlm = memo(function WikiLlm({
       ) : null}
 
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        {!isOverlay && chatSessionsEnabled && (view === "chat" || view === "tools") ? (
-          <aside
-            className="board-scrollbar hidden w-72 shrink-0 flex-col border-r border-slate-800/80 bg-slate-950/80 md:flex lg:w-80"
-            aria-label="Chat sessions"
-          >
-            <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 px-3.5 py-3.5">
-              <p className="text-xl font-semibold tracking-wide text-slate-200">Sessions</p>
-              <button
-                type="button"
-                className="rounded-md px-2.5 py-1.5 text-xl font-medium text-sky-200 hover:bg-slate-900 hover:text-sky-100 disabled:opacity-50"
-                disabled={busy === "chat"}
-                onClick={() => {
-                  selectView("chat");
-                  void startNewSession();
-                }}
-              >
-                + New
-              </button>
-            </div>
-            <ChatSessionList
-              sessions={sessions}
-              sessionId={view === "chat" ? sessionId : null}
-              onSelect={(id) => {
-                selectView("chat");
-                void loadSession(id);
-              }}
-              onDelete={(id) => void deleteSession(id)}
-            />
-            <div className="mt-auto border-t border-slate-800/80 p-3">
-              <button
-                type="button"
-                className={`flex w-full items-center justify-between rounded-lg px-3.5 py-3 text-left text-xl font-medium ${
-                  view === "tools"
-                    ? "bg-slate-800 text-white"
-                    : "text-slate-300 hover:bg-slate-900 hover:text-white"
-                }`}
-                onClick={() => selectView("tools")}
-                aria-current={view === "tools" ? "page" : undefined}
-              >
-                <span>Tools</span>
-                {unprocessed > 0 ? (
-                  <span className="inline-flex min-w-[1.5rem] justify-center rounded-md bg-sky-600 px-2 text-lg text-white">
-                    {unprocessed}
-                  </span>
-                ) : null}
-              </button>
-            </div>
-          </aside>
-        ) : null}
         <section
           className="relative flex min-h-0 min-w-0 flex-1 flex-col"
           aria-label={
@@ -2686,16 +2442,15 @@ export const WikiLlm = memo(function WikiLlm({
                                           problem
                                             ? `${label} ran, but Slack did not deliver`
                                             : json.webSessionId
-                                              ? `${label} ran · opened chat`
+                                              ? `${label} ran · posted to chat`
                                               : json.skipped
                                                 ? `Skipped (${json.skipped})`
                                                 : `${label} ran`,
                                         );
                                         await refreshMonitors();
-                                        await refreshSessionList();
                                         if (json.webSessionId) {
                                           selectView("chat");
-                                          await loadSession(json.webSessionId);
+                                          await ensureWallSession();
                                         }
                                       } catch (e) {
                                         setError(
@@ -2715,7 +2470,7 @@ export const WikiLlm = memo(function WikiLlm({
                                       ? "Send now"
                                       : "Check now"}
                                 </button>
-                                {m.sessionId ? (
+                                {m.deliverWeb ? (
                                   <button
                                     type="button"
                                     className="text-sky-300 underline underline-offset-2 hover:text-sky-200"
@@ -2723,7 +2478,7 @@ export const WikiLlm = memo(function WikiLlm({
                                     onClick={() => {
                                       void (async () => {
                                         selectView("chat");
-                                        await loadSession(m.sessionId!);
+                                        await ensureWallSession();
                                       })();
                                     }}
                                   >

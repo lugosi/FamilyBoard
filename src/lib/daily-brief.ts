@@ -6,7 +6,7 @@
 import { getBackgroundGoogleRedirectUri } from "./app-url";
 import { addDaysToDateKey, listEventsInRange, todayDateKey } from "./calendar";
 import {
-  createChatSession,
+  getOrCreatePrimaryChatSession,
   saveChatSession,
 } from "./agent-chat-sessions";
 import {
@@ -146,12 +146,11 @@ async function deliverSlack(
   return out;
 }
 
-async function deliverWebAgent(text: string, dateKey: string): Promise<string | null> {
-  const title = `Morning · ${dateKey}`;
-  const session = await createChatSession(title);
+async function deliverWebAgent(text: string): Promise<string | null> {
+  const session = await getOrCreatePrimaryChatSession();
   await saveChatSession(session.id, {
-    title,
     turns: [
+      ...session.turns,
       { role: "user", content: "Morning brief for today" },
       {
         role: "model",
@@ -264,7 +263,7 @@ export async function runDailyBrief(opts?: {
     let webSessionId: string | null = null;
     if (deliverWeb && !skipWebSession) {
       try {
-        webSessionId = await deliverWebAgent(textBoard, parts.dateKey);
+        webSessionId = await deliverWebAgent(textBoard);
       } catch (e) {
         console.warn(
           "[daily-brief] web session failed:",

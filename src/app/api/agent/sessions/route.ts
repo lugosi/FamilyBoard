@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSharedChatSessionsAccess } from "@/lib/agent-chat-sessions-access";
 import {
-  createChatSession,
+  getOrCreatePrimaryChatSession,
   listChatSessions,
 } from "@/lib/agent-chat-sessions";
 
@@ -12,18 +12,16 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({ sessions });
 }
 
+/** Ensure the single shared wall chat thread exists (no multi-session create). */
 export async function POST(request: NextRequest) {
   const gate = await requireSharedChatSessionsAccess(request);
   if (!gate.ok) return gate.response;
-  let title = "New chat";
+  // Body is optional; title is ignored — wall chat is one stream.
   try {
-    const body = (await request.json()) as { title?: string };
-    if (typeof body.title === "string" && body.title.trim()) {
-      title = body.title.trim().slice(0, 80);
-    }
+    await request.json();
   } catch {
     /* empty body is fine */
   }
-  const session = await createChatSession(title);
+  const session = await getOrCreatePrimaryChatSession();
   return NextResponse.json({ session });
 }
