@@ -6,6 +6,9 @@ import {
   MOBILE_NAV_ORDER,
   TODOS_WIKI_PATH,
   activeMobileNavDestination,
+  appHistoryForMobileDestination,
+  appHistoryFromLocation,
+  buildAppSearch,
   defaultAppTab,
   isPwaPublicPath,
   mobileTopBarTitle,
@@ -146,6 +149,60 @@ test("activeMobileNavDestination and mobileTopBarTitle stay consistent", () => {
   assert.equal(mobileTopBarTitle("wiki", "wiki"), "Wiki");
   assert.equal(mobileTopBarTitle("ai", "chat"), "Assistant");
   assert.equal(mobileTopBarTitle("ai", "tools"), "Tools");
+});
+
+test("buildAppSearch and appHistory helpers keep Back-friendly query strings", () => {
+  assert.equal(
+    buildAppSearch({
+      tab: "board",
+      mobilePane: "home",
+      aiView: "chat",
+      wikiFocus: null,
+    }),
+    "?tab=board&mobile=home",
+  );
+  assert.equal(
+    buildAppSearch({
+      tab: "ai",
+      mobilePane: "calendar",
+      aiView: "wiki",
+      wikiFocus: TODOS_WIKI_PATH,
+    }),
+    "?tab=ai&view=todos",
+  );
+  assert.equal(
+    buildAppSearch({
+      tab: "ai",
+      mobilePane: "calendar",
+      aiView: "chat",
+      wikiFocus: null,
+    }),
+    "?tab=ai&view=chat",
+  );
+
+  assert.deepEqual(
+    appHistoryForMobileDestination("todos", { mobilePane: "home" }),
+    {
+      tab: "ai",
+      mobilePane: "home",
+      aiView: "wiki",
+      wikiFocus: TODOS_WIKI_PATH,
+    },
+  );
+  assert.deepEqual(
+    appHistoryFromLocation("?tab=board&mobile=calendar", {
+      tab: "ai",
+      mobilePane: "home",
+      aiView: "chat",
+      wikiFocus: null,
+    }),
+    {
+      tab: "board",
+      mobilePane: "calendar",
+      aiView: "chat",
+      wikiFocus: null,
+    },
+  );
 });
 
 test("PWA assets exist on disk and service worker never caches /api/ routes", () => {

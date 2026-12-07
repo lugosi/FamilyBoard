@@ -97,6 +97,90 @@ export function parseInitialAppDeepLink(search: string): {
   };
 }
 
+/** In-app shell location mirrored into `history.state` + the query string. */
+export type AppHistoryState = {
+  tab: AppTab;
+  mobilePane: BoardMobilePane;
+  aiView: AiSubView;
+  wikiFocus: string | null;
+};
+
+/**
+ * Build `?tab=…&mobile=…` / `?tab=ai&view=…` for History API updates.
+ * Uses pushState/replaceState only (no Next.js navigation) so LAN HTTPS
+ * cert interstitials are not re-triggered the way `router.replace` can be.
+ */
+export function buildAppSearch(state: AppHistoryState): string {
+  const params = new URLSearchParams();
+  params.set("tab", state.tab);
+  if (state.tab === "board") {
+    params.set("mobile", state.mobilePane);
+  } else if (state.aiView === "wiki" && state.wikiFocus === TODOS_WIKI_PATH) {
+    // Prefer the first-class Todos shortcut over a long focus= path.
+    params.set("view", "todos");
+  } else {
+    params.set("view", state.aiView);
+    if (state.wikiFocus) {
+      params.set("focus", state.wikiFocus);
+    }
+  }
+  const q = params.toString();
+  return q ? `?${q}` : "";
+}
+
+/** Map a phone bottom-bar destination to the shell history snapshot. */
+export function appHistoryForMobileDestination(
+  dest: MobileNavDestination,
+  current: Pick<AppHistoryState, "mobilePane">,
+): AppHistoryState {
+  if (dest === "calendar" || dest === "home") {
+    return {
+      tab: "board",
+      mobilePane: dest,
+      aiView: "chat",
+      wikiFocus: null,
+    };
+  }
+  if (dest === "todos") {
+    return {
+      tab: "ai",
+      mobilePane: current.mobilePane,
+      aiView: "wiki",
+      wikiFocus: TODOS_WIKI_PATH,
+    };
+  }
+  if (dest === "wiki") {
+    return {
+      tab: "ai",
+      mobilePane: current.mobilePane,
+      aiView: "wiki",
+      wikiFocus: null,
+    };
+  }
+  return {
+    tab: "ai",
+    mobilePane: current.mobilePane,
+    aiView: "chat",
+    wikiFocus: null,
+  };
+}
+
+export function appHistoryFromLocation(
+  search: string,
+  fallback: AppHistoryState,
+): AppHistoryState {
+  const deep = parseInitialAppDeepLink(search);
+  return {
+    tab: deep.tab ?? fallback.tab,
+    mobilePane: deep.mobilePane ?? fallback.mobilePane,
+    aiView: deep.aiView ?? fallback.aiView,
+    wikiFocus:
+      deep.tab === "ai" || deep.aiView || deep.wikiFocus
+        ? deep.wikiFocus
+        : fallback.wikiFocus,
+  };
+}
+
 export function activeMobileNavDestination(state: {
   tab: AppTab;
   mobilePane: BoardMobilePane;

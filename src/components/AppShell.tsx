@@ -1,6 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Board } from "@/components/Board";
 import { OnekoCat } from "@/components/OnekoCat";
 import { GearIcon, SettingsPane } from "@/components/SettingsPane";
@@ -9,11 +15,15 @@ import {
   MOBILE_NAV_ORDER,
   TODOS_WIKI_PATH,
   activeMobileNavDestination,
+  appHistoryForMobileDestination,
+  appHistoryFromLocation,
+  buildAppSearch,
   defaultAppTab,
   mobileTopBarTitle,
   parseBoardMobilePane,
   parseInitialAppDeepLink,
   type AiSubView,
+  type AppHistoryState,
   type AppTab,
   type BoardMobilePane,
   type MobileNavDestination,
@@ -31,8 +41,9 @@ function parseTab(raw: string | null | undefined): AppTab | null {
   return null;
 }
 
-// Query wins, else localStorage. Do not router.replace — URL changes can
-// re-trigger Chrome cert / "not private" interstitials on LAN HTTPS.
+// Query wins, else localStorage. Prefer History API (pushState/replaceState)
+// over Next.js router.replace — full navigations can re-trigger Chrome cert /
+// "not private" interstitials on LAN HTTPS.
 function readInitialTab(): AppTab {
   try {
     const deep = parseInitialAppDeepLink(window.location.search);
@@ -66,6 +77,48 @@ function readInitialMobilePane(): BoardMobilePane {
     );
   } catch {
     return "calendar";
+  }
+}
+
+function historySnapshot(
+  tab: AppTab,
+  mobilePane: BoardMobilePane,
+  ai: { view: AiSubView; wikiShowingTodos: boolean },
+): AppHistoryState {
+  if (tab === "board") {
+    return {
+      tab: "board",
+      mobilePane,
+      aiView: "chat",
+      wikiFocus: null,
+    };
+  }
+  const wikiFocus =
+    ai.view === "wiki" && ai.wikiShowingTodos ? TODOS_WIKI_PATH : null;
+  return {
+    tab: "ai",
+    mobilePane,
+    aiView: ai.view,
+    wikiFocus,
+  };
+}
+
+function writeHistory(state: AppHistoryState, mode: "push" | "replace") {
+  if (typeof window === "undefined") return;
+  const search = buildAppSearch(state);
+  const url = `${window.location.pathname}${search}${window.location.hash}`;
+  const payload = { familyboard: state };
+  const same =
+    window.location.pathname + window.location.search + window.location.hash ===
+    url;
+  if (mode === "push" && same) {
+    window.history.replaceState(payload, "", url);
+    return;
+  }
+  if (mode === "replace") {
+    window.history.replaceState(payload, "", url);
+  } else {
+    window.history.pushState(payload, "", url);
   }
 }
 
@@ -207,8 +260,18 @@ export function AppShell() {
     open: number;
     overdue: number;
   } | null>(null);
+  /** Skip pushState while applying browser Back/Forward. */
+  const applyingHistoryRef = useRef(false);
+  const tabRef = useRef(tab);
+  const mobilePaneRef = useRef(mobilePane);
+  const aiStateRef = useRef(aiState);
+  useEffect(() => {
+    tabRef.current = tab;
+    mobilePaneRef.current = mobilePane;
+    aiStateRef.current = aiState;
+  }, [tab, mobilePane, aiState]);
 
-  const selectTab = useCallback((next: AppTab) => {
+  const persistTab = useCallback((next: AppTab) => {
     setPickedTab(next);
     if (next === "ai") setBoardChatOpen(false);
     try {
@@ -218,7 +281,7 @@ export function AppShell() {
     }
   }, []);
 
-  const selectMobilePane = useCallback((next: BoardMobilePane) => {
+  const persistMobilePane = useCallback((next: BoardMobilePane) => {
     setPickedMobilePane(next);
     try {
       localStorage.setItem(MOBILE_PANE_STORAGE_KEY, next);
@@ -227,25 +290,108 @@ export function AppShell() {
     }
   }, []);
 
+  const applyAiDestination = useCallback((next: AppHistoryState) => {
+    const nonce = Date.now() + Math.random();
+    if (next.tab !== "ai") return;
+    if (next.aiView === "wiki" && next.wikiFocus === TODOS_WIKI_PATH) {
+      setAiIntent({ view: "wiki", focusPath: TODOS_WIKI_PATH, nonce });
+      return;
+    }
+    if (next.aiView === "wiki") {
+      setAiIntent({
+        view: "wiki",
+        focusPath: next.wikiFocus || "__index__",
+        nonce,
+      });
+      return;
+    }
+    setAiIntent({ view: next.aiView, nonce });
+  }, []);
+
+  const selectTab = useCallback(
+    (next: AppTab) => {
+      persistTab(next);
+      if (applyingHistoryRef.current) return;
+      const snap = historySnapshot(
+        next,
+        mobilePaneRef.current,
+        aiStateRef.current,
+      );
+      writeHistory(snap, "push");
+    },
+    [persistTab],
+  );
+
   const selectMobileDestination = useCallback(
     (dest: MobileNavDestination) => {
       setBoardChatOpen(false);
-      if (dest === "calendar" || dest === "home") {
-        selectMobilePane(dest);
-        selectTab("board");
-        return;
-      }
-      selectTab("ai");
-      const nonce = Date.now() + Math.random();
-      if (dest === "todos") {
-        setAiIntent({ view: "wiki", focusPath: TODOS_WIKI_PATH, nonce });
-      } else if (dest === "wiki") {
-        setAiIntent({ view: "wiki", focusPath: "__index__", nonce });
+      const next = appHistoryForMobileDestination(dest, {
+        mobilePane: mobilePaneRef.current,
+      });
+      if (next.tab === "board") {
+        persistMobilePane(next.mobilePane);
+        persistTab("board");
       } else {
-        setAiIntent({ view: "chat", nonce });
+        persistTab("ai");
+        applyAiDestination(next);
+      }
+      if (!applyingHistoryRef.current) {
+        writeHistory(next, "push");
       }
     },
-    [selectMobilePane, selectTab],
+    [applyAiDestination, persistMobilePane, persistTab],
+  );
+
+  // Seed the current history entry with shell state, then honor Back/Forward.
+  useEffect(() => {
+    const initial = historySnapshot(
+      tabRef.current,
+      mobilePaneRef.current,
+      aiStateRef.current,
+    );
+    writeHistory(initial, "replace");
+
+    const onPopState = () => {
+      const fallback = historySnapshot(
+        tabRef.current,
+        mobilePaneRef.current,
+        aiStateRef.current,
+      );
+      const next = appHistoryFromLocation(window.location.search, fallback);
+      applyingHistoryRef.current = true;
+      try {
+        if (next.tab === "board") {
+          persistMobilePane(next.mobilePane);
+          persistTab("board");
+        } else {
+          persistTab("ai");
+          applyAiDestination(next);
+        }
+      } finally {
+        // Defer clear so the select* callbacks above see the flag.
+        queueMicrotask(() => {
+          applyingHistoryRef.current = false;
+        });
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [applyAiDestination, persistMobilePane, persistTab]);
+
+  const onAiHistoryNavigate = useCallback(
+    (loc: { view: AiSubView; wikiFocus: string | null }) => {
+      if (applyingHistoryRef.current) return;
+      writeHistory(
+        {
+          tab: "ai",
+          mobilePane: mobilePaneRef.current,
+          aiView: loc.view,
+          wikiFocus: loc.wikiFocus,
+        },
+        "push",
+      );
+    },
+    [],
   );
 
   const openBoardChat = useCallback(() => setBoardChatOpen(true), []);
@@ -442,6 +588,7 @@ export function AppShell() {
               externalViewIntent={showAiPage ? aiIntent : null}
               onViewStateChange={showAiPage ? setAiState : undefined}
               onTodoCountsChange={setTodoCounts}
+              onAiHistoryNavigate={showAiPage ? onAiHistoryNavigate : undefined}
             />
           </div>
         </div>

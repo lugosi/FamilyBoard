@@ -19,12 +19,15 @@ Feature: Mobile web experience and installable PWA
     And there is no horizontal page overflow
     When I tap "Home" in the mobile navigation bar
     Then I see the home widgets without scrolling past the calendar
+    And the address bar reflects ?tab=board&mobile=home via history.pushState
     When I tap "Todos" in the mobile navigation bar
     Then I see the interactive Todos checklist directly (items + checkboxes), not only the wiki folder sidebar
     When I tap "AI" in the mobile navigation bar
     Then I see the assistant chat with a readable Slack-like mobile composer (~15px body text)
     When I tap "Wiki" in the mobile navigation bar
     Then I see the full-screen wiki browser index
+    When I press the browser / PWA Back control
+    Then I return to the previous bottom-bar destination without leaving the SPA or starting Google Sign-In
 
   Scenario: Desktop viewport preserves the wall-display layout
     Given the viewport is 1440x960
