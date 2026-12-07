@@ -15,7 +15,16 @@ Everything is stdout JSON with stable prefixes.
 
 ### Behavior — `[fb-ux]`
 
-Allowlisted client/server events via `POST /api/obs/ux` (plus a few auth callbacks on the server). **No emails, names, chat text, calendar titles, or free-form input.** Props are scrubbed again on the server; unknown event names are dropped.
+Allowlisted client/server events via `POST /api/obs/ux` (plus auth callbacks on the server). **Every line includes who + where:**
+
+| Field | Meaning |
+|-------|---------|
+| `actor.email` | Signed-in Google **allowlist** email (lowercased), or `null` if unlocked/anon |
+| `actor.sub` | Google subject id when known (stable), else `null` |
+| `actor.role` | `wall` (shared kiosk account) / `member` (other Sign-In) / `anon` |
+| `platform` | `wall` (desktop-class wall session) / `phone` (narrow viewport or mobile UA) / `desktop` |
+
+Still never log chat/prompt text, calendar titles, names, or tokens. Free-form `props` are scrubbed; unknown event names are dropped. Identity lives only on `actor`, not in props.
 
 | `name` | When | Safe props (examples) |
 |--------|------|------------------------|
@@ -26,8 +35,8 @@ Allowlisted client/server events via `POST /api/obs/ux` (plus a few auth callbac
 | `shell.ask` | Board Ask overlay | `open` |
 | `shell.visibility` | Tab/screen hidden | `visible` |
 | `auth.signin_start` | Unlock → Google | — |
-| `auth.signin_error` | Unlock / OAuth failure | `code` (enum key only) |
-| `auth.signin_ok` | Sign-In callback success | `wall` (bool; never the email) |
+| `auth.signin_error` | Unlock / OAuth failure | `code` (enum key only); `actor.email` when known (e.g. not allowlisted) |
+| `auth.signin_ok` | Sign-In callback success | `wall` bool; full `actor` |
 | `auth.signout` | Settings → Sign out | — |
 | `chat.send` | Assistant send / steer | `chars` bucket, `attachments`, `steered` |
 | `widget.collapse` | Collapse/expand | `widget`, `collapsed` |
@@ -35,7 +44,11 @@ Allowlisted client/server events via `POST /api/obs/ux` (plus a few auth callbac
 | `widget.enable` | Show/hide in Arrange | `widget`, `enabled` |
 | `widget.action` | Busy mutation (Hue, CatLink, …) | `action` (ids stripped, e.g. `hue-#`) |
 
-Optional `surface`: `phone` / `desktop` / `wall` (coarse device class only).
+Example line:
+
+```text
+[fb-ux] {"ts":"…","kind":"ux","name":"shell.tab","actor":{"email":"teslaziggy@gmail.com","sub":"…","role":"wall"},"platform":"wall","props":{"from":"board","to":"ai"}}
+```
 
 Instrumented API routes:
 
@@ -72,6 +85,11 @@ grep '\[fb-ux\]' … | grep '"name":"shell.tab"'
 grep '\[fb-ux\]' … | grep '"name":"chat.send"'
 grep '\[fb-ux\]' … | grep '"name":"widget.action"'
 grep '\[fb-ux\]' … | grep 'auth.signin'
+
+# Who / which client
+grep '\[fb-ux\]' … | grep 'teslaziggy@gmail.com'
+grep '\[fb-ux\]' … | grep '"platform":"phone"'
+grep '\[fb-ux\]' … | grep '"role":"member"'
 ```
 
 Docker example:

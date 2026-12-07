@@ -1,9 +1,10 @@
 /**
- * Privacy-conscious product behavior events (client → server → stdout).
+ * Household product behavior events (client → server → stdout).
  * Grep TrueNAS/Docker: `[fb-ux]`.
  *
- * Never include: emails, names, chat/prompt text, calendar titles, URLs with
- * tokens, raw device addresses, or free-form user input.
+ * Every event includes attributable **actor** (allowlist email / Google sub +
+ * wall|member|anon) and **platform** (wall|phone|desktop). Still never log
+ * chat/prompt text, calendar titles, tokens, or free-form user input.
  */
 
 export const FB_UX_PREFIX = "[fb-ux]";
@@ -33,16 +34,34 @@ const UX_NAME_SET = new Set<string>(UX_EVENT_NAMES);
 
 export type UxProps = Record<string, string | number | boolean | null>;
 
+/** Who performed the action (household allowlist identity). */
+export type UxActor = {
+  /** Signed-in Google allowlist email (lowercased), or null if unlocked/anon. */
+  email: string | null;
+  /** Google `sub` when known (stable id); null if unknown/anon. */
+  sub: string | null;
+  /** wall = shared kiosk account; member = other Sign-In; anon = unlocked/no session. */
+  role: "wall" | "member" | "anon";
+};
+
+/** Where the action happened. */
+export type UxPlatform = "wall" | "phone" | "desktop";
+
 export type UxEvent = {
   kind: "ux";
   name: UxEventName;
   props?: UxProps;
-  /** Coarse client hint only: wall kiosk / phone / desktop — never identity. */
-  surface?: "wall" | "phone" | "desktop";
+  /** Required on ingest — filled from session + viewport/UA. */
+  actor: UxActor;
+  platform: UxPlatform;
 };
 
 const MAX_PROP_KEYS = 8;
 const MAX_PROP_STR = 48;
+const MAX_EMAIL = 120;
+const MAX_SUB = 64;
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Bucket message length so we never log prompt text. */
 export function bucketCharCount(n: number): string {
@@ -65,6 +84,54 @@ export function sanitizeUxActionKey(raw: string): string {
     .slice(0, 64);
 }
 
+export function sanitizeUxEmail(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const email = raw.trim().toLowerCase().slice(0, MAX_EMAIL);
+  if (!email || !EMAIL_RE.test(email)) return null;
+  return email;
+}
+
+export function sanitizeUxSub(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const sub = raw.trim().slice(0, MAX_SUB);
+  if (!sub || !/^[a-zA-Z0-9._:-]+$/.test(sub)) return null;
+  return sub;
+}
+
+export function sanitizeUxActor(raw: unknown): UxActor {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { email: null, sub: null, role: "anon" };
+  }
+  const o = raw as Record<string, unknown>;
+  const role =
+    o.role === "wall" || o.role === "member" || o.role === "anon"
+      ? o.role
+      : "anon";
+  return {
+    email: sanitizeUxEmail(o.email),
+    sub: sanitizeUxSub(o.sub),
+    role,
+  };
+}
+
+export function sanitizeUxPlatform(raw: unknown): UxPlatform {
+  if (raw === "wall" || raw === "phone" || raw === "desktop") return raw;
+  return "desktop";
+}
+
+/**
+ * Derive platform from role + coarse client class.
+ * Phone viewport/UA wins; else wall account → wall; else desktop.
+ */
+export function resolveUxPlatform(input: {
+  role: UxActor["role"];
+  phoneClient: boolean;
+}): UxPlatform {
+  if (input.phoneClient) return "phone";
+  if (input.role === "wall") return "wall";
+  return "desktop";
+}
+
 function sanitizePropValue(
   key: string,
   value: unknown,
@@ -76,6 +143,7 @@ function sanitizePropValue(
   }
   if (typeof value === "string") {
     const lower = key.toLowerCase();
+    // Identity belongs on `actor`, not free-form props.
     if (
       lower.includes("email") ||
       lower.includes("name") ||
@@ -83,7 +151,8 @@ function sanitizePropValue(
       lower.includes("text") ||
       lower.includes("content") ||
       lower.includes("title") ||
-      lower.includes("token")
+      lower.includes("token") ||
+      lower === "sub"
     ) {
       return undefined;
     }
@@ -116,15 +185,14 @@ export function parseUxEventPayload(raw: unknown): UxEvent | null {
   const o = raw as Record<string, unknown>;
   if (o.kind !== "ux") return null;
   if (!isUxEventName(o.name)) return null;
-  const surface =
-    o.surface === "wall" || o.surface === "phone" || o.surface === "desktop"
-      ? o.surface
-      : undefined;
+  // Accept legacy `surface` as platform alias during rollout.
+  const platform = sanitizeUxPlatform(o.platform ?? o.surface);
   return {
     kind: "ux",
     name: o.name,
     props: sanitizeUxProps(o.props),
-    surface,
+    actor: sanitizeUxActor(o.actor),
+    platform,
   };
 }
 
@@ -134,8 +202,9 @@ export function formatUxLine(event: UxEvent): string {
     ts,
     kind: "ux",
     name: event.name,
+    actor: event.actor,
+    platform: event.platform,
     props: event.props ?? null,
-    surface: event.surface ?? null,
   })}`;
 }
 

@@ -42,7 +42,7 @@ import {
   fbBtnDenyLg,
   fbBtnSecondarySm,
 } from "@/lib/ui-buttons";
-import { trackUx } from "@/lib/ux-client";
+import { setUxActor, trackUx } from "@/lib/ux-client";
 import { bucketCharCount } from "@/lib/ux-format";
 
 const DEFAULT_MONITOR_FORM = {
@@ -943,6 +943,13 @@ export const WikiLlm = memo(function WikiLlm({
       const statusJson = (await statusRes.json()) as Status;
       if (signalArg?.aborted) return;
       setStatus(statusJson);
+      setUxActor({
+        email: statusJson.signedInGoogle?.email ?? null,
+        signedIn: Boolean(statusJson.signedInGoogle?.email),
+        wall: Boolean(
+          statusJson.signedInGoogle?.email && statusJson.chatSessionsEnabled,
+        ),
+      });
 
       if (statusJson.gmailReady) {
         const gmailRes = await fetch("/api/gmail", { signal: signalArg });

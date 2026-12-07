@@ -29,7 +29,7 @@ import {
   type MobileNavDestination,
 } from "@/lib/mobile-nav";
 import { getTodoDueStatus, type FamilyTodo } from "@/lib/todo-wiki-format";
-import { trackUx } from "@/lib/ux-client";
+import { ensureUxContext, trackUx } from "@/lib/ux-client";
 
 export type { AppTab };
 
@@ -420,6 +420,10 @@ export function AppShell() {
   const closeSettings = useCallback(() => {
     trackUx("shell.settings", { open: false });
     setSettingsOpen(false);
+  }, []);
+
+  useEffect(() => {
+    void ensureUxContext();
   }, []);
 
   useEffect(() => {

@@ -86,7 +86,7 @@ import {
 } from "@/lib/board-widget-layout";
 import { reportBoardObs, timedFetch } from "@/lib/obs-client";
 import type { ObsPart } from "@/lib/obs-format";
-import { trackUx } from "@/lib/ux-client";
+import { setUxActor, trackUx } from "@/lib/ux-client";
 import { sanitizeUxActionKey } from "@/lib/ux-format";
 
 type HueArea = {
@@ -112,6 +112,8 @@ type Status = {
   petlibroConfigured?: boolean;
   petlibroLinked?: boolean;
   presenceConfigured?: boolean;
+  chatSessionsEnabled?: boolean;
+  signedInGoogle?: { email: string; name: string } | null;
 };
 
 type PresenceSnapshot = {
@@ -1390,6 +1392,11 @@ export const Board = memo(function Board({
       const s = (await sRes.json()) as Status;
       if (signal?.aborted) return;
       setStatus(s);
+      setUxActor({
+        email: s.signedInGoogle?.email ?? null,
+        signedIn: Boolean(s.signedInGoogle?.email),
+        wall: Boolean(s.signedInGoogle?.email && s.chatSessionsEnabled),
+      });
 
       try {
         const { res: layoutRes, part: layoutPart } = await timedFetch(
