@@ -5,21 +5,21 @@ import type { GeminiMessage } from "./gemini";
  * user explicitly asked for that action (or confirmed an offer).
  */
 export const TODO_POLICY_RULES = [
-  "Todos are explicit family tasks (title, optional owner(s), optional dueDate YYYY-MM-DD). NEVER call add_todo unless the user explicitly asks to add something to the todo, task, or shopping list (or says yes when you offer). Casual mentions, ideas, chores mentioned in passing, and open questions are NOT todo requests (in Slack, ongoing personal thoughts belong in `.context/<SlackUserId>/open-loops.md`, never the shared family todo list).",
-  "When adding or updating a todo, resolve relative dates ('tomorrow', 'Friday', 'next Monday') into dueDate as YYYY-MM-DD against today's date, and set owner when someone is named (comma-separated for multiple household people from people/members.md — not cats or wiki folder pages; use the speaker if they say 'for me' / 'my todo'). Prefer list_todos / add_todo / update_todo / complete_todo / delete_todo over hand-editing todos/list.md.",
+  "Todos are explicit family tasks or named checklist lists (title, optional owner(s), optional dueDate YYYY-MM-DD). NEVER call add_todo unless the user explicitly asks to add something to the todo, task, shopping, packing, or trip list (or says yes when you offer). Casual mentions, ideas, chores mentioned in passing, and open questions are NOT todo requests (in Slack, ongoing personal thoughts belong in `.context/<SlackUserId>/open-loops.md`, never the shared family todo list).",
+  "When adding or updating a todo, resolve relative dates ('tomorrow', 'Friday', 'next Monday') into dueDate as YYYY-MM-DD against today's date, and set owner when someone is named (comma-separated for multiple household people from people/members.md — not cats or wiki folder pages; use the speaker if they say 'for me' / 'my todo'). Shopping, packing, and trip prep use kind=list with nested line items (list= or shopping=true) — never one top-level todo per item. Prefer list_todos / add_todo / update_todo / complete_todo / delete_todo over hand-editing todos/list.md.",
   "Only call delete_todo when the user explicitly asked to delete or remove a todo.",
 ] as const;
 
 const PREFIX_TODO_RE = /^(?:(?:new|add)\s+)?(?:to[\s-]?dos?|tasks?)\s*[:\-–—]/i;
 
 const LIST_NOUN_RE =
-  /\b(?:to[\s-]?dos?|tasks?|check\s*list|shopping(?:\s+list)?|grocer(?:y|ies)(?:\s+list)?|wish\s*list|black\s+friday(?:\s+list)?|gift\s+list|family\s+list|(?:the|my|our)\s+list)\b/i;
+  /\b(?:to[\s-]?dos?|tasks?|check\s*list|shopping(?:\s+list)?|grocer(?:y|ies)(?:\s+list)?|pack(?:ing)?(?:\s+list)?|bring\s*list|trip\s+list|backpacking(?:\s+(?:list|prep))?|wish\s*list|black\s+friday(?:\s+list)?|gift\s+list|family\s+list|(?:the|my|our)\s+list)\b/i;
 
 const ADD_VERB_RE =
   /\b(?:add|put|create|make|new|track|log|save|stick|throw|jot|write|include|record|append|extract|turn\b[\s\S]{0,40}\binto)\b/i;
 
 const EXPLICIT_ADD_PHRASE_RE =
-  /\b(?:(?:add|create|make|new)\s+(?:a\s+|an\s+|the\s+|this\s+|these\s+)?(?:to[\s-]?do|task|item|reminder)|put\s+.+\s+on\s+(?:the|my|our|family)\s+(?:to[\s-]?do|task|shopping|grocery|wish|gift|family)?\s*list|add\s+.+\s+to\s+(?:the|my|our|family)?\s*(?:to[\s-]?do|task|shopping|grocery|wish|gift|family)?\s*list|remind\s+(?:me|us|everyone|the\s+family|[\p{L}][\p{L}'-]{1,24})\s+to\b)/iu;
+  /\b(?:(?:add|create|make|new)\s+(?:a\s+|an\s+|the\s+|this\s+|these\s+)?(?:to[\s-]?do|task|item|reminder|packing\s+list|checklist)|put\s+.+\s+on\s+(?:the|my|our|family)\s+(?:to[\s-]?do|task|shopping|grocery|packing|wish|gift|family)?\s*list|add\s+.+\s+to\s+(?:the|my|our|family)?\s*(?:to[\s-]?do|task|shopping|grocery|packing|wish|gift|family)?\s*list|remind\s+(?:me|us|everyone|the\s+family|[\p{L}][\p{L}'-]{1,24})\s+to\b)/iu;
 
 const CONTINUATION_ADD_RE =
   /^(?:also\s+|and\s+|oh\s+and\s+|please\s+|can\s+you\s+|could\s+you\s+)*(?:add|put)\b/i;

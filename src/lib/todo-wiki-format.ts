@@ -1,5 +1,17 @@
 /** Pure parse/serialize and sorting for the wiki-backed todo checklist (no I/O). */
 
+/** Line item inside a list todo (shopping / packing / similar). */
+export type FamilyTodoItem = {
+  id: string;
+  title: string;
+  done: boolean;
+  /** Optional product / reference link for this line item. */
+  url?: string;
+  completedAt?: string;
+};
+
+export type FamilyTodoKind = "task" | "list";
+
 export type FamilyTodo = {
   id: string;
   title: string;
@@ -17,6 +29,13 @@ export type FamilyTodo = {
   /** Optional product / reference link (Amazon search, store page, …). */
   url?: string;
   sourceMessageId?: string;
+  /**
+   * `list` = named container with nested line items (shopping, packing, trip prep).
+   * Omit or `task` = ordinary chore. Presence of `items` also implies list.
+   */
+  kind?: FamilyTodoKind;
+  /** Nested checklist lines when `kind` is `list`. */
+  items?: FamilyTodoItem[];
   done: boolean;
   completedAt?: string;
   createdAt: string;
@@ -25,11 +44,29 @@ export type FamilyTodo = {
 export type TodoDueStatus = "overdue" | "today" | "soon" | "upcoming" | "none";
 
 export const TODOS_WIKI_PATH = "todos/list.md";
+/** Default open shopping list title when shopping skill does not name a list. */
+export const DEFAULT_SHOPPING_LIST_TITLE = "Shopping";
 
 const META_RE = /<!--\s*fb:([^>]*)-->\s*$/;
 const ITEM_RE = /^(\s*)- \[([ xX])\]\s+(.+?)\s*$/;
 const MD_LINK_RE = /^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/i;
 const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+/** Nested GFM tasks use at least two spaces (or a tab) of indent. */
+const NESTED_INDENT_RE = /^(?:  |\t)/;
+
+export function isTodoList(todo: Pick<FamilyTodo, "kind" | "items">): boolean {
+  return todo.kind === "list" || (Array.isArray(todo.items) && todo.items.length > 0);
+}
+
+export function todoListProgress(todo: Pick<FamilyTodo, "items">): {
+  total: number;
+  done: number;
+  open: number;
+} {
+  const items = todo.items ?? [];
+  const done = items.filter((i) => i.done).length;
+  return { total: items.length, done, open: items.length - done };
+}
 
 export function isValidDateKey(value: string | undefined | null): value is string {
   if (!value) return false;
@@ -111,8 +148,10 @@ export function normalizeTodoDue(input: {
   return {};
 }
 
-function parseMeta(raw: string): Partial<FamilyTodo> {
-  const out: Partial<FamilyTodo> = {};
+type ParsedMeta = Partial<FamilyTodo> & Partial<Pick<FamilyTodoItem, "id" | "url" | "completedAt">>;
+
+function parseMeta(raw: string): ParsedMeta {
+  const out: ParsedMeta = {};
   for (const part of raw.split(";")) {
     const [k, ...rest] = part.split("=");
     const key = k?.trim();
@@ -128,16 +167,18 @@ function parseMeta(raw: string): Partial<FamilyTodo> {
     else if (key === "src") out.sourceMessageId = val;
     else if (key === "completed") out.completedAt = val;
     else if (key === "created") out.createdAt = val;
+    else if (key === "kind" && (val === "list" || val === "task")) out.kind = val;
   }
   return out;
 }
 
 function sanitizeMetaValue(v: string): string {
-  return v.replace(/[;>\r\n]/g, " ").replace(/\s+/g, " ").trim();
+  return v.replace(/[;>\r\n]+/g, " ").replace(/\s+/g, " ").trim();
 }
 
 function encodeMeta(t: FamilyTodo): string {
   const bits = [`id=${t.id}`, `created=${t.createdAt}`];
+  if (isTodoList(t)) bits.push("kind=list");
   const owner = normalizeTodoOwner(t.owner);
   if (owner) bits.push(`owner=${sanitizeMetaValue(owner)}`);
   const due = t.dueDate?.trim() || t.dueHint?.trim();
@@ -149,8 +190,19 @@ function encodeMeta(t: FamilyTodo): string {
   return `<!-- fb:${bits.join(";")} -->`;
 }
 
+function encodeItemMeta(item: FamilyTodoItem): string {
+  const bits = [`id=${item.id}`];
+  if (item.url) bits.push(`url=${item.url.replace(/[;>\r\n]/g, "")}`);
+  if (item.done && item.completedAt) {
+    bits.push(`completed=${item.completedAt.replace(/[;>\r\n]/g, "")}`);
+  }
+  return `<!-- fb:${bits.join(";")} -->`;
+}
+
 /** Prefer a markdown link in the visible title when a URL is set. */
-export function formatTodoTitleForChecklist(t: FamilyTodo): string {
+export function formatTodoTitleForChecklist(
+  t: Pick<FamilyTodo, "title" | "url"> | Pick<FamilyTodoItem, "title" | "url">,
+): string {
   const title = t.title.trim();
   if (!t.url?.trim()) return title;
   if (MD_LINK_RE.test(title)) return title;
@@ -212,14 +264,32 @@ function parseVisibleLine(raw: string): {
   return { title: rest, owner, dueDate, dueHint };
 }
 
+function buildTodoItem(
+  visible: { title: string; url?: string },
+  meta: ParsedMeta,
+  done: boolean,
+  legacyIndex: number,
+): FamilyTodoItem {
+  return {
+    id: meta.id || `legacy-item-${legacyIndex}-${visible.title.slice(0, 24)}`,
+    title: visible.title,
+    url: meta.url || visible.url,
+    done,
+    completedAt: done ? meta.completedAt : undefined,
+  };
+}
+
 export function parseTodoChecklist(body: string): FamilyTodo[] {
   const todos: FamilyTodo[] = [];
+  let nestedIndex = 0;
   for (const line of body.split("\n")) {
     const m = line.match(ITEM_RE);
     if (!m) continue;
+    const indent = m[1] ?? "";
+    const nested = NESTED_INDENT_RE.test(indent);
     const done = m[2].toLowerCase() === "x";
     let rest = m[3].trim();
-    let meta: Partial<FamilyTodo> = {};
+    let meta: ParsedMeta = {};
     const mm = rest.match(META_RE);
     if (mm) {
       meta = parseMeta(mm[1]);
@@ -228,8 +298,21 @@ export function parseTodoChecklist(body: string): FamilyTodo[] {
     if (!rest) continue;
     const visible = parseVisibleLine(rest);
     if (!visible.title) continue;
+
+    if (nested) {
+      const parent = todos[todos.length - 1];
+      if (!parent) continue;
+      parent.kind = "list";
+      if (!parent.items) parent.items = [];
+      parent.items.push(buildTodoItem(visible, meta, done, nestedIndex++));
+      continue;
+    }
+
+    nestedIndex = 0;
     const dueDate = visible.dueDate || meta.dueDate;
     const dueHint = dueDate ? undefined : visible.dueHint || meta.dueHint;
+    const kind: FamilyTodoKind | undefined =
+      meta.kind === "list" ? "list" : meta.kind === "task" ? "task" : undefined;
     todos.push({
       id: meta.id || `legacy-${todos.length}-${visible.title.slice(0, 24)}`,
       title: visible.title,
@@ -239,6 +322,8 @@ export function parseTodoChecklist(body: string): FamilyTodo[] {
       notes: meta.notes,
       url: meta.url || visible.url,
       sourceMessageId: meta.sourceMessageId,
+      kind,
+      items: kind === "list" ? [] : undefined,
       done,
       completedAt: done ? meta.completedAt : undefined,
       createdAt: meta.createdAt || new Date(0).toISOString(),
@@ -247,11 +332,31 @@ export function parseTodoChecklist(body: string): FamilyTodo[] {
   return todos;
 }
 
+function composeTodoLines(todos: FamilyTodo[], checked: boolean): string[] {
+  const lines: string[] = [];
+  const mark = checked ? "x" : " ";
+  for (const t of todos) {
+    lines.push(`- [${mark}] ${formatTodoVisibleForChecklist(t)} ${encodeMeta(t)}`);
+    if (isTodoList(t)) {
+      for (const item of t.items ?? []) {
+        const itemMark = item.done ? "x" : " ";
+        lines.push(
+          `  - [${itemMark}] ${formatTodoTitleForChecklist(item)} ${encodeItemMeta(item)}`,
+        );
+      }
+    }
+  }
+  return lines;
+}
+
 /** Open first (soonest dueDate → dueHint → newest created), then Done (most recent first). */
 export function sortTodos(todos: readonly FamilyTodo[]): FamilyTodo[] {
   return [...todos].sort((a, b) => {
     if (a.done !== b.done) return a.done ? 1 : -1;
     if (!a.done) {
+      // Open lists without a due date float near the top (after due-dated chores).
+      const aList = isTodoList(a) ? 1 : 0;
+      const bList = isTodoList(b) ? 1 : 0;
       const aDate = a.dueDate || "";
       const bDate = b.dueDate || "";
       if (aDate && bDate) {
@@ -259,6 +364,8 @@ export function sortTodos(todos: readonly FamilyTodo[]): FamilyTodo[] {
         if (cmp !== 0) return cmp;
       } else if (aDate !== bDate) {
         return aDate ? -1 : 1;
+      } else if (aList !== bList) {
+        return bList - aList;
       }
       const aHint = a.dueHint ? 1 : 0;
       const bHint = b.dueHint ? 1 : 0;
@@ -316,32 +423,26 @@ export function composeTodoChecklistPage(todos: FamilyTodo[], updated: string): 
   const lines: string[] = [
     "---",
     "title: Todos",
-    "summary: Family tasks with owner and due date",
+    "summary: Family tasks and checklist lists with owner and due date",
     "tags: [todos]",
     `updated: ${updated}`,
     "---",
     "",
     "# Todos",
     "",
-    "Family tasks. Added only when asked, with owner and due date.",
+    "Family tasks and named lists (shopping, packing, trip prep). Added only when asked.",
     "",
     "## Open",
     "",
   ];
   if (!open.length) lines.push("_Nothing open._", "");
   else {
-    for (const t of open) {
-      lines.push(`- [ ] ${formatTodoVisibleForChecklist(t)} ${encodeMeta(t)}`);
-    }
-    lines.push("");
+    lines.push(...composeTodoLines(open, false), "");
   }
   lines.push("## Done", "");
   if (!done.length) lines.push("_Nothing finished yet._", "");
   else {
-    for (const t of done) {
-      lines.push(`- [x] ${formatTodoVisibleForChecklist(t)} ${encodeMeta(t)}`);
-    }
-    lines.push("");
+    lines.push(...composeTodoLines(done, true), "");
   }
   return lines.join("\n");
 }

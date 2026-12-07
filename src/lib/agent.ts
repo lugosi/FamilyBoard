@@ -39,7 +39,7 @@ const CAT_DIET_SKILL = `skills/cat-diet.md — Cat diet & hydration (Petlibro + 
  * Shopping / Black Friday lists + Santa Monica local retail.
  * Wiki may override via skills/shopping-lists.md (auto-seeded when wiki is configured).
  */
-const SHOPPING_LISTS_SKILL = `skills/shopping-lists.md — Shopping lists (Black Friday, wishlists, gifts) + local retail near Santa Monica CA: Only add an item when the family explicitly asks to add it to a shopping / Black Friday / wishlist / gift list (never proactively from casual browsing). When they ask and no product URL was given, add the item first (add_todo with shopping=true, plus optional owner and dueDate, or edit_wiki_section / create_wiki_page on the named list), then offer an Amazon product search link from the tool's suggestedAmazonSearchUrl (or https://www.amazon.com/s?k=<urlencoded name>). Prefer the returned quickActions chips; if they accept, call update_todo with that url (or rewrite the wiki checklist line as [Item](url)). Prefer a specific product URL the family pastes over a search URL. Never invent ASINs, prices, or stock. When asked if something is available locally / in-store near Santa Monica (or West LA), call search_web for "<item> in stock near Santa Monica CA" (or a named store: Target, Best Buy, Apple, Costco, Whole Foods, REI, …); then fetch_url concrete store/product pages from those results. Report store + neighborhood/distance when known; say when stock is unconfirmed. Offer Amazon and local options together when helpful. If wiki page skills/shopping-lists.md exists, read_wiki_page it and prefer those steps.`;
+const SHOPPING_LISTS_SKILL = `skills/shopping-lists.md — Named checklist lists (shopping, packing, trip prep) + local retail near Santa Monica CA: Family todos support kind=list with nested line items — never one top-level todo per grocery or packing item. Only add when explicitly asked. For shopping / Black Friday / wishlist / gift: add_todo with shopping=true (defaults list to "Shopping") or list="<name>"; pass items[] for bulk. For trip packing / backpacking prep: add_todo with list="Tahoe packing" (or kind=list + title as the list name + items[]). When shopping and no product URL, offer Amazon via suggestedAmazonSearchUrl / quickActions; if they accept, update_todo with that url and itemId. Prefer a pasted product URL over a search URL. Never invent ASINs, prices, or stock. Local retail near Santa Monica / West LA: search_web + fetch_url; report confirmed vs unclear. If wiki page skills/shopping-lists.md exists, read_wiki_page it and prefer those steps.`;
 import { AGENT_GROUNDING_RULES } from "./agent-grounding";
 import { TODO_POLICY_RULES, unrequestedTodoMutationError } from "./agent-todo-guard";
 import {
@@ -60,8 +60,21 @@ import {
 import { fetchPublicUrl } from "./fetch-url";
 import { getDefaultTimeZone, readGoogleTokens } from "./google";
 import { scanInboxToTodos } from "./gmail";
-import { addTodo, listTodos, removeTodo, setTodoDone, updateTodo } from "./todos";
-import { isValidDateKey, todoHasOwner } from "./todo-wiki-format";
+import {
+  addItemsToList,
+  addTodo,
+  listTodos,
+  removeTodo,
+  setTodoDone,
+  updateTodo,
+  updateTodoItem,
+} from "./todos";
+import {
+  DEFAULT_SHOPPING_LIST_TITLE,
+  isTodoList,
+  isValidDateKey,
+  todoHasOwner,
+} from "./todo-wiki-format";
 import { buildDeviceTools, deviceToolsAvailable } from "./agent-device-tools";
 import { buildObsTools } from "./agent-obs-tools";
 import { markApprovalResolvedInSessions } from "./agent-chat-sessions";
@@ -637,12 +650,30 @@ function todoLabelDetails(todo: { owner?: string; dueDate?: string; dueHint?: st
   return parts.length ? ` (${parts.join(" · ")})` : "";
 }
 
+function parseTodoItemArgs(raw: unknown): Array<{ title: string; url?: string }> {
+  if (!Array.isArray(raw)) return [];
+  const out: Array<{ title: string; url?: string }> = [];
+  for (const entry of raw) {
+    if (typeof entry === "string" && entry.trim()) {
+      out.push({ title: entry.trim() });
+      continue;
+    }
+    if (entry && typeof entry === "object") {
+      const title = str((entry as { title?: unknown }).title)?.trim() || "";
+      if (!title) continue;
+      const url = str((entry as { url?: unknown }).url)?.trim() || undefined;
+      out.push(url ? { title, url } : { title });
+    }
+  }
+  return out;
+}
+
 const todoTools: Tool[] = [
   {
     declaration: {
       name: "list_todos",
       description:
-        "List family todos (wiki todos/list.md when the wiki is linked), including owner(s) and dueDate. A todo may list multiple assignees as a comma-separated owner string.",
+        "List family todos (wiki todos/list.md when the wiki is linked), including owner(s), dueDate, and checklist lists (kind=list with nested items). A todo may list multiple assignees as a comma-separated owner string.",
       parameters: {
         type: "object",
         properties: {
@@ -662,7 +693,7 @@ const todoTools: Tool[] = [
         .filter((t) => (bool(args.includeDone) ? true : !t.done))
         .filter((t) => (!ownerFilter ? true : todoHasOwner(t, ownerFilter)))
         .slice(0, 50)
-        .map(({ id, title, owner, dueDate, dueHint, notes, url, done, completedAt }) => ({
+        .map(({ id, title, owner, dueDate, dueHint, notes, url, kind, items, done, completedAt }) => ({
           id,
           title,
           owner,
@@ -670,6 +701,13 @@ const todoTools: Tool[] = [
           dueHint,
           notes,
           url,
+          kind: isTodoList({ kind, items }) ? "list" : "task",
+          items: (items ?? []).map((i) => ({
+            id: i.id,
+            title: i.title,
+            url: i.url,
+            done: i.done,
+          })),
           done,
           completedAt,
         }));
@@ -680,11 +718,15 @@ const todoTools: Tool[] = [
     declaration: {
       name: "add_todo",
       description:
-        "Add a todo to the family list (saved on wiki todos/list.md when linked). ONLY call when the user explicitly asks to add an item to the todo, task, or shopping list (or confirms after you offer). Never add todos from casual conversation. Resolve relative dates ('tomorrow', 'Friday') into dueDate (YYYY-MM-DD) and set owner when stated. For shopping / Black Friday / wishlist items, pass shopping=true and url when given; if shopping and no url, returns a suggested Amazon search URL and quick-action chips.",
+        "Add a family todo or a line item on a named checklist list (shopping, packing, trip prep). ONLY when the user explicitly asks. Never one top-level todo per grocery/packing item — use list= or shopping=true (defaults to list \"Shopping\"), or kind=list with items[]. Resolve relative dates into dueDate YYYY-MM-DD. For shopping without url, returns Amazon search offer chips for the new item(s).",
       parameters: {
         type: "object",
         properties: {
-          title: { type: "string" },
+          title: {
+            type: "string",
+            description:
+              "Chore title; or line-item title when adding to a list; or the list name when kind=list with items[].",
+          },
           owner: {
             type: "string",
             description:
@@ -703,10 +745,31 @@ const todoTools: Tool[] = [
             type: "string",
             description: "Optional product/reference https URL (Amazon product or search, store page, …)",
           },
+          kind: {
+            type: "string",
+            description: "Pass \"list\" to create a named checklist list (title = list name).",
+          },
+          list: {
+            type: "string",
+            description:
+              "Target open checklist list name (e.g. \"Shopping\", \"Tahoe packing\"). Creates the list if missing. Prefer this over a flat todo for shopping/packing items.",
+          },
+          items: {
+            type: "array",
+            description:
+              "Bulk line items (strings or {title,url}) for a list. With kind=list, title is the list name. With list=/shopping, these append alongside title when title is also an item.",
+            items: {
+              type: "object",
+              properties: {
+                title: { type: "string" },
+                url: { type: "string" },
+              },
+            },
+          },
           shopping: {
             type: "boolean",
             description:
-              "True when this is a shopping / Black Friday / wishlist / gift item — enables Amazon link offer when url is missing",
+              "True for shopping / Black Friday / wishlist / gift — appends to list \"Shopping\" (or list=) as line items and enables Amazon link offer when url is missing",
           },
         },
         required: ["title"],
@@ -726,6 +789,99 @@ const todoTools: Tool[] = [
         throw new Error("url must be an http(s) link");
       }
       const shopping = bool(args.shopping) === true;
+      const kindList = str(args.kind)?.toLowerCase() === "list";
+      const listName = str(args.list)?.trim();
+      const bulkItems = parseTodoItemArgs(args.items);
+
+      // Named checklist path: shopping, packing, trip prep, or explicit list=.
+      if (shopping || listName || (kindList && bulkItems.length > 0)) {
+        const targetList =
+          listName || (kindList ? title.trim() : "") || DEFAULT_SHOPPING_LIST_TITLE;
+        const lineItems =
+          kindList && bulkItems.length > 0
+            ? bulkItems
+            : [
+                ...bulkItems,
+                ...(kindList ? [] : title.trim() ? [{ title: title.trim(), url }] : []),
+              ];
+        if (!lineItems.length) {
+          const empty = await addTodo({
+            title: targetList,
+            owner,
+            dueDate: rawDueDate,
+            dueHint: str(args.dueHint),
+            notes,
+            kind: "list",
+            items: [],
+          });
+          return {
+            response: { todo: empty, shopping, list: empty, items: [], createdList: true },
+            label: `Created list “${empty.title}”${todoLabelDetails(empty)}`,
+          };
+        }
+        const result = await addItemsToList({
+          listTitle: targetList,
+          items: lineItems,
+          owner,
+          dueDate: rawDueDate,
+          dueHint: str(args.dueHint),
+          notes,
+        });
+        const details = todoLabelDetails(result.list);
+        const response: Record<string, unknown> = {
+          todo: result.list,
+          list: result.list,
+          items: result.items,
+          createdList: result.createdList,
+          shopping,
+        };
+        const needAmazon = shopping ? result.items.filter((i) => !i.url) : [];
+        if (needAmazon.length === 1) {
+          const item = needAmazon[0];
+          const suggestedAmazonSearchUrl = amazonProductSearchUrl(item.title);
+          response.suggestedAmazonSearchUrl = suggestedAmazonSearchUrl;
+          response.offerAmazonLink = true;
+          response.itemId = item.id;
+          return {
+            response,
+            label: `Added “${item.title}” to list “${result.list.title}”${details} (offer Amazon link)`,
+            quickActions: [
+              {
+                id: `amazon-link-${item.id}`,
+                label: "Add Amazon link",
+                prompt: `Attach this Amazon search link to list item “${item.title}” (list id ${result.list.id}, itemId ${item.id}): ${suggestedAmazonSearchUrl}`,
+              },
+              {
+                id: `skip-amazon-${item.id}`,
+                label: "Skip Amazon link",
+                prompt: `Keep “${item.title}” on “${result.list.title}” without an Amazon link.`,
+              },
+            ],
+          };
+        }
+        const labelItems = result.items.map((i) => i.title).join(", ");
+        return {
+          response,
+          label: `${result.createdList ? "Created" : "Updated"} list “${result.list.title}”${details}: ${labelItems}`,
+        };
+      }
+
+      if (kindList) {
+        const todo = await addTodo({
+          title,
+          owner,
+          dueDate: rawDueDate,
+          dueHint: str(args.dueHint),
+          notes,
+          kind: "list",
+          items: bulkItems,
+        });
+        return {
+          response: { todo, shopping: false },
+          label: `Created list “${todo.title}”${todoLabelDetails(todo)}`,
+        };
+      }
+
       const todo = await addTodo({
         title,
         owner,
@@ -735,40 +891,22 @@ const todoTools: Tool[] = [
         url,
       });
       const details = todoLabelDetails(todo);
-      const response: Record<string, unknown> = { todo, shopping };
-      if (shopping && !todo.url) {
-        const suggestedAmazonSearchUrl = amazonProductSearchUrl(todo.title);
-        response.suggestedAmazonSearchUrl = suggestedAmazonSearchUrl;
-        response.offerAmazonLink = true;
-        return {
-          response,
-          label: `Added todo “${todo.title}”${details} (offer Amazon link)`,
-          quickActions: [
-            {
-              id: `amazon-link-${todo.id}`,
-              label: "Add Amazon link",
-              prompt: `Attach this Amazon search link to the todo “${todo.title}” (id ${todo.id}): ${suggestedAmazonSearchUrl}`,
-            },
-            {
-              id: `skip-amazon-${todo.id}`,
-              label: "Skip Amazon link",
-              prompt: `Keep “${todo.title}” on the list without an Amazon link.`,
-            },
-          ],
-        };
-      }
-      return { response, label: `Added todo “${todo.title}”${details}` };
+      return { response: { todo, shopping: false }, label: `Added todo “${todo.title}”${details}` };
     },
   },
   {
     declaration: {
       name: "update_todo",
       description:
-        "Update a todo's title, owner, dueDate (YYYY-MM-DD), dueHint, notes, url, or done state. Pass empty string to clear owner, dueDate, notes, or url. Get the id from list_todos or add_todo.",
+        "Update a todo or a line item on a checklist list. Pass itemId to change a nested item's title/url/done. Pass empty string to clear owner, dueDate, notes, or url. Get ids from list_todos or add_todo.",
       parameters: {
         type: "object",
         properties: {
-          id: { type: "string" },
+          id: { type: "string", description: "Todo or list id" },
+          itemId: {
+            type: "string",
+            description: "When set, update this line item inside the list (id)",
+          },
           title: { type: "string" },
           owner: {
             type: "string",
@@ -786,6 +924,28 @@ const todoTools: Tool[] = [
     },
     async run(args) {
       const id = str(args.id) ?? "";
+      const itemId = str(args.itemId)?.trim();
+      if (itemId) {
+        const itemPatch: {
+          title?: string;
+          url?: string | null;
+          done?: boolean;
+        } = {};
+        if (args.title !== undefined) itemPatch.title = str(args.title) ?? "";
+        if (args.url !== undefined) {
+          const raw = typeof args.url === "string" ? args.url.trim() : "";
+          if (!raw) itemPatch.url = null;
+          else if (!looksLikeHttpUrl(raw)) throw new Error("url must be an http(s) link");
+          else itemPatch.url = raw;
+        }
+        if (args.done !== undefined) itemPatch.done = bool(args.done) === true;
+        const result = await updateTodoItem(id, itemId, itemPatch);
+        if (!result) throw new Error("todo item not found");
+        return {
+          response: { todo: result.list, item: result.item },
+          label: `Updated item “${result.item.title}” on “${result.list.title}”`,
+        };
+      }
       const patch: {
         title?: string;
         owner?: string | null;
