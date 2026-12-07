@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   expireStaleApprovalsInTurns,
-  formatPendingBannerLine,
   formatPendingSummary,
   friendlyWikiPageName,
   isPendingApprovalExpired,
@@ -100,26 +99,6 @@ test("wiki section labels are human add/update copy, not Replace jargon", () => 
   );
   assert.match(longReplace, /Update .*Ideas/);
   assert.doesNotMatch(longReplace, /Replace|Append to/);
-});
-
-test("formatPendingBannerLine prefers item labels over Wiki/Calendar headers", () => {
-  const line = formatPendingBannerLine(
-    [{ tool: "edit_wiki_section", label: "Add “vinyl turntable” to “Rose's Wishlist”" }],
-    { summary: "Wiki\n• Add “vinyl turntable” to “Rose's Wishlist”" },
-  );
-  assert.equal(line, "Add “vinyl turntable” to “Rose's Wishlist”");
-  assert.doesNotMatch(line, /^Wiki$/);
-
-  const multi = formatPendingBannerLine([
-    { tool: "create_event", label: "Add “Dentist”" },
-    { tool: "edit_wiki_section", label: "Add “gift” to “Ideas”" },
-  ]);
-  assert.equal(multi, "Add “Dentist” (+1 more)");
-
-  const fromSummary = formatPendingBannerLine([], {
-    summary: "Wiki\n• Add “vinyl turntable” to “Rose's Wishlist”",
-  });
-  assert.equal(fromSummary, "Add “vinyl turntable” to “Rose's Wishlist”");
 });
 
 test("formatPendingSummary can compact long bullet lists for Slack", () => {

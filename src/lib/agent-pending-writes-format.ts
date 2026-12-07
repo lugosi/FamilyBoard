@@ -56,7 +56,7 @@ export function expireStaleApprovalsInTurns<T extends ApprovalTurnLike>(
 
 /**
  * Stamp approvalResolved on model turns that reference `pendingId`.
- * Used after Approve/Deny so reload does not resurrect the sticky banner.
+ * Used after Approve/Deny so reload does not resurrect an open review card.
  */
 export function markApprovalResolvedInTurns<T extends ApprovalTurnLike>(
   turns: T[],
@@ -118,33 +118,6 @@ export function formatPendingSummary(
     lines.push(`…and ${omitted} more (Approve applies all ${items.length})`);
   }
   return lines.join("\n");
-}
-
-/**
- * One-line reinforce copy for the sticky banner / Slack lead.
- * Prefer the first human item label over group headers like "Wiki".
- */
-export function formatPendingBannerLine(
-  items: { tool: string; label: string }[],
-  opts?: { summary?: string },
-): string {
-  const labels = items.map((i) => i.label.trim()).filter(Boolean);
-  if (labels.length === 1) return labels[0]!;
-  if (labels.length > 1) {
-    const first = labels[0]!;
-    const more = labels.length - 1;
-    return `${first} (+${more} more)`;
-  }
-  const summary = opts?.summary?.trim() ?? "";
-  if (!summary) return "Pending write";
-  // Skip group headers ("Wiki", "Calendar") — find the first bullet.
-  for (const line of summary.split("\n")) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    if (/^(Calendar|Wiki)$/i.test(trimmed)) continue;
-    return trimmed.replace(/^•\s*/, "");
-  }
-  return summary.split("\n")[0]!.trim();
 }
 
 /** Short preview labels for common write tools (used when staging, before execute). */

@@ -25,7 +25,6 @@ import type {
 } from "@/lib/agent-chat-sessions";
 import {
   expireStaleApprovalsInTurns,
-  formatPendingBannerLine,
   isPendingApprovalExpired,
 } from "@/lib/agent-pending-writes-format";
 import {
@@ -37,10 +36,8 @@ import {
 import { truncateLines } from "@/lib/tabular";
 import {
   fbBtnApprove,
-  fbBtnApproveLg,
   fbBtnChip,
   fbBtnDeny,
-  fbBtnDenyLg,
   fbBtnSecondarySm,
 } from "@/lib/ui-buttons";
 import { setUxActor, trackUx } from "@/lib/ux-client";
@@ -448,21 +445,17 @@ function ApprovalButtons({
   busy,
   onApprove,
   onDeny,
-  size = "md",
 }: {
   pendingId: string;
   busy: string | null;
   onApprove: () => void;
   onDeny: () => void;
-  size?: "md" | "lg";
 }) {
-  const approveClass = size === "lg" ? fbBtnApproveLg : fbBtnApprove;
-  const denyClass = size === "lg" ? fbBtnDenyLg : fbBtnDeny;
   return (
     <div className="flex flex-wrap gap-2">
       <button
         type="button"
-        className={approveClass}
+        className={fbBtnApprove}
         disabled={Boolean(busy)}
         onClick={onApprove}
         aria-label="Approve write"
@@ -471,7 +464,7 @@ function ApprovalButtons({
       </button>
       <button
         type="button"
-        className={denyClass}
+        className={fbBtnDeny}
         disabled={Boolean(busy)}
         onClick={onDeny}
         aria-label="Deny write"
@@ -670,36 +663,10 @@ export const WikiLlm = memo(function WikiLlm({
   }
 
   const unresolvedPendingId = unresolvedApproval?.pending.id ?? null;
-  /** Sticky banner only when the in-chat review card is off-screen (card stays primary). */
-  const [approvalCardInView, setApprovalCardInView] = useState(true);
-  useEffect(() => {
-    if (!unresolvedPendingId) {
-      setApprovalCardInView(true);
-      return;
-    }
-    approvalCardRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  }, [unresolvedPendingId]);
   useEffect(() => {
     if (!unresolvedPendingId) return;
-    const el = approvalCardRef.current;
-    if (!el || typeof IntersectionObserver === "undefined") {
-      setApprovalCardInView(false);
-      return;
-    }
-    const io = new IntersectionObserver(
-      ([entry]) => setApprovalCardInView(Boolean(entry?.isIntersecting)),
-      { root: null, threshold: 0.35 },
-    );
-    io.observe(el);
-    return () => io.disconnect();
-  }, [unresolvedPendingId, unresolvedApproval?.index, chat.length]);
-  const showApprovalBanner =
-    Boolean(unresolvedApproval) && view === "chat" && !approvalCardInView;
-  const approvalBannerLine = unresolvedApproval
-    ? formatPendingBannerLine(unresolvedApproval.pending.items, {
-        summary: unresolvedApproval.pending.summary,
-      })
-    : "";
+    approvalCardRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [unresolvedPendingId]);
   const [wikiRefreshKey, setWikiRefreshKey] = useState(0);
 
   const selectView = useCallback((next: AiView) => {
@@ -3084,43 +3051,6 @@ export const WikiLlm = memo(function WikiLlm({
                     />
                   ))}
                 </ul>
-              ) : null}
-
-              {showApprovalBanner && unresolvedApproval ? (
-                <div className="flex shrink-0 flex-col gap-2 border-t border-amber-700/40 bg-amber-950/35 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-                  <button
-                    type="button"
-                    className="min-w-0 truncate text-left text-sm text-amber-100/90 hover:text-amber-50 sm:text-base"
-                    onClick={() =>
-                      approvalCardRef.current?.scrollIntoView({
-                        behavior: "smooth",
-                        block: "nearest",
-                      })
-                    }
-                  >
-                    <span className="font-medium text-amber-50/80">Still needs Approve — </span>
-                    {approvalBannerLine}
-                  </button>
-                  <ApprovalButtons
-                    pendingId={unresolvedApproval.pending.id}
-                    busy={busy}
-                    size="lg"
-                    onApprove={() =>
-                      void resolveApproval(
-                        unresolvedApproval.index,
-                        "approve",
-                        unresolvedApproval.pending,
-                      )
-                    }
-                    onDeny={() =>
-                      void resolveApproval(
-                        unresolvedApproval.index,
-                        "reject",
-                        unresolvedApproval.pending,
-                      )
-                    }
-                  />
-                </div>
               ) : null}
 
               <input

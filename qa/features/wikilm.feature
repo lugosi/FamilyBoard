@@ -84,8 +84,7 @@ Feature: WikiLLM AI tab
     Given auth status has wikilmGithubConfigured true and geminiConfigured true
     When I send "Add a vinyl turntable to Rose's wishlist"
     Then the Review before writing card lists a human label like Add “vinyl turntable” to “Rose's Wishlist” (not Replace-section jargon)
-    And Approve / Deny are on that in-chat card first
-    And the sticky bottom banner only appears if that card is scrolled out of view, repeating the same one-liner
+    And Approve / Deny are only on that in-chat card (no sticky bottom approval banner)
 
   Scenario: Inbox drop-box and scan
     Given auth status has gmailReady true
