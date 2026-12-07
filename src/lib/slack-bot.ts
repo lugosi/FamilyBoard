@@ -81,6 +81,7 @@ const READ_ONLY_TOOLS = new Set([
   "fetch_url",
   "list_lights",
   "house_dashboard",
+  "board_observability_logs",
   "strava_athlete",
   "strava_recent_activities",
   "strava_training_summary",

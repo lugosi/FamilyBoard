@@ -63,6 +63,7 @@ import { scanInboxToTodos } from "./gmail";
 import { addTodo, listTodos, removeTodo, setTodoDone, updateTodo } from "./todos";
 import { isValidDateKey } from "./todo-wiki-format";
 import { buildDeviceTools, deviceToolsAvailable } from "./agent-device-tools";
+import { buildObsTools } from "./agent-obs-tools";
 import { markApprovalResolvedInSessions } from "./agent-chat-sessions";
 import {
   assertPendingRunnable,
@@ -1135,6 +1136,7 @@ async function collectAgentTools(): Promise<{
     ...petlibroTools,
     ...stravaTools,
     ...(wikiConfigured ? wikiTools : []),
+    ...buildObsTools(),
   ];
   return {
     tools,

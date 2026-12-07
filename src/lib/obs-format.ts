@@ -78,8 +78,11 @@ export function boardPollFlags(parts: ObsPart[]): {
 }
 
 /** One greppable JSON line (prefix + JSON). */
-export function formatObsLine(event: ObsEvent, slowMs: number = DEFAULT_OBS_SLOW_MS): string {
-  const ts = new Date().toISOString();
+export function formatObsLine(
+  event: ObsEvent,
+  slowMs: number = DEFAULT_OBS_SLOW_MS,
+  ts: string = new Date().toISOString(),
+): string {
   if (event.kind === "board.poll") {
     const flags = boardPollFlags(event.parts);
     return `${FB_OBS_PREFIX} ${JSON.stringify({
