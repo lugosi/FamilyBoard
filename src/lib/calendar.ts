@@ -3,6 +3,7 @@ import {
   getDefaultTimeZone,
   getOAuth2WithRefresh,
 } from "./google";
+import { invalidateCalendarEventsCache } from "./calendar-events-cache";
 import {
   buildEventRecurrence,
   type RecurrenceInput,
@@ -270,6 +271,7 @@ export async function createCalendarEvent(
         : {}),
     },
   });
+  invalidateCalendarEventsCache();
   return {
     id: created.data.id ?? "",
     calendarId,
@@ -303,6 +305,7 @@ export async function updateCalendarEvent(
     eventId: input.eventId.trim(),
     requestBody: patch,
   });
+  invalidateCalendarEventsCache();
   return {
     id: updated.data.id ?? input.eventId,
     calendarId,
@@ -320,5 +323,6 @@ export async function deleteCalendarEvent(
   const calendarId = await resolveCalendarId(redirectUri, input.calendarId);
   const calendar = await client(redirectUri);
   await calendar.events.delete({ calendarId, eventId: input.eventId.trim() });
+  invalidateCalendarEventsCache();
   return { id: input.eventId, calendarId };
 }

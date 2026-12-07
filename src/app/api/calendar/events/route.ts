@@ -2,6 +2,12 @@ import { NextResponse } from "next/server";
 import { getGoogleRedirectUri } from "@/lib/app-url";
 import { buildEventRecurrence, type RecurrenceInput } from "@/lib/calendar-recurrence";
 import {
+  calendarEventsCacheKey,
+  getCachedCalendarEvents,
+  invalidateCalendarEventsCache,
+  setCachedCalendarEvents,
+} from "@/lib/calendar-events-cache";
+import {
   getCalendarClient,
   getDefaultCalendarId,
   getDefaultTimeZone,
@@ -10,6 +16,10 @@ import {
 import { withRouteObs } from "@/lib/obs";
 
 const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Trim Google payload — board only needs schedule + detail fields. */
+const EVENT_LIST_FIELDS =
+  "items(id,status,summary,description,location,start,end,hangoutLink,conferenceData,htmlLink,recurringEventId,colorId),nextPageToken";
 
 export async function GET(request: Request) {
   return withRouteObs("calendar.events", async () => {
@@ -22,6 +32,12 @@ export async function GET(request: Request) {
         { error: "Missing from or to (ISO timestamps)" },
         { status: 400 },
       );
+    }
+
+    const cacheKey = calendarEventsCacheKey(calendarId, from, to);
+    const cached = getCachedCalendarEvents(cacheKey);
+    if (cached) {
+      return NextResponse.json(cached);
     }
 
     try {
@@ -39,6 +55,7 @@ export async function GET(request: Request) {
               singleEvents: true,
               orderBy: "startTime",
               maxResults: 250,
+              fields: EVENT_LIST_FIELDS,
             });
             return (evRes.data.items ?? []).map((ev) => ({
               ...ev,
@@ -55,7 +72,9 @@ export async function GET(request: Request) {
               new Date(a.start?.dateTime ?? a.start?.date ?? 0).getTime() -
               new Date(b.start?.dateTime ?? b.start?.date ?? 0).getTime(),
           );
-        return NextResponse.json({ events });
+        const payload = { events };
+        setCachedCalendarEvents(cacheKey, payload);
+        return NextResponse.json(payload);
       }
 
       const res = await calendar.events.list({
@@ -65,6 +84,7 @@ export async function GET(request: Request) {
         singleEvents: true,
         orderBy: "startTime",
         maxResults: 500,
+        fields: EVENT_LIST_FIELDS,
       });
       const events = (res.data.items ?? []).map((ev) => ({
         ...ev,
@@ -72,7 +92,9 @@ export async function GET(request: Request) {
         sourceCalendarSummary: calendarId,
         sourceCalendarColor: null,
       }));
-      return NextResponse.json({ events });
+      const payload = { events };
+      setCachedCalendarEvents(cacheKey, payload);
+      return NextResponse.json(payload);
     } catch (e) {
       const message = e instanceof Error ? e.message : "calendar_error";
       const status = message.includes("not linked") ? 401 : 500;
@@ -181,6 +203,7 @@ export async function POST(request: Request) {
       calendarId,
       requestBody,
     });
+    invalidateCalendarEventsCache();
     return NextResponse.json({
       event: created.data,
       recurrence: recurrenceDescription,

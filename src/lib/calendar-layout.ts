@@ -78,6 +78,30 @@ export function enumerateWeekStarts(rangeFrom: Date, rangeTo: Date): Date[] {
 
 export type CalendarRangeKeys = { fromKey: string; toInclusiveKey: string };
 
+/** True when `dateKey` (YYYY-MM-DD) falls inside the inclusive range keys. */
+export function rangeCoversDateKey(
+  keys: CalendarRangeKeys,
+  dateKey: string,
+): boolean {
+  return dateKey >= keys.fromKey && dateKey <= keys.toInclusiveKey;
+}
+
+/**
+ * Events that overlap a local calendar day (display timezone when given).
+ * Used to derive the Today strip from the already-fetched range without a
+ * second Google Calendar round-trip.
+ */
+export function eventsOverlappingLocalDay<T extends GEvent>(
+  events: T[],
+  day: Date,
+  timeZone?: string,
+): T[] {
+  return events.filter(
+    (ev) =>
+      ev.status !== "cancelled" && eventOverlapsLocalDay(ev, day, timeZone),
+  );
+}
+
 /** Default span for “this week” home view: N full weeks starting Monday of the current week. */
 export const DEFAULT_HOME_CALENDAR_WEEKS = 3;
 

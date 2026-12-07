@@ -36,10 +36,12 @@ import {
   eventBarClass,
   eventInclusiveDateKeys,
   eventOverlapsLocalDay,
+  eventsOverlappingLocalDay,
   getEventBounds,
   isDefaultWeeksRange,
   todaySnapshotTimedBounds,
   parseLocalDateKey,
+  rangeCoversDateKey,
   rangeKeysToIso,
   shiftCalendarRangeByMonth,
   startOfDay,
@@ -85,7 +87,10 @@ import {
   type BoardWidgetLayout,
 } from "@/lib/board-widget-layout";
 import { reportBoardObs, timedFetch } from "@/lib/obs-client";
-import type { ObsPart } from "@/lib/obs-format";
+import {
+  classifyObsOutcome,
+  type ObsPart,
+} from "@/lib/obs-format";
 import { setUxActor, trackUx } from "@/lib/ux-client";
 import { sanitizeUxActionKey } from "@/lib/ux-format";
 
@@ -1466,86 +1471,11 @@ export const Board = memo(function Board({
 
       const enabled = widgetEnabledRef.current;
 
-      if (s.googleLinked) {
-        let activeCalendarId = selectedCalendarId;
-        const { res: listRes, part: calListPart } = await timedFetch(
-          "calendar.calendars",
-          "/api/calendar/calendars",
-          { signal },
-        );
-        parts.push(calListPart);
-        if (signal?.aborted) return;
-        if (listRes.ok) {
-          const listData = (await listRes.json()) as { calendars: CalendarOption[] };
-          const options = listData.calendars ?? [];
-          setCalendars(options);
-          const stillExists =
-            selectedCalendarId === "__all__" ||
-            options.some((c) => c.id === selectedCalendarId);
-          if (!stillExists) {
-            const preferred = pickDefaultCalendarId(options);
-            activeCalendarId = preferred;
-            setSelectedCalendarId(preferred);
-          } else if (!userChoseCalendarExplicitly()) {
-            const berkeleyCal = options.find(
-              (c) => c.summary.trim().toLowerCase() === "berkeley",
-            );
-            if (berkeleyCal && selectedCalendarId !== berkeleyCal.id) {
-              const primaryCal = options.find((c) => c.primary);
-              const onGenericPrimary =
-                selectedCalendarId === "primary" ||
-                Boolean(primaryCal && selectedCalendarId === primaryCal.id);
-              if (onGenericPrimary) {
-                activeCalendarId = berkeleyCal.id;
-                setSelectedCalendarId(berkeleyCal.id);
-              }
-            }
-          }
-        }
-
-        const { res: cRes, part: eventsPart } = await timedFetch(
-          "calendar.events",
-          `/api/calendar/events?from=${encodeURIComponent(fetchIso.from)}&to=${encodeURIComponent(fetchIso.to)}&calendarId=${encodeURIComponent(activeCalendarId)}`,
-          { signal },
-        );
-        parts.push(eventsPart);
-        if (signal?.aborted) return;
-        if (cRes.status === 401) {
-          setEvents([]);
-        } else if (cRes.ok) {
-          const data = (await cRes.json()) as { events: CalendarEvent[] };
-          setEvents(data.events ?? []);
-        }
-        const todayFrom = new Date();
-        todayFrom.setHours(0, 0, 0, 0);
-        const todayTo = new Date(todayFrom);
-        todayTo.setDate(todayTo.getDate() + 1);
-        const { res: tRes, part: todayPart } = await timedFetch(
-          "calendar.events.today",
-          `/api/calendar/events?from=${encodeURIComponent(todayFrom.toISOString())}&to=${encodeURIComponent(todayTo.toISOString())}&calendarId=${encodeURIComponent(activeCalendarId)}`,
-          { signal },
-        );
-        parts.push(todayPart);
-        if (signal?.aborted) return;
-        if (tRes.status === 401) {
-          setTodayEvents([]);
-        } else if (tRes.ok) {
-          const data = (await tRes.json()) as { events: CalendarEvent[] };
-          setTodayEvents(data.events ?? []);
-        }
-      } else {
-        setCalendars([]);
-        setSelectedCalendarId("primary");
-        clearCalendarExplicitChoice();
-        setEvents([]);
-        setTodayEvents([]);
-      }
-
       // Skip cloud/LAN fetches for widgets the wall has turned off — unless the
       // dedicated Widgets page is expanded, which shows the full catalog.
       // Weather still feeds calendar day icons even when the Weather widget is
-      // hidden. Run wanted widgets in parallel — a slow Hue rediscovery or
-      // CatLink login must not block Spotify / Petlibro / Nest on the same poll.
+      // hidden. Run calendar + wanted widgets in parallel — Google Calendar must
+      // not serialize ahead of Hue / Spotify / Petlibro / Nest on the same poll.
       const runWidgetTask = (task: () => Promise<void>) =>
         task().catch(() => {
           /* one widget failure must not reject the whole poll */
@@ -1554,6 +1484,112 @@ export const Board = memo(function Board({
       const widgetTasks: Promise<void>[] = [];
       const wantWidget = (key: BoardWidgetKey) =>
         enabled[key] || widgetsExpandedRef.current;
+
+      if (s.googleLinked) {
+        widgetTasks.push(
+          runWidgetTask(async () => {
+            let activeCalendarId = selectedCalendarId;
+            const { res: listRes, part: calListPart } = await timedFetch(
+              "calendar.calendars",
+              "/api/calendar/calendars",
+              { signal },
+            );
+            parts.push(calListPart);
+            if (signal?.aborted) return;
+            if (listRes.ok) {
+              const listData = (await listRes.json()) as {
+                calendars: CalendarOption[];
+              };
+              const options = listData.calendars ?? [];
+              setCalendars(options);
+              const stillExists =
+                selectedCalendarId === "__all__" ||
+                options.some((c) => c.id === selectedCalendarId);
+              if (!stillExists) {
+                const preferred = pickDefaultCalendarId(options);
+                activeCalendarId = preferred;
+                setSelectedCalendarId(preferred);
+              } else if (!userChoseCalendarExplicitly()) {
+                const berkeleyCal = options.find(
+                  (c) => c.summary.trim().toLowerCase() === "berkeley",
+                );
+                if (berkeleyCal && selectedCalendarId !== berkeleyCal.id) {
+                  const primaryCal = options.find((c) => c.primary);
+                  const onGenericPrimary =
+                    selectedCalendarId === "primary" ||
+                    Boolean(primaryCal && selectedCalendarId === primaryCal.id);
+                  if (onGenericPrimary) {
+                    activeCalendarId = berkeleyCal.id;
+                    setSelectedCalendarId(berkeleyCal.id);
+                  }
+                }
+              }
+            }
+
+            const { res: cRes, part: eventsPart } = await timedFetch(
+              "calendar.events",
+              `/api/calendar/events?from=${encodeURIComponent(fetchIso.from)}&to=${encodeURIComponent(fetchIso.to)}&calendarId=${encodeURIComponent(activeCalendarId)}`,
+              { signal },
+            );
+            parts.push(eventsPart);
+            if (signal?.aborted) return;
+            let rangeEvents: CalendarEvent[] = [];
+            if (cRes.status === 401) {
+              setEvents([]);
+            } else if (cRes.ok) {
+              const data = (await cRes.json()) as { events: CalendarEvent[] };
+              rangeEvents = data.events ?? [];
+              setEvents(rangeEvents);
+            }
+
+            // Today strip: derive from the range fetch when today is already
+            // covered (home 3-week view). Avoids a second Google round-trip that
+            // was the exclusive slow part on wall polls (~5–6s).
+            const tz = displayTz.displayTimeZone;
+            const todayKey = dateKeyInTimeZone(new Date(), tz);
+            if (rangeCoversDateKey(rangeKeys, todayKey) && cRes.ok) {
+              const derived = eventsOverlappingLocalDay(
+                rangeEvents,
+                new Date(),
+                tz,
+              );
+              setTodayEvents(derived);
+              parts.push({
+                name: "calendar.events.today",
+                ms: 0,
+                status: 200,
+                outcome: classifyObsOutcome(200, 0),
+              });
+            } else if (cRes.status === 401) {
+              setTodayEvents([]);
+            } else {
+              const todayFrom = new Date();
+              todayFrom.setHours(0, 0, 0, 0);
+              const todayTo = new Date(todayFrom);
+              todayTo.setDate(todayTo.getDate() + 1);
+              const { res: tRes, part: todayPart } = await timedFetch(
+                "calendar.events.today",
+                `/api/calendar/events?from=${encodeURIComponent(todayFrom.toISOString())}&to=${encodeURIComponent(todayTo.toISOString())}&calendarId=${encodeURIComponent(activeCalendarId)}`,
+                { signal },
+              );
+              parts.push(todayPart);
+              if (signal?.aborted) return;
+              if (tRes.status === 401) {
+                setTodayEvents([]);
+              } else if (tRes.ok) {
+                const data = (await tRes.json()) as { events: CalendarEvent[] };
+                setTodayEvents(data.events ?? []);
+              }
+            }
+          }),
+        );
+      } else {
+        setCalendars([]);
+        setSelectedCalendarId("primary");
+        clearCalendarExplicitChoice();
+        setEvents([]);
+        setTodayEvents([]);
+      }
 
       if (s.hueReady && wantWidget("hue")) {
         widgetTasks.push(
@@ -1794,7 +1830,10 @@ export const Board = memo(function Board({
     [
       fetchIso.from,
       fetchIso.to,
+      rangeKeys.fromKey,
+      rangeKeys.toInclusiveKey,
       selectedCalendarId,
+      displayTz.displayTimeZone,
       fetchSpotifyDevices,
       markSpotifyUnlinked,
     ],
