@@ -487,8 +487,8 @@ export function WikiBrowser({
 
   if (!configured) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col gap-3">
-        <div className="rounded-xl border border-slate-800/80 bg-slate-900/60 px-4 py-3 text-base leading-relaxed text-slate-300">
+      <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
+        <div className="shrink-0 border-b border-slate-800/80 px-3 py-3 text-base leading-relaxed text-slate-300 sm:px-5">
           <span className="font-semibold text-slate-100">Wiki not linked yet.</span>{" "}
           The family wiki lives in a private GitHub repo — set{" "}
           <code className="rounded bg-slate-800 px-1.5 py-0.5 text-sm text-slate-200">WIKILM_GITHUB_TOKEN</code>{" "}
@@ -496,7 +496,7 @@ export function WikiBrowser({
           <code className="rounded bg-slate-800 px-1.5 py-0.5 text-sm text-slate-200">lugosi/family-wiki</code>)
           to browse and edit wiki pages. Local todos still work below.
         </div>
-        <section className="relative flex min-h-[20rem] min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-slate-800/90 bg-[radial-gradient(120%_80%_at_10%_-10%,rgba(56,189,248,0.08),transparent_45%),linear-gradient(180deg,rgba(15,23,42,0.95),rgba(2,6,23,0.88))] shadow-[inset_0_1px_0_rgba(148,163,184,0.06)]">
+        <section className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-slate-950">
           <TodoListView
             wikiConfigured={false}
             refreshKey={refreshKey}
@@ -515,13 +515,13 @@ export function WikiBrowser({
     if (page) void openPage(resolveWikiLink(page.path, href));
   };
 
-  // Todos is first-class — hide the wiki folder sidebar while the checklist is open
-  // so we do not stack path chrome / browse noise on top of Add/Refresh.
+  // Todos is first-class — hide the wiki folder sidebar and drop the inset page-card
+  // chrome so the checklist fills the same shell height as Calendar / AI Chat.
   return (
     <div
       className={
         showingInteractiveTodos
-          ? "flex h-full min-h-0 flex-1 flex-col gap-3"
+          ? "flex h-full min-h-0 flex-1 flex-col"
           : "grid h-full min-h-0 flex-1 grid-cols-1 gap-3 md:grid-cols-[20rem_minmax(0,1fr)] md:gap-4 lg:grid-cols-[22rem_minmax(0,1fr)]"
       }
     >
@@ -642,7 +642,11 @@ export function WikiBrowser({
       <section
         className={`${
           hasMobileDetail ? "flex" : "hidden md:flex"
-        } relative min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-800/90 bg-[radial-gradient(120%_80%_at_10%_-10%,rgba(56,189,248,0.08),transparent_45%),linear-gradient(180deg,rgba(15,23,42,0.95),rgba(2,6,23,0.88))] shadow-[inset_0_1px_0_rgba(148,163,184,0.06)]`}
+        } relative min-h-0 min-w-0 flex-col overflow-hidden ${
+          showingInteractiveTodos
+            ? "h-full min-h-0 flex-1 bg-slate-950"
+            : "rounded-2xl border border-slate-800/90 bg-[radial-gradient(120%_80%_at_10%_-10%,rgba(56,189,248,0.08),transparent_45%),linear-gradient(180deg,rgba(15,23,42,0.95),rgba(2,6,23,0.88))] shadow-[inset_0_1px_0_rgba(148,163,184,0.06)]"
+        }`}
       >
         {error ? (
           <div className="m-3 mb-0 flex items-center justify-between gap-2 rounded-xl border border-amber-800/60 bg-amber-950/40 px-3 py-2.5 text-base text-amber-100">
