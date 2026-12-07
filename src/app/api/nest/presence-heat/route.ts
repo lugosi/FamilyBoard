@@ -2,8 +2,41 @@ import { NextResponse } from "next/server";
 import {
   getPresenceHeatStatus,
   patchPresenceHeatConfig,
+  type PresenceHeatPatch,
 } from "@/lib/nest-presence-heat";
+import { OCCUPANCY_BUCKETS, type OccupancyBucket } from "@/lib/nest-presence-heat-format";
 import { NEST_API_VERSION } from "@/lib/nest-sdm";
+
+function optionalNumber(v: unknown): number | undefined {
+  if (v === undefined || v === null || v === "") return undefined;
+  const n = typeof v === "number" ? v : Number(v);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+function parseRulesPatch(
+  raw: unknown,
+): PresenceHeatPatch["rules"] | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const out: NonNullable<PresenceHeatPatch["rules"]> = {};
+  let any = false;
+  for (const bucket of OCCUPANCY_BUCKETS) {
+    const entry = (raw as Record<string, unknown>)[bucket];
+    if (entry === undefined) continue;
+    if (typeof entry === "number") {
+      out[bucket] = entry;
+      any = true;
+      continue;
+    }
+    if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+      const targetF = optionalNumber((entry as { targetF?: unknown }).targetF);
+      if (targetF !== undefined) {
+        out[bucket as OccupancyBucket] = { targetF };
+        any = true;
+      }
+    }
+  }
+  return any ? out : undefined;
+}
 
 export async function GET() {
   try {
@@ -31,12 +64,19 @@ export async function PATCH(request: Request) {
   try {
     const status = await patchPresenceHeatConfig({
       enabled: typeof body.enabled === "boolean" ? body.enabled : undefined,
-      quietPeriodMinutes:
-        body.quietPeriodMinutes !== undefined ? Number(body.quietPeriodMinutes) : undefined,
-      overridePauseMinutes:
-        body.overridePauseMinutes !== undefined
-          ? Number(body.overridePauseMinutes)
-          : undefined,
+      quietPeriodMinutes: optionalNumber(body.quietPeriodMinutes),
+      overridePauseMinutes: optionalNumber(body.overridePauseMinutes),
+      softMinF: optionalNumber(body.softMinF),
+      softMaxF: optionalNumber(body.softMaxF),
+      nightEnabled:
+        typeof body.nightEnabled === "boolean" ? body.nightEnabled : undefined,
+      nightStartHour: optionalNumber(body.nightStartHour),
+      nightStartMinute: optionalNumber(body.nightStartMinute),
+      nightEndHour: optionalNumber(body.nightEndHour),
+      nightEndMinute: optionalNumber(body.nightEndMinute),
+      nightHomeTargetF: optionalNumber(body.nightHomeTargetF),
+      nightEmptyTargetF: optionalNumber(body.nightEmptyTargetF),
+      rules: parseRulesPatch(body.rules),
       pause: body.pause === true,
       clearOverride: body.clearOverride === true,
     });

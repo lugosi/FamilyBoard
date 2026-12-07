@@ -1115,6 +1115,9 @@ function buildSystemPrompt(input: {
       bits.push(
         'Nest thermostats: nest_thermostat action=status to read, action=set to change mode (heat, cool, heat_cool, off) or target in °F (targetF for heat/cool, heatF+coolF for heat_cool). Pass device (e.g. "downstairs") when several thermostats exist. Report tool errors (Eco mode, offline, out of range) plainly; do not retry around them.',
       );
+      bits.push(
+        'Nest presence heat (Who’s Home → Nest heat rules): nest_presence_heat action=status to read current rules/desired target; action=set to change enabled, nightHomeTargetF / nightEmptyTargetF, daytime buckets (nobody_home, just_hugo, just_caroline, both_parents, at_least_one_kid), quietPeriodMinutes, or clearOverride. Soft band clamps temps. Prefer this when the family clips Indoor “presence-heat rules” into chat or asks e.g. "make night empty 58". Rule changes wait for the quiet period before Nest writes.',
+      );
     }
     lines.push(
       "You can control home devices linked on the FamilyBoard:",

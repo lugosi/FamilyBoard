@@ -34,6 +34,7 @@ import {
   type SchedulePresetId,
 } from "@/lib/cron";
 import { isCalendarEventAttachment } from "@/lib/calendar-chat-clip";
+import { isPresenceHeatRulesAttachment } from "@/lib/nest-presence-heat-format";
 import { truncateLines, type ChatAttachment } from "@/lib/tabular";
 import {
   fbBtnApprove,
@@ -267,6 +268,7 @@ const ATTACH_ACCEPT =
 function attachmentKindLabel(a: ChatAttachment): string {
   if (a.name.replace(/^\/+/, "").toLowerCase().startsWith("skills/")) return "Skill";
   if (isCalendarEventAttachment(a)) return "Event";
+  if (isPresenceHeatRulesAttachment(a)) return "Heat rules";
   if (a.kind === "sheet") return "Sheet";
   if (a.kind === "image") return "Photo";
   return "File";

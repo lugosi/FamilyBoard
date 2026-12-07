@@ -5,6 +5,7 @@ import {
   DEFAULT_NIGHT_EMPTY_TARGET_F,
   DEFAULT_NIGHT_HOME_TARGET_F,
   bucketLabel,
+  buildPresenceHeatStatus,
   clampSoftTargetF,
   defaultPresenceHeatConfig,
   defaultRoleForPersonPath,
@@ -344,4 +345,23 @@ test("store normalize defaults: off, soft 55–72, night 10:30–6:30 / 64+60", 
   assert.equal(stored.config.nightEndMinute, 30);
   assert.equal(stored.config.nightHomeTargetF, 64);
   assert.equal(stored.config.nightEmptyTargetF, 60);
+});
+
+test("buildPresenceHeatStatus includes soft-clamped daytime rules", () => {
+  const status = buildPresenceHeatStatus({
+    config: {
+      ...cfg(),
+      rules: {
+        ...cfg().rules,
+        just_hugo: { mode: "HEAT", targetF: 90 },
+      },
+    },
+    runtime: emptyPresenceHeatRuntime(),
+    people: [],
+    envKillSwitch: false,
+    now: new Date("2026-12-07T20:00:00.000Z"),
+  });
+  assert.equal(status.rules.just_hugo.targetF, 72);
+  assert.equal(status.rules.nobody_home.targetF, 62);
+  assert.equal(status.nightEmptyTargetF, 60);
 });

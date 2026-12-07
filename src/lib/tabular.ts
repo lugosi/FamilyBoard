@@ -123,10 +123,20 @@ export function attachmentsToPrompt(attachments: readonly ChatAttachment[]): str
   return attachments
     .filter((a) => a.kind !== "image")
     .map((a) => {
+      const path = a.name.replace(/^\/+/, "").toLowerCase();
       const calendar =
-        a.name.replace(/^\/+/, "").toLowerCase().startsWith("calendar/") ||
-        a.text.trimStart().startsWith("# Calendar event");
-      const label = a.kind === "sheet" ? "spreadsheet" : calendar ? "calendar event" : "file";
+        path.startsWith("calendar/") || a.text.trimStart().startsWith("# Calendar event");
+      const presenceHeat =
+        path.startsWith("nest/presence-heat") ||
+        a.text.trimStart().startsWith("# Nest presence-heat rules");
+      const label =
+        a.kind === "sheet"
+          ? "spreadsheet"
+          : calendar
+            ? "calendar event"
+            : presenceHeat
+              ? "presence-heat rules"
+              : "file";
       const fence = a.text.includes("```") ? "~~~~" : "```";
       const body = a.text.trim()
         ? a.text
