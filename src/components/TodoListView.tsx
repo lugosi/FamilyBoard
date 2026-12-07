@@ -189,19 +189,18 @@ function todoControl<T>(body: Record<string, unknown>): Promise<T> {
 }
 
 export function TodoListView({
-  wikiConfigured,
   refreshKey,
   ownerSuggestions = [],
   onTodosChanged,
-  onOpenRawMarkdown,
   onBackToWiki,
 }: {
+  /** Kept for call-site clarity (wiki vs local storage); chrome no longer branches on it. */
   wikiConfigured: boolean;
   refreshKey: number;
   /** @deprecated Prefer GET /api/todos `assignees` (people/members.md). Kept as fallback. */
   ownerSuggestions?: string[];
   onTodosChanged?: (counts: { open: number; overdue: number }) => void;
-  onOpenRawMarkdown?: () => void;
+  /** Optional escape hatch when Todos was opened from the wiki browser (no path breadcrumb). */
   onBackToWiki?: () => void;
 }) {
   const [todos, setTodos] = useState<FamilyTodo[] | null>(null);
@@ -603,8 +602,8 @@ export function TodoListView({
       <header className="sticky top-0 z-[1] border-b border-slate-800/80 bg-slate-950/75 px-3 py-1.5 backdrop-blur-md sm:px-4">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              {wikiConfigured && onBackToWiki ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {onBackToWiki ? (
                 <button
                   type="button"
                   className="inline-flex items-center gap-1 rounded-md border border-slate-700/80 bg-slate-900/80 px-2 py-0.5 text-xs font-medium text-slate-200 hover:bg-slate-800 md:hidden"
@@ -613,12 +612,10 @@ export function TodoListView({
                   ← Wiki
                 </button>
               ) : null}
-              <p className="truncate font-mono text-[11px] text-slate-500 sm:text-xs">
-                {wikiConfigured ? "todos/list.md" : "Local todo list"}
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <h2 className="text-lg font-semibold tracking-tight text-white sm:text-xl">Todos</h2>
+              {/* AppShell / AI tab already say “Todos” — keep the h2 for desktop AI pane a11y, hide the duplicate on phone. */}
+              <h2 className="hidden text-lg font-semibold tracking-tight text-white md:block sm:text-xl">
+                Todos
+              </h2>
               {todos ? (
                 <span className="rounded-full border border-slate-700/80 bg-slate-900/80 px-2 py-0.5 text-[11px] font-medium tabular-nums text-slate-300 sm:text-xs">
                   {openTodos.length} open
@@ -652,17 +649,6 @@ export function TodoListView({
             >
               {busy === "load" ? "Refreshing…" : "Refresh"}
             </button>
-            {wikiConfigured && onOpenRawMarkdown ? (
-              <button
-                type="button"
-                className={ghostBtn}
-                disabled={Boolean(busy)}
-                onClick={onOpenRawMarkdown}
-                title="View or edit raw todos/list.md markdown"
-              >
-                Markdown
-              </button>
-            ) : null}
           </div>
         </div>
         <button
@@ -1067,7 +1053,8 @@ export function TodoListView({
                                     <DueBadge status="upcoming" label={todo.dueHint} />
                                   ) : null}
                                 </div>
-                                {todo.notes ? (
+                                {todo.notes &&
+                                todo.notes.trim().toLowerCase() !== todo.title.trim().toLowerCase() ? (
                                   <p className="mt-0.5 text-sm leading-snug text-slate-400">
                                     {todo.notes}
                                   </p>

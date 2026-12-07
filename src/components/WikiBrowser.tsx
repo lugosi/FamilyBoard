@@ -515,11 +515,23 @@ export function WikiBrowser({
     if (page) void openPage(resolveWikiLink(page.path, href));
   };
 
+  // Todos is first-class — hide the wiki folder sidebar while the checklist is open
+  // so we do not stack path chrome / browse noise on top of Add/Refresh.
   return (
-    <div className="grid h-full min-h-0 flex-1 grid-cols-1 gap-3 md:grid-cols-[20rem_minmax(0,1fr)] md:gap-4 lg:grid-cols-[22rem_minmax(0,1fr)]">
+    <div
+      className={
+        showingInteractiveTodos
+          ? "flex h-full min-h-0 flex-1 flex-col gap-3"
+          : "grid h-full min-h-0 flex-1 grid-cols-1 gap-3 md:grid-cols-[20rem_minmax(0,1fr)] md:gap-4 lg:grid-cols-[22rem_minmax(0,1fr)]"
+      }
+    >
       <aside
         className={`${
-          hasMobileDetail ? "hidden md:flex" : "flex"
+          showingInteractiveTodos
+            ? "hidden"
+            : hasMobileDetail
+              ? "hidden md:flex"
+              : "flex"
         } min-h-0 flex-col gap-3`}
       >
         <div className="flex gap-2">
@@ -731,7 +743,6 @@ export function WikiBrowser({
             wikiConfigured={configured}
             refreshKey={refreshKey}
             onTodosChanged={updateTodoCounts}
-            onOpenRawMarkdown={() => void openPage(TODOS_PAGE_PATH, { rawTodo: true })}
             onBackToWiki={clearSelectionToIndex}
           />
         ) : !page ? (

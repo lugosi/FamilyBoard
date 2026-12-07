@@ -8,6 +8,8 @@ import {
   DEFAULT_SHOPPING_LIST_TITLE,
   emptyTodoPage,
   isTodoList,
+  normalizeFamilyTodo,
+  normalizeFamilyTodos,
   normalizeTodoDue,
   normalizeTodoOwner,
   parseTodoChecklist,
@@ -142,11 +144,23 @@ async function wikiBackendEnabled(): Promise<boolean> {
 
 async function ensureWikiSeeded(): Promise<{ todos: FamilyTodo[]; sha?: string }> {
   const loaded = await loadWikiTodos();
-  if (loaded.existed) return { todos: loaded.todos, sha: loaded.sha };
+  if (loaded.existed) {
+    const healed = normalizeFamilyTodos(loaded.todos);
+    if (healed.changed) {
+      try {
+        await saveWikiTodos(healed.todos, loaded.sha);
+        const again = await loadWikiTodos();
+        return { todos: normalizeFamilyTodos(again.todos).todos, sha: again.sha };
+      } catch {
+        return { todos: healed.todos, sha: loaded.sha };
+      }
+    }
+    return { todos: healed.todos, sha: loaded.sha };
+  }
 
   // First time: migrate any leftover local JSON into the wiki page.
   const legacy = await readJsonFile();
-  const seed = legacy.todos;
+  const seed = normalizeFamilyTodos(legacy.todos).todos;
   const content = seed.length
     ? composeTodoChecklistPage(seed, todayStamp())
     : emptyTodoPage(todayStamp());
@@ -174,7 +188,7 @@ function buildTodo(input: NewTodoInput): FamilyTodo {
           .filter((i) => i.title?.trim())
           .map((i) => buildTodoItem(i))
       : undefined;
-  return {
+  return normalizeFamilyTodo({
     id: randomUUID(),
     title: input.title.trim(),
     owner: normalizeTodoOwner(input.owner),
@@ -187,7 +201,7 @@ function buildTodo(input: NewTodoInput): FamilyTodo {
     items: kind === "list" ? items ?? [] : undefined,
     done: false,
     createdAt: new Date().toISOString(),
-  };
+  });
 }
 
 function ensureListItems(todo: FamilyTodo): FamilyTodoItem[] {
@@ -214,7 +228,11 @@ export async function listTodos(): Promise<FamilyTodo[]> {
     return sortTodos(todos);
   }
   const data = await readJsonFile();
-  return sortTodos(data.todos);
+  const healed = normalizeFamilyTodos(data.todos);
+  if (healed.changed) {
+    await writeJsonFile({ todos: healed.todos });
+  }
+  return sortTodos(healed.todos);
 }
 
 /**

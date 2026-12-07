@@ -8,6 +8,7 @@ import {
   getTodoDueStatus,
   isTodoList,
   isValidDateKey,
+  normalizeFamilyTodo,
   parseTodoChecklist,
   parseTodoOwners,
   sortTodos,
@@ -280,4 +281,46 @@ test("parses indented GFM children under a parent as list items", () => {
   assert.equal(items[0].items?.length, 2);
   assert.equal(items[0].items?.[0].title, "Tent");
   assert.equal(items[0].items?.[1].done, true);
+});
+
+test("normalizeFamilyTodo promotes France shopping comma notes into checklist items", () => {
+  const raw = {
+    id: "fr1",
+    title: "France shopping list",
+    notes: "Fromage, Pain, Vin, Beurre, Lait",
+    done: false,
+    createdAt: "2026-12-06T12:00:00.000Z",
+  };
+  const healed = normalizeFamilyTodo(raw);
+  assert.ok(isTodoList(healed));
+  assert.equal(healed.kind, "list");
+  assert.equal(healed.notes, undefined);
+  assert.deepEqual(
+    healed.items?.map((i) => i.title),
+    ["Fromage", "Pain", "Vin", "Beurre", "Lait"],
+  );
+});
+
+test("normalizeFamilyTodo drops notes that only repeat the title", () => {
+  const raw = {
+    id: "dup1",
+    title: "Pay field trip",
+    notes: "Pay field trip",
+    done: false,
+    createdAt: "2026-12-06T12:00:00.000Z",
+  };
+  const healed = normalizeFamilyTodo(raw);
+  assert.equal(healed.notes, undefined);
+  assert.equal(isTodoList(healed), false);
+});
+
+test("normalizeFamilyTodo leaves prose notes alone", () => {
+  const raw = {
+    id: "prose1",
+    title: "Pay field trip fee",
+    notes: "via school portal",
+    done: false,
+    createdAt: "2026-12-06T12:00:00.000Z",
+  };
+  assert.equal(normalizeFamilyTodo(raw), raw);
 });

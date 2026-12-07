@@ -58,6 +58,98 @@ export function isTodoList(todo: Pick<FamilyTodo, "kind" | "items">): boolean {
   return todo.kind === "list" || (Array.isArray(todo.items) && todo.items.length > 0);
 }
 
+/** Titles that usually name a checklist (shopping / packing / trip), not a single chore. */
+const CHECKLIST_TITLE_RE =
+  /\b(list|lists|shopping|courses|épicerie|epicerie|grocer(?:y|ies)?|packing|pack\b|wishlist|black\s*friday|errands)\b/i;
+
+export function looksLikeChecklistTitle(title: string): boolean {
+  return CHECKLIST_TITLE_RE.test(title.trim());
+}
+
+/**
+ * Split free-text notes into checklist line items when they look like a
+ * grocery/packing dump (newlines or short comma-separated phrases) rather than
+ * a prose note like "via school portal".
+ */
+export function splitNotesIntoListItems(notes: string | undefined | null): string[] | null {
+  const trimmed = notes?.trim();
+  if (!trimmed) return null;
+
+  const fromLines = trimmed
+    .split(/\n+/)
+    .map((line) =>
+      line
+        .replace(/^[-*]\s*\[[ xX]?\]\s*/, "")
+        .replace(/^[-*]\s+/, "")
+        .trim(),
+    )
+    .filter(Boolean);
+  if (fromLines.length >= 2) return fromLines;
+
+  const fromCommas = trimmed
+    .split(/[,;]+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (fromCommas.length < 2) return null;
+  // Reject prose: long chunks or sentence punctuation inside a part.
+  if (fromCommas.some((p) => p.length > 40 || /[.!?]/.test(p))) return null;
+  return fromCommas;
+}
+
+/**
+ * Heal legacy shapes: chores whose notes are a comma/newline item dump become
+ * `kind=list` with nested items; notes that only repeat the title are dropped.
+ * Returns the same object when nothing changes.
+ */
+export function normalizeFamilyTodo(todo: FamilyTodo): FamilyTodo {
+  const title = todo.title.trim();
+  let notes = todo.notes?.trim() || undefined;
+  if (notes && notes.toLowerCase() === title.toLowerCase()) {
+    notes = undefined;
+  }
+
+  let kind = todo.kind;
+  let items = todo.items;
+  const hasItems = (items?.length ?? 0) > 0;
+
+  if (!hasItems) {
+    const split = splitNotesIntoListItems(notes);
+    if (
+      split &&
+      (looksLikeChecklistTitle(title) || split.length >= 3 || (todo.kind === "list" && split.length >= 2))
+    ) {
+      kind = "list";
+      items = split.map((itemTitle, i) => ({
+        id: `${todo.id}-item-${i}`,
+        title: itemTitle,
+        done: false,
+      }));
+      notes = undefined;
+    } else if (todo.kind === "list" && !items) {
+      items = [];
+    }
+  }
+
+  if (notes === todo.notes && kind === todo.kind && items === todo.items) {
+    return todo;
+  }
+  return { ...todo, title: title || todo.title, notes, kind, items };
+}
+
+/** Apply {@link normalizeFamilyTodo} across a list; `changed` when any row was healed. */
+export function normalizeFamilyTodos(todos: readonly FamilyTodo[]): {
+  todos: FamilyTodo[];
+  changed: boolean;
+} {
+  let changed = false;
+  const next = todos.map((t) => {
+    const n = normalizeFamilyTodo(t);
+    if (n !== t) changed = true;
+    return n;
+  });
+  return { todos: next, changed };
+}
+
 export function todoListProgress(todo: Pick<FamilyTodo, "items">): {
   total: number;
   done: number;
