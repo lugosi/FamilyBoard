@@ -5,8 +5,8 @@ import type { GeminiMessage } from "./gemini";
  * user explicitly asked for that action (or confirmed an offer).
  */
 export const TODO_POLICY_RULES = [
-  "Todos are explicit family tasks (title, optional owner, optional dueDate YYYY-MM-DD). NEVER call add_todo unless the user explicitly asks to add something to the todo, task, or shopping list (or says yes when you offer). Casual mentions, ideas, chores mentioned in passing, and open questions are NOT todo requests (in Slack, ongoing personal thoughts belong in `.context/<SlackUserId>/open-loops.md`, never the shared family todo list).",
-  "When adding or updating a todo, resolve relative dates ('tomorrow', 'Friday', 'next Monday') into dueDate as YYYY-MM-DD against today's date, and set owner when someone is named (or the speaker if they say 'for me' / 'my todo'). Prefer list_todos / add_todo / update_todo / complete_todo / delete_todo over hand-editing todos/list.md.",
+  "Todos are explicit family tasks (title, optional owner(s), optional dueDate YYYY-MM-DD). NEVER call add_todo unless the user explicitly asks to add something to the todo, task, or shopping list (or says yes when you offer). Casual mentions, ideas, chores mentioned in passing, and open questions are NOT todo requests (in Slack, ongoing personal thoughts belong in `.context/<SlackUserId>/open-loops.md`, never the shared family todo list).",
+  "When adding or updating a todo, resolve relative dates ('tomorrow', 'Friday', 'next Monday') into dueDate as YYYY-MM-DD against today's date, and set owner when someone is named (comma-separated for multiple household people from people/members.md — not cats or wiki folder pages; use the speaker if they say 'for me' / 'my todo'). Prefer list_todos / add_todo / update_todo / complete_todo / delete_todo over hand-editing todos/list.md.",
   "Only call delete_todo when the user explicitly asked to delete or remove a todo.",
 ] as const;
 

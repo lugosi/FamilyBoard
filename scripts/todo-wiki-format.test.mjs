@@ -4,10 +4,13 @@ import { test } from "node:test";
 import {
   composeTodoChecklistPage,
   formatTodoDueLabel,
+  formatTodoOwners,
   getTodoDueStatus,
   isValidDateKey,
   parseTodoChecklist,
+  parseTodoOwners,
   sortTodos,
+  todoHasOwner,
 } from "../src/lib/todo-wiki-format.ts";
 
 test("round-trips checklist items with owner, dueDate, notes, and completedAt", () => {
@@ -169,4 +172,30 @@ test("getTodoDueStatus and formatTodoDueLabel classify relative dates", () => {
   assert.equal(formatTodoDueLabel("2026-11-30", today), "Today");
   assert.equal(formatTodoDueLabel("2026-12-01", today), "Tomorrow");
   assert.equal(formatTodoDueLabel("2026-11-29", today), "Yesterday");
+});
+
+test("multi-assignee owner round-trips as comma-separated @names", () => {
+  assert.deepEqual(parseTodoOwners("Hugo, Caroline"), ["Hugo", "Caroline"]);
+  assert.equal(formatTodoOwners(["Hugo", "Caroline", "hugo"]), "Hugo, Caroline");
+  assert.equal(todoHasOwner({ owner: "Hugo, Caroline" }, "caroline"), true);
+  assert.equal(todoHasOwner({ owner: "Hugo, Caroline" }, "Rose"), false);
+
+  const todos = [
+    {
+      id: "m1",
+      title: "Pack lunches",
+      owner: "Hugo, Caroline",
+      dueDate: "2026-12-07",
+      done: false,
+      createdAt: "2026-12-06T12:00:00.000Z",
+    },
+  ];
+  const md = composeTodoChecklistPage(todos, "2026-12-06");
+  assert.match(md, /Pack lunches · @Hugo, @Caroline · due 2026-12-07/);
+  assert.match(md, /owner=Hugo, Caroline/);
+  const body = md.replace(/^---[\s\S]*?---\n/, "");
+  const items = parseTodoChecklist(body);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].owner, "Hugo, Caroline");
+  assert.deepEqual(parseTodoOwners(items[0].owner), ["Hugo", "Caroline"]);
 });

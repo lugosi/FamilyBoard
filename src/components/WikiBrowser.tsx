@@ -339,10 +339,7 @@ export function WikiBrowser({
     }));
   }, [pages, categories]);
 
-  const ownerSuggestions = useMemo(
-    () => (pages ?? []).filter((p) => p.category === "people").map((p) => p.title),
-    [pages],
-  );
+  // Assignees come from GET /api/todos → people/members.md (not every people/* title).
 
   const viewBody = useMemo(() => (page ? bodyWithoutTitle(page) : ""), [page]);
   const { preamble, sections } = useMemo(() => splitWikiSections(viewBody), [viewBody]);
@@ -733,7 +730,6 @@ export function WikiBrowser({
           <TodoListView
             wikiConfigured={configured}
             refreshKey={refreshKey}
-            ownerSuggestions={ownerSuggestions}
             onTodosChanged={updateTodoCounts}
             onOpenRawMarkdown={() => void openPage(TODOS_PAGE_PATH, { rawTodo: true })}
             onBackToWiki={clearSelectionToIndex}

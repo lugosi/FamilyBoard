@@ -3,14 +3,17 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   formatTodoDueLabel,
+  formatTodoOwners,
   getTodoDueStatus,
+  parseTodoOwners,
   sortTodos,
+  todoHasOwner,
   type FamilyTodo,
 } from "@/lib/todo-wiki-format";
 
 type TodoFormState = {
   title: string;
-  owner: string;
+  owners: string[];
   dueDate: string;
   notes: string;
   url: string;
@@ -18,7 +21,7 @@ type TodoFormState = {
 
 const EMPTY_FORM: TodoFormState = {
   title: "",
-  owner: "",
+  owners: [],
   dueDate: "",
   notes: "",
   url: "",
@@ -43,44 +46,97 @@ function uniqueOwnerNames(names: Iterable<string>): string[] {
   return [...seen.values()].sort((a, b) => a.localeCompare(b));
 }
 
-function OwnerSelect({
+function OwnerMultiSelect({
   value,
   onChange,
   options,
   ariaLabel,
 }: {
-  value: string;
-  onChange: (next: string) => void;
+  value: string[];
+  onChange: (next: string[]) => void;
   options: string[];
   ariaLabel: string;
 }) {
-  const current = value.trim();
-  const hasCurrent =
-    Boolean(current) &&
-    options.some((name) => name.toLowerCase() === current.toLowerCase());
-  const selectedValue = hasCurrent
-    ? (options.find((name) => name.toLowerCase() === current.toLowerCase()) ?? current)
-    : current
-      ? current
-      : "";
+  const selected = new Set(value.map((n) => n.toLowerCase()));
+  const extras = value.filter(
+    (name) => !options.some((o) => o.toLowerCase() === name.toLowerCase()),
+  );
+  const list = [...options, ...extras];
+
+  function toggle(name: string) {
+    const key = name.toLowerCase();
+    if (selected.has(key)) {
+      onChange(value.filter((n) => n.toLowerCase() !== key));
+      return;
+    }
+    const canonical = options.find((o) => o.toLowerCase() === key) ?? name;
+    onChange([...value, canonical]);
+  }
+
+  if (list.length === 0) {
+    return (
+      <p className="rounded-xl border border-dashed border-slate-700/80 bg-slate-950/50 px-3 py-2 text-sm text-slate-400">
+        No household members yet — add people to wiki <code className="text-slate-300">people/members.md</code>.
+      </p>
+    );
+  }
 
   return (
-    <select
-      className={inputClass}
-      value={selectedValue}
-      onChange={(e) => onChange(e.target.value)}
+    <fieldset
+      className="rounded-xl border border-slate-700/80 bg-slate-950/80 px-3 py-2"
       aria-label={ariaLabel}
     >
-      <option value="">Unassigned</option>
-      {!hasCurrent && current ? (
-        <option value={current}>{current}</option>
-      ) : null}
-      {options.map((name) => (
-        <option key={name.toLowerCase()} value={name}>
+      <legend className="sr-only">{ariaLabel}</legend>
+      <div className="flex flex-wrap gap-1.5">
+        <button
+          type="button"
+          className={`rounded-md border px-2.5 py-1 text-sm font-medium transition-colors ${
+            value.length === 0
+              ? "border-sky-500/70 bg-sky-950/50 text-sky-100"
+              : "border-slate-700 bg-slate-900/80 text-slate-300 hover:border-slate-500"
+          }`}
+          aria-pressed={value.length === 0}
+          onClick={() => onChange([])}
+        >
+          Unassigned
+        </button>
+        {list.map((name) => {
+          const active = selected.has(name.toLowerCase());
+          return (
+            <button
+              key={name.toLowerCase()}
+              type="button"
+              className={`rounded-md border px-2.5 py-1 text-sm font-medium transition-colors ${
+                active
+                  ? "border-sky-500/70 bg-sky-950/50 text-sky-100"
+                  : "border-slate-700 bg-slate-900/80 text-slate-300 hover:border-slate-500"
+              }`}
+              aria-pressed={active}
+              onClick={() => toggle(name)}
+            >
+              {name}
+            </button>
+          );
+        })}
+      </div>
+    </fieldset>
+  );
+}
+
+function OwnerBadges({ owner }: { owner?: string }) {
+  const owners = parseTodoOwners(owner);
+  if (!owners.length) return null;
+  return (
+    <>
+      {owners.map((name) => (
+        <span
+          key={name.toLowerCase()}
+          className="rounded-md border border-sky-700/60 bg-sky-950/50 px-2 py-0.5 text-sm font-medium text-sky-200"
+        >
           {name}
-        </option>
+        </span>
       ))}
-    </select>
+    </>
   );
 }
 
@@ -122,12 +178,14 @@ export function TodoListView({
 }: {
   wikiConfigured: boolean;
   refreshKey: number;
+  /** @deprecated Prefer GET /api/todos `assignees` (people/members.md). Kept as fallback. */
   ownerSuggestions?: string[];
   onTodosChanged?: (counts: { open: number; overdue: number }) => void;
   onOpenRawMarkdown?: () => void;
   onBackToWiki?: () => void;
 }) {
   const [todos, setTodos] = useState<FamilyTodo[] | null>(null);
+  const [assignees, setAssignees] = useState<string[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -138,6 +196,7 @@ export function TodoListView({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<TodoFormState>(EMPTY_FORM);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmCompleteId, setConfirmCompleteId] = useState<string | null>(null);
   const [confirmClearDone, setConfirmClearDone] = useState(false);
   const [showDone, setShowDone] = useState(true);
   const [todayKey] = useState<string>(() => localTodayKey());
@@ -156,9 +215,10 @@ export function TodoListView({
     setBusy((prev) => prev ?? "load");
     setError(null);
     try {
-      const json = await todoRequest<{ todos: FamilyTodo[] }>("/api/todos");
+      const json = await todoRequest<{ todos: FamilyTodo[]; assignees?: string[] }>("/api/todos");
       const sorted = sortTodos(json.todos ?? []);
       setTodos(sorted);
+      setAssignees(uniqueOwnerNames(json.assignees ?? []));
       reportCounts(sorted);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load todos");
@@ -174,12 +234,17 @@ export function TodoListView({
     return () => window.clearTimeout(t);
   }, [loadTodos, refreshKey]);
 
-  /** Family members from wiki `people/` pages; fall back to known todo owners. */
+  /**
+   * Household assignees from `people/members.md` (API). Fall back to the
+   * deprecated wiki-page-title prop, then to names already on open todos.
+   */
   const familyOwners = useMemo(() => {
-    const fromPeople = uniqueOwnerNames(ownerSuggestions);
-    if (fromPeople.length > 0) return fromPeople;
-    return uniqueOwnerNames((todos ?? []).map((t) => t.owner ?? ""));
-  }, [ownerSuggestions, todos]);
+    const fromMembers = uniqueOwnerNames(assignees);
+    if (fromMembers.length > 0) return fromMembers;
+    const fromProp = uniqueOwnerNames(ownerSuggestions);
+    if (fromProp.length > 0) return fromProp;
+    return uniqueOwnerNames((todos ?? []).flatMap((t) => parseTodoOwners(t.owner)));
+  }, [assignees, ownerSuggestions, todos]);
 
   const openTodos = useMemo(() => (todos ?? []).filter((t) => !t.done), [todos]);
   const doneTodos = useMemo(() => (todos ?? []).filter((t) => t.done), [todos]);
@@ -188,14 +253,16 @@ export function TodoListView({
     const seen = new Map<string, { label: string; count: number }>();
     let unassigned = 0;
     for (const t of openTodos) {
-      const clean = t.owner?.trim();
-      if (!clean) {
+      const owners = parseTodoOwners(t.owner);
+      if (!owners.length) {
         unassigned += 1;
         continue;
       }
-      const key = clean.toLowerCase();
-      const prev = seen.get(key);
-      seen.set(key, { label: prev?.label ?? clean, count: (prev?.count ?? 0) + 1 });
+      for (const clean of owners) {
+        const key = clean.toLowerCase();
+        const prev = seen.get(key);
+        seen.set(key, { label: prev?.label ?? clean, count: (prev?.count ?? 0) + 1 });
+      }
     }
     const list = [...seen.entries()]
       .sort((a, b) => a[1].label.localeCompare(b[1].label))
@@ -212,8 +279,8 @@ export function TodoListView({
 
   const visibleOpen = useMemo(() => {
     if (activeFilter === "__all__") return openTodos;
-    if (activeFilter === "__unassigned__") return openTodos.filter((t) => !t.owner?.trim());
-    return openTodos.filter((t) => (t.owner?.trim().toLowerCase() ?? "") === activeFilter);
+    if (activeFilter === "__unassigned__") return openTodos.filter((t) => !parseTodoOwners(t.owner).length);
+    return openTodos.filter((t) => todoHasOwner(t, activeFilter));
   }, [openTodos, activeFilter]);
 
   const overdueCount = useMemo(
@@ -238,7 +305,7 @@ export function TodoListView({
       const json = await todoControl<{ todo: FamilyTodo }>({
         action: "add",
         title: addForm.title.trim(),
-        owner: addForm.owner.trim() || undefined,
+        owner: formatTodoOwners(addForm.owners),
         dueDate: addForm.dueDate.trim() || undefined,
         notes: addForm.notes.trim() || undefined,
         url: addForm.url.trim() || undefined,
@@ -267,6 +334,7 @@ export function TodoListView({
     setError(null);
     setNotice(null);
     setConfirmDeleteId(null);
+    setConfirmCompleteId(null);
     applyNextList(
       (todos ?? []).map((t) => (t.id === todo.id ? optimistic : t)),
     );
@@ -287,6 +355,16 @@ export function TodoListView({
     }
   }
 
+  /** Completing an open todo needs a second confirm tap (accidental one-tap was too easy). */
+  function requestComplete(todo: FamilyTodo) {
+    if (todo.done) {
+      void handleToggle(todo);
+      return;
+    }
+    setConfirmDeleteId(null);
+    setConfirmCompleteId(todo.id);
+  }
+
   async function handleSaveEdit(e: React.FormEvent, id: string) {
     e.preventDefault();
     if (!editForm.title.trim() || busy) return;
@@ -298,7 +376,7 @@ export function TodoListView({
         action: "update",
         id,
         title: editForm.title.trim(),
-        owner: editForm.owner.trim() || null,
+        owner: formatTodoOwners(editForm.owners) ?? null,
         dueDate: editForm.dueDate.trim() || null,
         notes: editForm.notes.trim() || null,
         url: editForm.url.trim() || null,
@@ -317,6 +395,7 @@ export function TodoListView({
 
   async function handleDelete(todo: FamilyTodo) {
     if (busy) return;
+    setConfirmCompleteId(null);
     setBusy(`delete:${todo.id}`);
     setError(null);
     setNotice(null);
@@ -356,10 +435,11 @@ export function TodoListView({
 
   function startEditing(todo: FamilyTodo) {
     setConfirmDeleteId(null);
+    setConfirmCompleteId(null);
     setEditingId(todo.id);
     setEditForm({
       title: todo.title,
-      owner: todo.owner ?? "",
+      owners: parseTodoOwners(todo.owner),
       dueDate: todo.dueDate ?? "",
       notes: todo.notes ?? "",
       url: todo.url ?? "",
@@ -454,7 +534,7 @@ export function TodoListView({
             className="mb-5 rounded-2xl border border-slate-700/80 bg-slate-900/70 p-4"
             aria-label="Add todo"
           >
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[minmax(0,1fr)_11rem_11.5rem]">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[minmax(0,1fr)_11.5rem]">
               <input
                 className={inputClass}
                 placeholder="Item or task, e.g. Milk or Pay field trip"
@@ -464,18 +544,20 @@ export function TodoListView({
                 required
                 autoFocus
               />
-              <OwnerSelect
-                value={addForm.owner}
-                onChange={(owner) => setAddForm({ ...addForm, owner })}
-                options={familyOwners}
-                ariaLabel="Assignee"
-              />
               <input
                 type="date"
                 className={inputClass}
                 value={addForm.dueDate}
                 onChange={(e) => setAddForm({ ...addForm, dueDate: e.target.value })}
                 aria-label="Due date"
+              />
+            </div>
+            <div className="mt-2.5">
+              <OwnerMultiSelect
+                value={addForm.owners}
+                onChange={(owners) => setAddForm({ ...addForm, owners })}
+                options={familyOwners}
+                ariaLabel="Assignees"
               />
             </div>
 
@@ -578,6 +660,7 @@ export function TodoListView({
                   {visibleOpen.map((todo) => {
                     const isEditing = editingId === todo.id;
                     const isConfirmingDelete = confirmDeleteId === todo.id;
+                    const isConfirmingComplete = confirmCompleteId === todo.id;
                     const status = getTodoDueStatus(todo, todayKey);
                     return (
                       <li
@@ -590,7 +673,7 @@ export function TodoListView({
                             className="space-y-2.5"
                             aria-label={`Edit ${todo.title}`}
                           >
-                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_10.5rem_11.5rem]">
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_11.5rem]">
                               <input
                                 className={inputClass}
                                 value={editForm.title}
@@ -598,12 +681,6 @@ export function TodoListView({
                                 aria-label="Edit title"
                                 required
                                 autoFocus
-                              />
-                              <OwnerSelect
-                                value={editForm.owner}
-                                onChange={(owner) => setEditForm({ ...editForm, owner })}
-                                options={familyOwners}
-                                ariaLabel="Edit assignee"
                               />
                               <input
                                 type="date"
@@ -613,6 +690,12 @@ export function TodoListView({
                                 aria-label="Edit due date"
                               />
                             </div>
+                            <OwnerMultiSelect
+                              value={editForm.owners}
+                              onChange={(owners) => setEditForm({ ...editForm, owners })}
+                              options={familyOwners}
+                              ariaLabel="Edit assignees"
+                            />
                             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                               <input
                                 className={inputClass}
@@ -646,6 +729,29 @@ export function TodoListView({
                               </button>
                             </div>
                           </form>
+                        ) : isConfirmingComplete ? (
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="min-w-0 flex-1 text-base text-slate-200">
+                              Mark <span className="font-medium text-white">“{todo.title}”</span> done?
+                            </p>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <button
+                                type="button"
+                                className="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                                disabled={busy === `toggle:${todo.id}` || busy === "load"}
+                                onClick={() => void handleToggle(todo)}
+                              >
+                                {busy === `toggle:${todo.id}` ? "Completing…" : "Complete"}
+                              </button>
+                              <button
+                                type="button"
+                                className={ghostBtn}
+                                onClick={() => setConfirmCompleteId(null)}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
                         ) : (
                           <div className="flex items-start gap-3">
                             <button
@@ -654,7 +760,7 @@ export function TodoListView({
                               aria-checked={false}
                               aria-label={`Mark “${todo.title}” complete`}
                               disabled={busy === `toggle:${todo.id}` || busy === "load"}
-                              onClick={() => void handleToggle(todo)}
+                              onClick={() => requestComplete(todo)}
                               className="mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border-2 border-slate-600 bg-slate-950/70 text-transparent transition-colors hover:border-emerald-400 hover:bg-emerald-950/40 disabled:opacity-50 sm:h-9 sm:w-9"
                             >
                               <CheckIcon className="h-5 w-5" />
@@ -672,20 +778,11 @@ export function TodoListView({
                                     {todo.title}
                                   </a>
                                 ) : (
-                                  <button
-                                    type="button"
-                                    className="text-left text-xl font-medium text-white hover:text-sky-100 disabled:opacity-50"
-                                    disabled={busy === `toggle:${todo.id}` || busy === "load"}
-                                    onClick={() => void handleToggle(todo)}
-                                  >
+                                  <span className="text-left text-xl font-medium text-white">
                                     {todo.title}
-                                  </button>
-                                )}
-                                {todo.owner ? (
-                                  <span className="rounded-md border border-sky-700/60 bg-sky-950/50 px-2 py-0.5 text-sm font-medium text-sky-200">
-                                    {todo.owner}
                                   </span>
-                                ) : null}
+                                )}
+                                <OwnerBadges owner={todo.owner} />
                                 {todo.dueDate ? (
                                   <DueBadge status={status} label={formatTodoDueLabel(todo.dueDate, todayKey)} />
                                 ) : todo.dueHint ? (
@@ -732,7 +829,10 @@ export function TodoListView({
                                     type="button"
                                     className="min-h-11 min-w-11 rounded-md px-2.5 py-1.5 text-base font-medium text-slate-400 hover:bg-red-950/60 hover:text-red-200 disabled:opacity-50 sm:min-h-0 sm:min-w-0"
                                     disabled={Boolean(busy)}
-                                    onClick={() => setConfirmDeleteId(todo.id)}
+                                    onClick={() => {
+                                      setConfirmCompleteId(null);
+                                      setConfirmDeleteId(todo.id);
+                                    }}
                                   >
                                     Delete
                                   </button>
@@ -809,35 +909,34 @@ export function TodoListView({
                           type="button"
                           role="checkbox"
                           aria-checked={true}
-                          aria-label={`Mark “${todo.title}” incomplete`}
+                          aria-label={`Reopen “${todo.title}”`}
                           disabled={busy === `toggle:${todo.id}` || busy === "load"}
                           onClick={() => void handleToggle(todo)}
                           className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border-2 border-emerald-600/80 bg-emerald-600/25 text-emerald-300 transition-colors hover:bg-emerald-600/40 disabled:opacity-50 sm:h-9 sm:w-9"
+                          title="Reopen"
                         >
                           <CheckIcon className="h-5 w-5" />
                         </button>
-                        <button
-                          type="button"
-                          className="min-w-0 flex-1 rounded-lg text-left hover:bg-slate-800/30 disabled:opacity-50"
-                          onClick={() => void handleToggle(todo)}
-                          disabled={busy === `toggle:${todo.id}` || busy === "load"}
-                        >
+                        <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                             <span className="text-lg text-slate-400 line-through">
                               {todo.title}
                             </span>
-                            {todo.owner ? (
-                              <span className="rounded-md border border-slate-800 bg-slate-900/70 px-2 py-0.5 text-sm text-slate-400">
-                                {todo.owner}
+                            {parseTodoOwners(todo.owner).map((name) => (
+                              <span
+                                key={name.toLowerCase()}
+                                className="rounded-md border border-slate-800 bg-slate-900/70 px-2 py-0.5 text-sm text-slate-400"
+                              >
+                                {name}
                               </span>
-                            ) : null}
+                            ))}
                             {todo.dueDate ? (
                               <span className="text-sm text-slate-500">
                                 {formatTodoDueLabel(todo.dueDate, todayKey)}
                               </span>
                             ) : null}
                           </div>
-                        </button>
+                        </div>
                         <button
                           type="button"
                           className="shrink-0 rounded-md px-2.5 py-1.5 text-sm font-medium text-slate-400 hover:bg-red-950/60 hover:text-red-200 disabled:opacity-50"
