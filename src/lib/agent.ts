@@ -77,6 +77,11 @@ import {
 } from "./agent-pending-writes";
 import { wikiTools } from "./agent-wiki-tools";
 import { restoreWikiReadsMap } from "./agent-wiki-reads";
+import {
+  createSkillsUsedCollector,
+  type AgentSkillUsed,
+} from "./agent-skills-used";
+export type { AgentSkillUsed } from "./agent-skills-used";
 import { readGoogleSheet } from "./sheets";
 import {
   isSilentContextWrite,
@@ -124,6 +129,11 @@ export type AgentResult = {
   actions: AgentAction[];
   /** Optional follow-up chips (e.g. from house_dashboard) for web UI / Slack. */
   quickActions?: AgentQuickAction[];
+  /**
+   * Skills used this turn (wiki skills/*.md reads and a few built-in skill tools).
+   * Web chat shows these as compact chips next to file-attachment tags.
+   */
+  skillsUsed?: AgentSkillUsed[];
   /** Calendar/wiki writes staged for explicit family approval. */
   pendingApproval?: PendingApprovalView;
   /**
@@ -1211,6 +1221,7 @@ export async function runFamilyAgent(input: {
   const contents: GeminiContent[] = toGeminiContents(input.messages);
   const actions: AgentAction[] = [];
   const staged: PendingWriteItem[] = [];
+  const skillsUsed = createSkillsUsedCollector();
   let quickActions: AgentQuickAction[] | undefined;
   const collectedCharts: import("./chat-chart").ChatChartSpec[] = [];
 
@@ -1240,6 +1251,7 @@ export async function runFamilyAgent(input: {
         reply,
         actions,
         quickActions,
+        skillsUsed: skillsUsed.list(),
         charts: collectedCharts,
         staged,
         ctx,
@@ -1330,6 +1342,7 @@ export async function runFamilyAgent(input: {
           const outcome = await tool.run(args, ctx);
           response = outcome.response;
           actions.push({ tool: call.name, ok: true, label: outcome.label });
+          skillsUsed.noteTool(call.name, response, true);
           if (outcome.quickActions?.length) quickActions = outcome.quickActions;
           if (outcome.charts?.length) collectedCharts.push(...outcome.charts);
         } catch (e) {
@@ -1360,6 +1373,7 @@ export async function runFamilyAgent(input: {
       reply: injectChatCharts(`Done.${unsavedWikiWriteNotice(actions)}`, collectedCharts),
       actions,
       quickActions,
+      skillsUsed: skillsUsed.list(),
       charts: collectedCharts,
       staged,
       ctx,
@@ -1373,6 +1387,7 @@ async function finalizeAgentResult(input: {
   reply: string;
   actions: AgentAction[];
   quickActions?: AgentQuickAction[];
+  skillsUsed?: AgentSkillUsed[];
   charts?: import("./chat-chart").ChatChartSpec[];
   staged: PendingWriteItem[];
   ctx: ToolContext;
@@ -1383,6 +1398,7 @@ async function finalizeAgentResult(input: {
     reply: input.reply,
     actions: input.actions,
     ...(input.quickActions?.length ? { quickActions: input.quickActions } : {}),
+    ...(input.skillsUsed?.length ? { skillsUsed: input.skillsUsed } : {}),
     ...(input.charts?.length ? { charts: input.charts } : {}),
   };
   if (!input.staged.length) return base;

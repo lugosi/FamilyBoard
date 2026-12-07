@@ -29,11 +29,18 @@ export type StoredChatAttachment = {
 
 export type ApprovalResolved = "approved" | "rejected" | "expired";
 
+export type StoredChatSkill = {
+  path: string;
+  title: string;
+};
+
 export type StoredChatTurn = {
   role: "user" | "model";
   content: string;
   actions?: { tool: string; ok: boolean; label: string }[];
   quickActions?: { id: string; label: string; prompt: string }[];
+  /** Skills used on this model turn (compact chips in web chat). */
+  skillsUsed?: StoredChatSkill[];
   attachments?: StoredChatAttachment[];
   pendingApproval?: {
     id: string;
@@ -100,6 +107,9 @@ export function sanitizeTurnsForStorage(turns: StoredChatTurn[]): StoredChatTurn
       text,
       ...(mimeType ? { mimeType } : {}),
     })),
+    skillsUsed: t.skillsUsed
+      ?.filter((s) => typeof s?.path === "string" && typeof s?.title === "string")
+      .map(({ path, title }) => ({ path, title })),
   }));
 }
 

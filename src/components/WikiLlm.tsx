@@ -139,6 +139,7 @@ type Status = {
 
 type AgentAction = { tool: string; ok: boolean; label: string };
 type AgentQuickAction = { id: string; label: string; prompt: string };
+type AgentSkillUsed = { path: string; title: string };
 type PendingApproval = {
   id: string;
   summary: string;
@@ -161,6 +162,8 @@ type ChatTurn = {
   content: string;
   actions?: AgentAction[];
   quickActions?: AgentQuickAction[];
+  /** Skills used this turn — compact chips like file attachments. */
+  skillsUsed?: AgentSkillUsed[];
   attachments?: ChatAttachment[];
   pendingApproval?: PendingApproval;
   /** Once resolved, hide Approve/Deny and show the outcome. */
@@ -347,6 +350,36 @@ function AttachmentChip({ a, onRemove }: { a: ChatAttachment; onRemove?: () => v
       ) : null}
     </li>
   );
+}
+
+/** Same clip-tag shape as AttachmentChip — skill used for this model turn. */
+function SkillChip({ skill }: { skill: AgentSkillUsed }) {
+  return (
+    <li
+      className="flex max-w-full items-center gap-2 rounded-lg border border-emerald-800/60 bg-emerald-950/30 px-2.5 py-1 text-sm text-emerald-50"
+      title={skill.path}
+    >
+      <span className="font-medium">Skill</span>
+      <span className="truncate">{skill.title}</span>
+    </li>
+  );
+}
+
+function visibleActions(
+  actions: AgentAction[] | undefined,
+  skillsUsed: AgentSkillUsed[] | undefined,
+): AgentAction[] {
+  if (!actions?.length) return [];
+  if (!skillsUsed?.length) return actions;
+  return actions.filter((a) => {
+    if (a.tool !== "read_wiki_page") return true;
+    if (/^Used skill\b/i.test(a.label)) return false;
+    return !skillsUsed.some(
+      (s) =>
+        a.label.includes(`“${s.title}”`) ||
+        a.label.includes(`"${s.title}"`),
+    );
+  });
 }
 
 function ApprovalButtons({
@@ -1031,6 +1064,7 @@ export const WikiLlm = memo(function WikiLlm({
         reply?: string;
         actions?: AgentAction[];
         quickActions?: AgentQuickAction[];
+        skillsUsed?: AgentSkillUsed[];
         pendingApproval?: PendingApproval;
         error?: string;
       }>(res);
@@ -1043,6 +1077,7 @@ export const WikiLlm = memo(function WikiLlm({
           content: json.reply || "",
           actions: json.actions ?? [],
           ...(json.quickActions?.length ? { quickActions: json.quickActions } : {}),
+          ...(json.skillsUsed?.length ? { skillsUsed: json.skillsUsed } : {}),
           ...(json.pendingApproval ? { pendingApproval: json.pendingApproval } : {}),
         },
       ];
@@ -2701,19 +2736,34 @@ export const WikiLlm = memo(function WikiLlm({
                                 : "rounded-2xl rounded-bl-md bg-slate-900/80 px-3.5 py-2.5 text-slate-50 ring-1 ring-slate-800/80"
                             }`}
                           >
-                            {m.actions?.length ? (
-                              <ul className="mb-2 flex flex-wrap gap-1.5">
-                                {m.actions.map((a, j) => (
-                                  <li
-                                    key={j}
-                                    className={`rounded-md border px-2 py-0.5 text-sm ${
-                                      a.ok
-                                        ? "border-sky-800/60 bg-sky-950/35 text-sky-100"
-                                        : "border-red-800/60 bg-red-950/35 text-red-100"
-                                    }`}
-                                  >
-                                    {a.label}
-                                  </li>
+                            {(() => {
+                              const acts = visibleActions(m.actions, m.skillsUsed);
+                              return acts.length ? (
+                                <ul className="mb-2 flex flex-wrap gap-1.5">
+                                  {acts.map((a, j) => (
+                                    <li
+                                      key={j}
+                                      className={`rounded-md border px-2 py-0.5 text-sm ${
+                                        a.ok
+                                          ? "border-sky-800/60 bg-sky-950/35 text-sky-100"
+                                          : "border-red-800/60 bg-red-950/35 text-red-100"
+                                      }`}
+                                    >
+                                      {a.label}
+                                    </li>
+                                  ))}
+                                </ul>
+                              ) : null;
+                            })()}
+                            {m.skillsUsed?.length ? (
+                              <ul
+                                className={`mb-2 flex flex-wrap gap-2 whitespace-normal ${
+                                  m.role === "user" ? "justify-end" : "justify-start"
+                                }`}
+                                aria-label="Skills used"
+                              >
+                                {m.skillsUsed.map((s) => (
+                                  <SkillChip key={s.path} skill={s} />
                                 ))}
                               </ul>
                             ) : null}

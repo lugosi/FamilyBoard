@@ -52,6 +52,14 @@ Feature: WikiLLM AI tab
     When I send "House dashboard" (AI tab) or message the Slack bot the same
     Then the assistant calls house_dashboard and shows lights / litter / music / weather when linked
     And the reply includes tappable quick-action chips (web) or a "reply with one" action list (Slack)
+    And on web the reply shows a compact "Skill · House dashboard" clip tag (same shape as file attachment chips)
+
+  Scenario: Skill clip tags when a wiki skill is used
+    Given auth status has wikilmGithubConfigured true and geminiConfigured true
+    And a skill exists under skills/ (e.g. shopping-lists.md)
+    When I send a prompt that matches that skill
+    Then the assistant reads the skill page and the web reply shows a "Skill" clip tag with the skill title
+    And the skill tag is persisted on wall chat sessions like attachments
 
   Scenario: Assistant plays an album or mood on the active speaker
     Given auth status has spotifyLinked true and geminiConfigured true

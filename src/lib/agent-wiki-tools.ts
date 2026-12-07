@@ -1,7 +1,7 @@
 import type { AgentTool, AgentToolContext } from "./agent";
 import { checkRewriteWikiRead, recordWikiRead } from "./agent-wiki-reads";
 import { canReadContextPath, wikiWriteTargetsContext } from "./personal-context-format";
-import { SKILLS_FOLDER, WIKI_CATEGORIES } from "./wiki-format";
+import { isSkillPath, SKILLS_FOLDER, WIKI_CATEGORIES } from "./wiki-format";
 import {
   createWikiPage,
   deleteWikiPage,
@@ -88,6 +88,7 @@ export const wikiTools: AgentTool[] = [
       rememberRead(ctx, page.path, page.sha);
       const content =
         page.body.length > MAX_READ_CHARS ? `${page.body.slice(0, MAX_READ_CHARS)}\n…(truncated)` : page.body;
+      const skill = isSkillPath(page.path);
       return {
         response: {
           path: page.path,
@@ -98,7 +99,7 @@ export const wikiTools: AgentTool[] = [
           sections: page.headings,
           content,
         },
-        label: `Read wiki page “${page.title}”`,
+        label: skill ? `Used skill “${page.title}”` : `Read wiki page “${page.title}”`,
       };
     },
   },
