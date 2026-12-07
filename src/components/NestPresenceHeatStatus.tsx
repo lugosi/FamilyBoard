@@ -2,30 +2,35 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
-  bucketLabel,
   formatQuietRemaining,
-  type OccupancyBucket,
+  intentLabel,
+  type PresenceHeatIntent,
   type PresenceHeatStatus,
 } from "@/lib/nest-presence-heat-format";
 
 type StatusPayload = PresenceHeatStatus & { error?: string };
 
 function summarize(s: PresenceHeatStatus): string {
-  const bucket = bucketLabel(s.bucket as OccupancyBucket);
-  if (s.envKillSwitch) return `Presence heat off (env) · ${bucket}`;
-  if (!s.enabled) return `Presence heat off · would target ${s.desiredTargetF}°F (${bucket})`;
+  const sourceLabel = intentLabel(s.desiredSource as PresenceHeatIntent);
+  const source = `${s.desiredTargetF}°F (${sourceLabel})`;
+  if (s.envKillSwitch) return `Presence heat off (env) · ${sourceLabel}`;
+  if (!s.enabled) return `Presence heat off · would target ${source}`;
   if (s.overrideActive) {
-    return `Presence heat paused (manual) · ${bucket}`;
+    return `Presence heat paused (manual) · ${sourceLabel}`;
   }
   if (s.quietRemainingMs > 0) {
-    return `Presence heat → ${s.desiredTargetF}°F in ${formatQuietRemaining(s.quietRemainingMs)} (${bucket})`;
+    return `Presence heat → ${source} in ${formatQuietRemaining(s.quietRemainingMs)}`;
   }
-  if (s.lastAppliedTargetF != null && s.lastAppliedBucket === s.bucket) {
-    return `Presence heat · ${s.lastAppliedTargetF}°F (${bucket})`;
+  if (s.lastAppliedTargetF != null && s.lastAppliedIntent === s.desiredSource) {
+    return `Presence heat · ${s.lastAppliedTargetF}°F (${sourceLabel})`;
   }
-  if (s.lastSkipReason === "eco_mode") return `Presence heat skipped · Nest Eco (${bucket})`;
-  if (s.lastSkipReason === "offline") return `Presence heat skipped · Nest offline (${bucket})`;
-  return `Presence heat · ${bucket} → ${s.desiredTargetF}°F`;
+  if (s.lastSkipReason === "eco_mode") {
+    return `Presence heat skipped · Nest Eco (${sourceLabel})`;
+  }
+  if (s.lastSkipReason === "offline") {
+    return `Presence heat skipped · Nest offline (${sourceLabel})`;
+  }
+  return `Presence heat · ${source}`;
 }
 
 export function NestPresenceHeatStatus() {
@@ -44,7 +49,7 @@ export function NestPresenceHeatStatus() {
         return;
       }
       setStatus(data);
-    } catch (e) {
+    } catch {
       if (signal?.aborted) return;
       setStatus(null);
     }
@@ -52,11 +57,15 @@ export function NestPresenceHeatStatus() {
 
   useEffect(() => {
     const ac = new AbortController();
-    void refresh(ac.signal);
-    const id = setInterval(() => void refresh(), 30_000);
+    // Defer setState — react-hooks/set-state-in-effect forbids sync updates here.
+    const t = window.setTimeout(() => {
+      void refresh(ac.signal);
+    }, 0);
+    const id = window.setInterval(() => void refresh(), 30_000);
     return () => {
+      window.clearTimeout(t);
       ac.abort();
-      clearInterval(id);
+      window.clearInterval(id);
     };
   }, [refresh]);
 

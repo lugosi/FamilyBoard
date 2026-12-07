@@ -7,7 +7,6 @@ import { getBackgroundGoogleRedirectUri } from "./app-url";
 import { getNestProjectId, requireGoogleOAuthEnv } from "./google";
 import {
   buildPresenceHeatStatus,
-  deriveOccupancyBucket,
   normalizeOverridePauseMinutes,
   normalizeQuietPeriodMinutes,
   planPresenceHeatTick,
@@ -45,11 +44,10 @@ export async function getPresenceHeatStatus(now = new Date()): Promise<PresenceH
     readPresenceHeatStore(),
     readPresenceState(),
   ]);
-  const bucket = deriveOccupancyBucket(presence.people, config.roles);
   return buildPresenceHeatStatus({
     config,
     runtime,
-    bucket,
+    people: presence.people,
     envKillSwitch: isNestPresenceHeatEnvKillSwitch(),
     now,
   });
@@ -181,19 +179,19 @@ export async function tickNestPresenceHeat(now = new Date()): Promise<{
     });
     const runtime = withSuccessfulApply(
       decision.runtime,
-      decision.bucket,
+      decision.intent,
       decision.targetF,
       now,
     );
     await writePresenceHeatStore({ config: stored.config, runtime });
     console.log(
-      `[nest-presence-heat] applied ${decision.bucket} → ${decision.targetF}°F` +
+      `[nest-presence-heat] applied ${decision.intent} → ${decision.targetF}°F` +
         (result.unchanged ? " (unchanged)" : ""),
     );
     return {
       action: "apply",
       reason: decision.reason,
-      bucket: decision.bucket,
+      bucket: decision.intent,
       targetF: decision.targetF,
     };
   } catch (e) {

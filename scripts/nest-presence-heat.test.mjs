@@ -2,15 +2,19 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   DEFAULT_HEAT_RULES,
+  DEFAULT_NIGHT_EMPTY_TARGET_F,
+  DEFAULT_NIGHT_HOME_TARGET_F,
   bucketLabel,
   clampSoftTargetF,
   defaultPresenceHeatConfig,
   defaultRoleForPersonPath,
   deriveOccupancyBucket,
   emptyPresenceHeatRuntime,
+  isInNightWindow,
   nestLooksManuallyChanged,
   planPresenceHeatTick,
   quietRemainingMs,
+  resolveDesiredHeat,
   resolvePresenceHeatRole,
   withManualOverride,
   withSuccessfulApply,
@@ -20,6 +24,15 @@ import {
 const cfg = () => defaultPresenceHeatConfig();
 const people = (...rows) =>
   rows.map(([personPath, home]) => ({ personPath, home }));
+
+/** 10:00am Pacific in December (PST = UTC-8) — daytime. */
+const DAY = new Date("2026-12-07T18:00:00.000Z");
+/** 10:45pm Pacific Dec 7 — inside night window (22:30–06:30). */
+const NIGHT = new Date("2026-12-08T06:45:00.000Z");
+/** 6:00am Pacific — still night (before exclusive 6:30am end). */
+const NIGHT_EARLY_MORNING = new Date("2026-12-08T14:00:00.000Z");
+/** 6:30am Pacific — night ended. */
+const AFTER_NIGHT = new Date("2026-12-08T14:30:00.000Z");
 
 test("default roles: hugo/caroline parents, others kids", () => {
   assert.equal(defaultRoleForPersonPath("members/hugo"), "parent_hugo");
@@ -56,17 +69,57 @@ test("soft clamp 55–72", () => {
   assert.equal(clampSoftTargetF(66, 55, 72), 66);
 });
 
-test("default rule table matches Master locks", () => {
+test("default rule table and night home/empty defaults", () => {
   assert.equal(DEFAULT_HEAT_RULES.nobody_home.targetF, 62);
   assert.equal(DEFAULT_HEAT_RULES.just_hugo.targetF, 66);
   assert.equal(DEFAULT_HEAT_RULES.just_caroline.targetF, 68);
   assert.equal(DEFAULT_HEAT_RULES.both_parents.targetF, 67);
   assert.equal(DEFAULT_HEAT_RULES.at_least_one_kid.targetF, 70);
+  assert.equal(DEFAULT_NIGHT_HOME_TARGET_F, 64);
+  assert.equal(DEFAULT_NIGHT_EMPTY_TARGET_F, 60);
+  const c = cfg();
+  assert.equal(c.nightStartHour, 22);
+  assert.equal(c.nightStartMinute, 30);
+  assert.equal(c.nightEndHour, 6);
+  assert.equal(c.nightEndMinute, 30);
+});
+
+test("night window 10:30pm–6:30am Pacific (exclusive end)", () => {
+  assert.equal(isInNightWindow(DAY, 22, 6, 30, 30), false);
+  assert.equal(isInNightWindow(NIGHT, 22, 6, 30, 30), true);
+  assert.equal(isInNightWindow(NIGHT_EARLY_MORNING, 22, 6, 30, 30), true);
+  assert.equal(isInNightWindow(AFTER_NIGHT, 22, 6, 30, 30), false);
+  // 10:29pm PT = 06:29 UTC Dec 8 — not yet night
+  assert.equal(
+    isInNightWindow(new Date("2026-12-08T06:29:00.000Z"), 22, 6, 30, 30),
+    false,
+  );
+});
+
+test("night overrides daytime buckets with home vs empty only", () => {
+  const config = cfg();
+  const home = resolveDesiredHeat(config, people(["members/hugo", true]), NIGHT);
+  assert.equal(home.nightActive, true);
+  assert.equal(home.intent, "night_home");
+  assert.equal(home.targetF, 64);
+  assert.equal(home.bucket, "just_hugo"); // occupancy still reported
+
+  const kids = resolveDesiredHeat(
+    config,
+    people(["members/maya", true], ["members/hugo", true]),
+    NIGHT,
+  );
+  assert.equal(kids.intent, "night_home");
+  assert.equal(kids.targetF, 64); // not daytime 70
+
+  const empty = resolveDesiredHeat(config, people(["members/hugo", false]), NIGHT);
+  assert.equal(empty.intent, "night_empty");
+  assert.equal(empty.targetF, 60);
 });
 
 test("quiet period waits then applies; bucket flip resets timer", () => {
   const config = { ...cfg(), enabled: true };
-  const t0 = new Date("2026-12-07T18:00:00.000Z");
+  const t0 = DAY;
   const first = planPresenceHeatTick({
     config,
     runtime: emptyPresenceHeatRuntime(),
@@ -75,7 +128,7 @@ test("quiet period waits then applies; bucket flip resets timer", () => {
     envAllowed: true,
   });
   assert.equal(first.action, "wait");
-  assert.equal(first.bucket, "just_hugo");
+  assert.equal(first.intent, "just_hugo");
   assert.ok(first.quietRemainingMs > 14 * 60_000);
 
   const mid = new Date(t0.getTime() + 10 * 60_000);
@@ -88,7 +141,6 @@ test("quiet period waits then applies; bucket flip resets timer", () => {
   });
   assert.equal(waiting.action, "wait");
 
-  // Flip to Caroline — timer resets.
   const flipped = planPresenceHeatTick({
     config,
     runtime: waiting.runtime,
@@ -97,7 +149,7 @@ test("quiet period waits then applies; bucket flip resets timer", () => {
     envAllowed: true,
   });
   assert.equal(flipped.action, "wait");
-  assert.equal(flipped.bucket, "just_caroline");
+  assert.equal(flipped.intent, "just_caroline");
   assert.ok(flipped.quietRemainingMs > 14 * 60_000);
 
   const due = new Date(mid.getTime() + 15 * 60_000);
@@ -111,16 +163,42 @@ test("quiet period waits then applies; bucket flip resets timer", () => {
   assert.equal(apply.action, "apply");
   assert.equal(apply.targetF, 68);
   assert.equal(apply.mode, "HEAT");
+  assert.equal(apply.intent, "just_caroline");
+});
+
+test("night quiet period then applies night_home", () => {
+  const config = { ...cfg(), enabled: true };
+  const first = planPresenceHeatTick({
+    config,
+    runtime: emptyPresenceHeatRuntime(),
+    people: people(["members/hugo", true]),
+    now: NIGHT,
+    envAllowed: true,
+  });
+  assert.equal(first.action, "wait");
+  assert.equal(first.intent, "night_home");
+  assert.equal(first.desiredTargetF, 64);
+
+  const due = new Date(NIGHT.getTime() + 15 * 60_000);
+  const apply = planPresenceHeatTick({
+    config,
+    runtime: first.runtime,
+    people: people(["members/hugo", true]),
+    now: due,
+    envAllowed: true,
+  });
+  assert.equal(apply.action, "apply");
+  assert.equal(apply.intent, "night_home");
+  assert.equal(apply.targetF, 64);
 });
 
 test("disabled and env kill-switch never apply", () => {
   const config = { ...cfg(), enabled: false };
-  const now = new Date("2026-12-07T18:00:00.000Z");
   const off = planPresenceHeatTick({
     config,
     runtime: emptyPresenceHeatRuntime(),
     people: people(["members/hugo", true]),
-    now,
+    now: DAY,
     envAllowed: true,
   });
   assert.equal(off.action, "skip");
@@ -130,7 +208,7 @@ test("disabled and env kill-switch never apply", () => {
     config: { ...cfg(), enabled: true },
     runtime: emptyPresenceHeatRuntime(),
     people: people(["members/hugo", true]),
-    now,
+    now: DAY,
     envAllowed: false,
   });
   assert.equal(killed.action, "skip");
@@ -139,7 +217,7 @@ test("disabled and env kill-switch never apply", () => {
 
 test("manual override pauses for 60 minutes", () => {
   const config = { ...cfg(), enabled: true, overridePauseMinutes: 60 };
-  const now = new Date("2026-12-07T18:00:00.000Z");
+  const now = DAY;
   let runtime = withSuccessfulApply(
     emptyPresenceHeatRuntime(),
     "just_hugo",
@@ -166,13 +244,12 @@ test("manual override pauses for 60 minutes", () => {
     now: new Date(now.getTime() + 61 * 60_000),
     envAllowed: true,
   });
-  // Already applied same bucket/target → noop after override expires.
   assert.equal(after.action, "noop");
 });
 
 test("live Nest drift starts override", () => {
   const config = { ...cfg(), enabled: true };
-  const now = new Date("2026-12-07T18:00:00.000Z");
+  const now = DAY;
   const runtime = withSuccessfulApply(emptyPresenceHeatRuntime(), "just_hugo", 66, now);
   const decision = planPresenceHeatTick({
     config,
@@ -189,10 +266,9 @@ test("live Nest drift starts override", () => {
 
 test("eco and offline skip without clearing Eco", () => {
   const config = { ...cfg(), enabled: true };
-  const now = new Date("2026-12-07T18:00:00.000Z");
+  const now = DAY;
   const runtime = emptyPresenceHeatRuntime();
-  // Force quiet already elapsed by pre-pending.
-  runtime.pendingBucket = "nobody_home";
+  runtime.pendingIntent = "nobody_home";
   runtime.pendingSince = new Date(now.getTime() - 20 * 60_000).toISOString();
 
   const eco = planPresenceHeatTick({
@@ -241,7 +317,7 @@ test("quietRemainingMs and labels", () => {
   const now = new Date("2026-12-07T18:15:00.000Z");
   const remaining = quietRemainingMs(
     {
-      pendingBucket: "just_hugo",
+      pendingIntent: "just_hugo",
       pendingSince: "2026-12-07T18:00:00.000Z",
     },
     "just_hugo",
@@ -253,7 +329,7 @@ test("quietRemainingMs and labels", () => {
   assert.equal(resolvePresenceHeatRole("members/maya", { "members/maya": "kid" }), "kid");
 });
 
-test("store normalize defaults enabled false and soft 55–72", () => {
+test("store normalize defaults: off, soft 55–72, night 10:30–6:30 / 64+60", () => {
   const stored = normalizeStoredPresenceHeat({});
   assert.equal(stored.config.enabled, false);
   assert.equal(stored.config.quietPeriodMinutes, 15);
@@ -261,4 +337,11 @@ test("store normalize defaults enabled false and soft 55–72", () => {
   assert.equal(stored.config.softMinF, 55);
   assert.equal(stored.config.softMaxF, 72);
   assert.equal(stored.config.rules.just_hugo.targetF, 66);
+  assert.equal(stored.config.nightEnabled, true);
+  assert.equal(stored.config.nightStartHour, 22);
+  assert.equal(stored.config.nightStartMinute, 30);
+  assert.equal(stored.config.nightEndHour, 6);
+  assert.equal(stored.config.nightEndMinute, 30);
+  assert.equal(stored.config.nightHomeTargetF, 64);
+  assert.equal(stored.config.nightEmptyTargetF, 60);
 });

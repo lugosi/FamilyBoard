@@ -33,6 +33,19 @@ export const DEFAULT_SOFT_MAX_F = 72;
 /** Ignore ±1°F drift when deciding the Nest was changed by a human. */
 export const OVERRIDE_TARGET_EPSILON_F = 1;
 
+/** Night window is always Pacific wall-clock (family home zone). */
+export const PRESENCE_HEAT_TIME_ZONE = "America/Los_Angeles";
+/** Inclusive start — Master: 10:30pm Pacific. */
+export const DEFAULT_NIGHT_START_HOUR = 22;
+export const DEFAULT_NIGHT_START_MINUTE = 30;
+/** Exclusive end — Master: 6:30am Pacific (morning end; not 6:30pm). */
+export const DEFAULT_NIGHT_END_HOUR = 6;
+export const DEFAULT_NIGHT_END_MINUTE = 30;
+/** Night + anyone home (Master: ~64°). Not the daytime per-person table. */
+export const DEFAULT_NIGHT_HOME_TARGET_F = 64;
+/** Night + empty house (Master: ~58–60°; pick 60 within soft 55–72). */
+export const DEFAULT_NIGHT_EMPTY_TARGET_F = 60;
+
 export type PresenceHeatRule = {
   mode: "HEAT";
   targetF: number;
@@ -46,6 +59,11 @@ export const DEFAULT_HEAT_RULES: Record<OccupancyBucket, PresenceHeatRule> = {
   at_least_one_kid: { mode: "HEAT", targetF: 70 },
 };
 
+/** Quiet-period / apply intent: daytime occupancy bucket, or night home/empty. */
+export type PresenceHeatIntent = OccupancyBucket | "night_home" | "night_empty";
+
+export const NIGHT_INTENTS = ["night_home", "night_empty"] as const;
+
 export type PresenceHeatPerson = {
   personPath: string;
   home: boolean;
@@ -58,15 +76,30 @@ export type PresenceHeatConfig = {
   overridePauseMinutes: number;
   softMinF: number;
   softMaxF: number;
+  /** When true (default), night window overrides occupancy setpoints. */
+  nightEnabled: boolean;
+  /** Pacific start hour 0–23 (default 22 = 10pm). */
+  nightStartHour: number;
+  /** Pacific start minute 0–59 (default 30 → 10:30pm). */
+  nightStartMinute: number;
+  /** Pacific end hour 0–23 (default 6 = 6am). */
+  nightEndHour: number;
+  /** Pacific end minute 0–59 (default 30 → 6:30am). Exclusive end. */
+  nightEndMinute: number;
+  /** Night setpoint when anyone mapped is home. */
+  nightHomeTargetF: number;
+  /** Night setpoint when house is empty. */
+  nightEmptyTargetF: number;
   /** personPath → role; missing keys use defaultRoleForPersonPath. */
   roles: Record<string, PresenceHeatRole>;
   rules: Record<OccupancyBucket, PresenceHeatRule>;
 };
 
 export type PresenceHeatRuntime = {
-  pendingBucket: OccupancyBucket | null;
+  /** Pending quiet-period intent (day bucket or night_home / night_empty). */
+  pendingIntent: PresenceHeatIntent | null;
   pendingSince: string | null;
-  lastAppliedBucket: OccupancyBucket | null;
+  lastAppliedIntent: PresenceHeatIntent | null;
   lastAppliedAt: string | null;
   lastAppliedMode: "HEAT" | null;
   lastAppliedTargetF: number | null;
@@ -82,11 +115,13 @@ export type PresenceHeatStatus = {
   envKillSwitch: boolean;
   active: boolean;
   bucket: OccupancyBucket;
-  pendingBucket: OccupancyBucket | null;
+  nightActive: boolean;
+  desiredSource: PresenceHeatIntent;
+  pendingIntent: PresenceHeatIntent | null;
   quietRemainingMs: number;
   overrideActive: boolean;
   overrideUntil: string | null;
-  lastAppliedBucket: OccupancyBucket | null;
+  lastAppliedIntent: PresenceHeatIntent | null;
   lastAppliedAt: string | null;
   lastAppliedTargetF: number | null;
   desiredTargetF: number;
@@ -96,6 +131,13 @@ export type PresenceHeatStatus = {
   overridePauseMinutes: number;
   softMinF: number;
   softMaxF: number;
+  nightEnabled: boolean;
+  nightStartHour: number;
+  nightStartMinute: number;
+  nightEndHour: number;
+  nightEndMinute: number;
+  nightHomeTargetF: number;
+  nightEmptyTargetF: number;
 };
 
 export type PresenceHeatTickDecision =
@@ -103,6 +145,7 @@ export type PresenceHeatTickDecision =
       action: "noop";
       reason: string;
       bucket: OccupancyBucket;
+      intent: PresenceHeatIntent;
       desiredTargetF: number;
       runtime: PresenceHeatRuntime;
     }
@@ -110,6 +153,7 @@ export type PresenceHeatTickDecision =
       action: "wait";
       reason: string;
       bucket: OccupancyBucket;
+      intent: PresenceHeatIntent;
       desiredTargetF: number;
       quietRemainingMs: number;
       runtime: PresenceHeatRuntime;
@@ -118,6 +162,7 @@ export type PresenceHeatTickDecision =
       action: "apply";
       reason: string;
       bucket: OccupancyBucket;
+      intent: PresenceHeatIntent;
       mode: "HEAT";
       targetF: number;
       runtime: PresenceHeatRuntime;
@@ -126,15 +171,16 @@ export type PresenceHeatTickDecision =
       action: "skip";
       reason: string;
       bucket: OccupancyBucket;
+      intent: PresenceHeatIntent;
       desiredTargetF: number;
       runtime: PresenceHeatRuntime;
     };
 
 export function emptyPresenceHeatRuntime(): PresenceHeatRuntime {
   return {
-    pendingBucket: null,
+    pendingIntent: null,
     pendingSince: null,
-    lastAppliedBucket: null,
+    lastAppliedIntent: null,
     lastAppliedAt: null,
     lastAppliedMode: null,
     lastAppliedTargetF: null,
@@ -152,6 +198,13 @@ export function defaultPresenceHeatConfig(): PresenceHeatConfig {
     overridePauseMinutes: DEFAULT_OVERRIDE_PAUSE_MINUTES,
     softMinF: DEFAULT_SOFT_MIN_F,
     softMaxF: DEFAULT_SOFT_MAX_F,
+    nightEnabled: true,
+    nightStartHour: DEFAULT_NIGHT_START_HOUR,
+    nightStartMinute: DEFAULT_NIGHT_START_MINUTE,
+    nightEndHour: DEFAULT_NIGHT_END_HOUR,
+    nightEndMinute: DEFAULT_NIGHT_END_MINUTE,
+    nightHomeTargetF: DEFAULT_NIGHT_HOME_TARGET_F,
+    nightEmptyTargetF: DEFAULT_NIGHT_EMPTY_TARGET_F,
     roles: {},
     rules: { ...DEFAULT_HEAT_RULES },
   };
@@ -235,6 +288,108 @@ export function ruleTargetF(
   return clampSoftTargetF(rule.targetF, config.softMinF, config.softMaxF);
 }
 
+/** Pacific wall-clock hour/minute for night window checks. */
+export function pacificHourMinute(
+  now: Date,
+  timeZone: string = PRESENCE_HEAT_TIME_ZONE,
+): { hour: number; minute: number } {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hour: "numeric",
+    minute: "numeric",
+    hourCycle: "h23",
+  }).formatToParts(now);
+  const hour = Number(parts.find((p) => p.type === "hour")?.value ?? NaN);
+  const minute = Number(parts.find((p) => p.type === "minute")?.value ?? NaN);
+  return {
+    hour: Number.isFinite(hour) ? hour : now.getUTCHours(),
+    minute: Number.isFinite(minute) ? minute : now.getUTCMinutes(),
+  };
+}
+
+function clampHour(h: number): number {
+  return ((Math.round(h) % 24) + 24) % 24;
+}
+
+function clampMinute(m: number): number {
+  if (!Number.isFinite(m)) return 0;
+  return Math.min(59, Math.max(0, Math.round(m)));
+}
+
+/** Minutes from midnight in a zone (0–1439). */
+export function pacificMinutesOfDay(
+  now: Date,
+  timeZone: string = PRESENCE_HEAT_TIME_ZONE,
+): number {
+  const { hour, minute } = pacificHourMinute(now, timeZone);
+  return hour * 60 + minute;
+}
+
+/**
+ * Night window in Pacific wall-clock with minute precision.
+ * Default wrap: 22:30 → 06:30 means minuteOfDay >= 22:30 OR < 06:30.
+ * End is exclusive. Same-day windows use [start, end).
+ */
+export function isInNightWindow(
+  now: Date,
+  startHour: number,
+  endHour: number,
+  startMinute: number = 0,
+  endMinute: number = 0,
+  timeZone: string = PRESENCE_HEAT_TIME_ZONE,
+): boolean {
+  const start = clampHour(startHour) * 60 + clampMinute(startMinute);
+  const end = clampHour(endHour) * 60 + clampMinute(endMinute);
+  if (start === end) return false;
+  const tod = pacificMinutesOfDay(now, timeZone);
+  if (start < end) return tod >= start && tod < end;
+  return tod >= start || tod < end;
+}
+
+/** True when any mapped presence person is home (night does not use daytime bucket table). */
+export function anyoneHome(people: PresenceHeatPerson[]): boolean {
+  return people.some((p) => p.home);
+}
+
+/**
+ * Desired setpoint + intent. Night window (when enabled) **overrides**
+ * daytime occupancy buckets with a binary home/empty night setpoint.
+ * Quiet period / manual override / Eco still gate applies.
+ */
+export function resolveDesiredHeat(
+  config: PresenceHeatConfig,
+  people: PresenceHeatPerson[],
+  now: Date,
+): { bucket: OccupancyBucket; intent: PresenceHeatIntent; targetF: number; nightActive: boolean } {
+  const bucket = deriveOccupancyBucket(people, config.roles);
+  const nightActive =
+    config.nightEnabled &&
+    isInNightWindow(
+      now,
+      config.nightStartHour,
+      config.nightEndHour,
+      config.nightStartMinute,
+      config.nightEndMinute,
+    );
+  if (nightActive) {
+    const home = anyoneHome(people);
+    const intent: PresenceHeatIntent = home ? "night_home" : "night_empty";
+    const raw = home ? config.nightHomeTargetF : config.nightEmptyTargetF;
+    return {
+      bucket,
+      intent,
+      targetF: clampSoftTargetF(raw, config.softMinF, config.softMaxF),
+      nightActive: true,
+    };
+  }
+  return {
+    bucket,
+    intent: bucket,
+    targetF: ruleTargetF(bucket, config),
+    nightActive: false,
+  };
+}
+
 export function isOverrideActive(
   runtime: Pick<PresenceHeatRuntime, "overrideUntil">,
   now: Date,
@@ -245,12 +400,14 @@ export function isOverrideActive(
 }
 
 export function quietRemainingMs(
-  runtime: Pick<PresenceHeatRuntime, "pendingBucket" | "pendingSince">,
-  bucket: OccupancyBucket,
+  runtime: Pick<PresenceHeatRuntime, "pendingIntent" | "pendingSince">,
+  intent: PresenceHeatIntent,
   quietPeriodMinutes: number,
   now: Date,
 ): number {
-  if (runtime.pendingBucket !== bucket || !runtime.pendingSince) return quietPeriodMinutes * 60_000;
+  if (runtime.pendingIntent !== intent || !runtime.pendingSince) {
+    return quietPeriodMinutes * 60_000;
+  }
   const since = Date.parse(runtime.pendingSince);
   if (!Number.isFinite(since)) return quietPeriodMinutes * 60_000;
   const elapsed = now.getTime() - since;
@@ -277,7 +434,7 @@ export function withManualOverride(
   return {
     ...runtime,
     overrideUntil: until,
-    pendingBucket: null,
+    pendingIntent: null,
     pendingSince: null,
     lastSkipReason: "manual_override",
   };
@@ -304,20 +461,21 @@ export function planPresenceHeatTick(input: PlanPresenceHeatTickInput): Presence
     ...input.runtime,
     lastTickAt: now.toISOString(),
   };
-  const bucket = deriveOccupancyBucket(people, config.roles);
-  const desiredTargetF = ruleTargetF(bucket, config);
+  const desired = resolveDesiredHeat(config, people, now);
+  const { bucket, intent, targetF: desiredTargetF } = desired;
 
   if (!envAllowed) {
     runtime = {
       ...runtime,
       lastSkipReason: "env_kill_switch",
-      pendingBucket: null,
+      pendingIntent: null,
       pendingSince: null,
     };
     return {
       action: "skip",
       reason: "env_kill_switch",
       bucket,
+      intent,
       desiredTargetF,
       runtime,
     };
@@ -327,13 +485,14 @@ export function planPresenceHeatTick(input: PlanPresenceHeatTickInput): Presence
     runtime = {
       ...runtime,
       lastSkipReason: "disabled",
-      pendingBucket: null,
+      pendingIntent: null,
       pendingSince: null,
     };
     return {
       action: "skip",
       reason: "disabled",
       bucket,
+      intent,
       desiredTargetF,
       runtime,
     };
@@ -351,6 +510,7 @@ export function planPresenceHeatTick(input: PlanPresenceHeatTickInput): Presence
       action: "skip",
       reason: "manual_override_detected",
       bucket,
+      intent,
       desiredTargetF,
       runtime,
     };
@@ -362,6 +522,7 @@ export function planPresenceHeatTick(input: PlanPresenceHeatTickInput): Presence
       action: "skip",
       reason: "override_active",
       bucket,
+      intent,
       desiredTargetF,
       runtime,
     };
@@ -378,6 +539,7 @@ export function planPresenceHeatTick(input: PlanPresenceHeatTickInput): Presence
       action: "skip",
       reason: "eco_mode",
       bucket,
+      intent,
       desiredTargetF,
       runtime,
     };
@@ -389,19 +551,20 @@ export function planPresenceHeatTick(input: PlanPresenceHeatTickInput): Presence
       action: "skip",
       reason: "offline",
       bucket,
+      intent,
       desiredTargetF,
       runtime,
     };
   }
 
   if (
-    runtime.lastAppliedBucket === bucket &&
+    runtime.lastAppliedIntent === intent &&
     runtime.lastAppliedTargetF === desiredTargetF &&
     runtime.lastAppliedMode === "HEAT"
   ) {
     runtime = {
       ...runtime,
-      pendingBucket: null,
+      pendingIntent: null,
       pendingSince: null,
       lastSkipReason: null,
     };
@@ -409,15 +572,16 @@ export function planPresenceHeatTick(input: PlanPresenceHeatTickInput): Presence
       action: "noop",
       reason: "already_applied",
       bucket,
+      intent,
       desiredTargetF,
       runtime,
     };
   }
 
-  if (runtime.pendingBucket !== bucket) {
+  if (runtime.pendingIntent !== intent) {
     runtime = {
       ...runtime,
-      pendingBucket: bucket,
+      pendingIntent: intent,
       pendingSince: now.toISOString(),
       lastSkipReason: null,
     };
@@ -425,7 +589,7 @@ export function planPresenceHeatTick(input: PlanPresenceHeatTickInput): Presence
 
   const remaining = quietRemainingMs(
     runtime,
-    bucket,
+    intent,
     config.quietPeriodMinutes,
     now,
   );
@@ -435,6 +599,7 @@ export function planPresenceHeatTick(input: PlanPresenceHeatTickInput): Presence
       action: "wait",
       reason: "quiet_period",
       bucket,
+      intent,
       desiredTargetF,
       quietRemainingMs: remaining,
       runtime,
@@ -443,8 +608,12 @@ export function planPresenceHeatTick(input: PlanPresenceHeatTickInput): Presence
 
   return {
     action: "apply",
-    reason: "quiet_period_elapsed",
+    reason:
+      intent === "night_home" || intent === "night_empty"
+        ? "night_quiet_period_elapsed"
+        : "quiet_period_elapsed",
     bucket,
+    intent,
     mode: "HEAT",
     targetF: desiredTargetF,
     runtime,
@@ -454,15 +623,15 @@ export function planPresenceHeatTick(input: PlanPresenceHeatTickInput): Presence
 /** After a successful Nest write from automation. */
 export function withSuccessfulApply(
   runtime: PresenceHeatRuntime,
-  bucket: OccupancyBucket,
+  intent: PresenceHeatIntent,
   targetF: number,
   now: Date,
 ): PresenceHeatRuntime {
   return {
     ...runtime,
-    pendingBucket: null,
+    pendingIntent: null,
     pendingSince: null,
-    lastAppliedBucket: bucket,
+    lastAppliedIntent: intent,
     lastAppliedAt: now.toISOString(),
     lastAppliedMode: "HEAT",
     lastAppliedTargetF: targetF,
@@ -475,35 +644,56 @@ export function withSuccessfulApply(
 export function buildPresenceHeatStatus(args: {
   config: PresenceHeatConfig;
   runtime: PresenceHeatRuntime;
-  bucket: OccupancyBucket;
+  people: PresenceHeatPerson[];
   envKillSwitch: boolean;
   now: Date;
 }): PresenceHeatStatus {
-  const { config, runtime, bucket, envKillSwitch, now } = args;
+  const { config, runtime, people, envKillSwitch, now } = args;
+  const desired = resolveDesiredHeat(config, people, now);
   const overrideActive = isOverrideActive(runtime, now);
   const quietRemaining =
-    runtime.pendingBucket === bucket && !overrideActive && config.enabled && !envKillSwitch
-      ? quietRemainingMs(runtime, bucket, config.quietPeriodMinutes, now)
+    runtime.pendingIntent === desired.intent &&
+    !overrideActive &&
+    config.enabled &&
+    !envKillSwitch
+      ? quietRemainingMs(runtime, desired.intent, config.quietPeriodMinutes, now)
       : 0;
   return {
     enabled: config.enabled,
     envKillSwitch,
     active: config.enabled && !envKillSwitch,
-    bucket,
-    pendingBucket: runtime.pendingBucket,
+    bucket: desired.bucket,
+    nightActive: desired.nightActive,
+    desiredSource: desired.intent,
+    pendingIntent: runtime.pendingIntent,
     quietRemainingMs: quietRemaining,
     overrideActive,
     overrideUntil: overrideActive ? runtime.overrideUntil : null,
-    lastAppliedBucket: runtime.lastAppliedBucket,
+    lastAppliedIntent: runtime.lastAppliedIntent,
     lastAppliedAt: runtime.lastAppliedAt,
     lastAppliedTargetF: runtime.lastAppliedTargetF,
-    desiredTargetF: ruleTargetF(bucket, config),
+    desiredTargetF: desired.targetF,
     lastSkipReason: runtime.lastSkipReason,
     lastError: runtime.lastError,
     quietPeriodMinutes: config.quietPeriodMinutes,
     overridePauseMinutes: config.overridePauseMinutes,
     softMinF: config.softMinF,
     softMaxF: config.softMaxF,
+    nightEnabled: config.nightEnabled,
+    nightStartHour: config.nightStartHour,
+    nightStartMinute: config.nightStartMinute,
+    nightEndHour: config.nightEndHour,
+    nightEndMinute: config.nightEndMinute,
+    nightHomeTargetF: clampSoftTargetF(
+      config.nightHomeTargetF,
+      config.softMinF,
+      config.softMaxF,
+    ),
+    nightEmptyTargetF: clampSoftTargetF(
+      config.nightEmptyTargetF,
+      config.softMinF,
+      config.softMaxF,
+    ),
   };
 }
 
@@ -592,10 +782,25 @@ function parseRoles(raw: unknown): Record<string, PresenceHeatRole> {
   return out;
 }
 
-function parseBucket(raw: unknown): OccupancyBucket | null {
-  return typeof raw === "string" && (OCCUPANCY_BUCKETS as readonly string[]).includes(raw)
-    ? (raw as OccupancyBucket)
-    : null;
+function parseIntent(raw: unknown): PresenceHeatIntent | null {
+  if (typeof raw !== "string") return null;
+  if ((OCCUPANCY_BUCKETS as readonly string[]).includes(raw)) return raw as OccupancyBucket;
+  if (raw === "night_home" || raw === "night_empty") return raw;
+  // Legacy single "night" → treat as night_home for migration.
+  if (raw === "night") return "night_home";
+  return null;
+}
+
+function normalizeClockHour(raw: unknown, fallback: number): number {
+  const n = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return clampHour(n);
+}
+
+function normalizeClockMinute(raw: unknown, fallback: number): number {
+  const n = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return clampMinute(n);
 }
 
 function parseRuntime(raw: unknown): PresenceHeatRuntime {
@@ -606,10 +811,15 @@ function parseRuntime(raw: unknown): PresenceHeatRuntime {
     typeof v === "string" && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : null;
   const num = (v: unknown) =>
     typeof v === "number" && Number.isFinite(v) ? Math.round(v) : null;
+  // Migrate legacy pendingBucket / lastAppliedBucket fields.
+  const pendingIntent =
+    parseIntent(o.pendingIntent) ?? parseIntent(o.pendingBucket);
+  const lastAppliedIntent =
+    parseIntent(o.lastAppliedIntent) ?? parseIntent(o.lastAppliedBucket);
   return {
-    pendingBucket: parseBucket(o.pendingBucket),
+    pendingIntent,
     pendingSince: iso(o.pendingSince),
-    lastAppliedBucket: parseBucket(o.lastAppliedBucket),
+    lastAppliedIntent,
     lastAppliedAt: iso(o.lastAppliedAt),
     lastAppliedMode: o.lastAppliedMode === "HEAT" ? "HEAT" : null,
     lastAppliedTargetF: num(o.lastAppliedTargetF),
@@ -632,12 +842,34 @@ function parseConfig(raw: unknown): PresenceHeatConfig {
   for (const bucket of OCCUPANCY_BUCKETS) {
     rules[bucket] = parseRule(rulesIn[bucket], DEFAULT_HEAT_RULES[bucket]);
   }
+  // Legacy single nightTargetF → both home/empty until split fields exist.
+  const legacyNight =
+    typeof o.nightTargetF === "number" && Number.isFinite(o.nightTargetF)
+      ? Math.round(o.nightTargetF)
+      : null;
+  const nightHomeRaw =
+    typeof o.nightHomeTargetF === "number" && Number.isFinite(o.nightHomeTargetF)
+      ? Math.round(o.nightHomeTargetF)
+      : (legacyNight ?? DEFAULT_NIGHT_HOME_TARGET_F);
+  const nightEmptyRaw =
+    typeof o.nightEmptyTargetF === "number" && Number.isFinite(o.nightEmptyTargetF)
+      ? Math.round(o.nightEmptyTargetF)
+      : legacyNight != null
+        ? Math.min(legacyNight, DEFAULT_NIGHT_EMPTY_TARGET_F)
+        : DEFAULT_NIGHT_EMPTY_TARGET_F;
   return {
     enabled: o.enabled === true,
     quietPeriodMinutes: normalizeQuietPeriodMinutes(o.quietPeriodMinutes),
     overridePauseMinutes: normalizeOverridePauseMinutes(o.overridePauseMinutes),
     softMinF,
     softMaxF,
+    nightEnabled: o.nightEnabled !== false,
+    nightStartHour: normalizeClockHour(o.nightStartHour, DEFAULT_NIGHT_START_HOUR),
+    nightStartMinute: normalizeClockMinute(o.nightStartMinute, DEFAULT_NIGHT_START_MINUTE),
+    nightEndHour: normalizeClockHour(o.nightEndHour, DEFAULT_NIGHT_END_HOUR),
+    nightEndMinute: normalizeClockMinute(o.nightEndMinute, DEFAULT_NIGHT_END_MINUTE),
+    nightHomeTargetF: clampSoftTargetF(nightHomeRaw, softMinF, softMaxF),
+    nightEmptyTargetF: clampSoftTargetF(nightEmptyRaw, softMinF, softMaxF),
     roles: parseRoles(o.roles),
     rules,
   };
@@ -654,8 +886,10 @@ export function normalizeStoredPresenceHeat(raw: unknown): StoredPresenceHeat {
     o.runtime && typeof o.runtime === "object"
       ? o.runtime
       : {
+          pendingIntent: o.pendingIntent,
           pendingBucket: o.pendingBucket,
           pendingSince: o.pendingSince,
+          lastAppliedIntent: o.lastAppliedIntent,
           lastAppliedBucket: o.lastAppliedBucket,
           lastAppliedAt: o.lastAppliedAt,
           lastAppliedMode: o.lastAppliedMode,
@@ -669,4 +903,10 @@ export function normalizeStoredPresenceHeat(raw: unknown): StoredPresenceHeat {
     config: parseConfig(configRaw),
     runtime: parseRuntime(runtimeRaw),
   };
+}
+
+export function intentLabel(intent: PresenceHeatIntent): string {
+  if (intent === "night_home") return "Night (someone home)";
+  if (intent === "night_empty") return "Night (empty)";
+  return bucketLabel(intent);
 }
