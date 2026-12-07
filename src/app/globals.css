@@ -203,6 +203,28 @@ html[data-theme="github"] {
   -webkit-overflow-scrolling: touch;
 }
 
+/**
+ * Compact calendar paint containment — keep day-cell layout/style work local
+ * so a dense 3-week grid + weather icons does less whole-board invalidation
+ * on Pi / wall Chromium.
+ */
+.fb-cal-grid {
+  contain: layout;
+}
+.fb-cal-day {
+  contain: layout style;
+}
+
+/**
+ * Night greyscale: isolate the filtered layer so the CSS filter does not force
+ * the browser to repaint Oneko / nav chrome outside the board surface.
+ */
+.fb-board-night-greyscale {
+  isolation: isolate;
+  filter: grayscale(1);
+  contain: paint;
+}
+
 .board-scrollbar::-webkit-scrollbar {
   width: 6px;
   height: 6px;

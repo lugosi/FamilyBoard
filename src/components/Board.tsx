@@ -508,6 +508,10 @@ function SpotifyAlbumTitleIcon({ coverUrl }: { coverUrl?: string }) {
       <img
         src={coverUrl}
         alt=""
+        width={36}
+        height={36}
+        decoding="async"
+        loading="lazy"
         className={`${WIDGET_TITLE_ICON} rounded-lg object-cover shadow-sm ring-1 ring-slate-700/80`}
       />
     );
@@ -675,6 +679,196 @@ function ClockWidget({
           </div>
         </div>
       ) : null}
+    </section>
+  );
+}
+
+/**
+ * Owns the minute weather clock (night icon + day-parts) so Board does not
+ * re-render the calendar megatree every 60s for sunrise/sunset flips.
+ */
+function WeatherWidget({
+  collapsed,
+  onToggleCollapse,
+  onRefresh,
+  configured,
+  current,
+  todayForecast,
+  hourlyNext18,
+  sunByDate,
+}: {
+  collapsed: boolean;
+  onToggleCollapse: () => void;
+  onRefresh: () => void;
+  configured: boolean;
+  current:
+    | {
+        temperatureF?: number;
+        humidity?: number;
+        code?: number;
+        windMph?: number;
+      }
+    | undefined;
+  todayForecast: DailyForecast | undefined;
+  hourlyNext18: WeatherHourlyPoint[] | undefined;
+  sunByDate: Record<string, SunTimes> | undefined;
+}) {
+  const [now, setNow] = useState(() => new Date());
+  const documentVisible = useDocumentVisible();
+  useEffect(() => {
+    if (!documentVisible) return;
+    const tick = () => setNow(new Date());
+    tick();
+    const msToNextMinute = 60_000 - (Date.now() % 60_000) + 50;
+    let intervalId = 0;
+    const timeoutId = window.setTimeout(() => {
+      tick();
+      intervalId = window.setInterval(tick, 60_000);
+    }, msToNextMinute);
+    return () => {
+      window.clearTimeout(timeoutId);
+      if (intervalId) window.clearInterval(intervalId);
+    };
+  }, [documentVisible]);
+
+  const weatherIconIsNight = useMemo(
+    () => isNightForWeatherIcon(now, sunByDate),
+    [now, sunByDate],
+  );
+  const weatherDayParts = useMemo(
+    () => summarizeWeatherDayParts(hourlyNext18, now, 3),
+    [hourlyNext18, now],
+  );
+
+  return (
+    <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 shadow-lg shadow-slate-950/40 sm:rounded-2xl sm:p-4">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2.5">
+          {collapsed ? (
+            current ? (
+              <WeatherIcon
+                code={Number(current.code ?? 0)}
+                isNight={weatherIconIsNight}
+                className={`${WIDGET_TITLE_ICON} text-sky-300`}
+              />
+            ) : (
+              <div
+                className={`${WIDGET_TITLE_ICON} rounded-lg border border-slate-700/80 bg-slate-950/50`}
+                aria-hidden
+              />
+            )
+          ) : null}
+          <h2 className="truncate text-xl font-medium text-white sm:text-2xl">
+            Weather
+          </h2>
+        </div>
+        <div className="flex shrink-0 items-center gap-3">
+          <button
+            type="button"
+            className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800/70 hover:text-white"
+            onClick={onRefresh}
+            aria-label="Refresh weather"
+            title="Refresh weather"
+          >
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              className="h-5 w-5"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+              <path d="M21 3v6h-6" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800/70 hover:text-white"
+            onClick={onToggleCollapse}
+            aria-label={collapsed ? "Expand weather" : "Collapse weather"}
+            title={collapsed ? "Expand weather" : "Collapse weather"}
+          >
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              className="h-5 w-5"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              {collapsed ? (
+                <path d="M6 15l6-6 6 6" />
+              ) : (
+                <path d="M6 9l6 6 6-6" />
+              )}
+            </svg>
+          </button>
+        </div>
+      </div>
+      {collapsed ? null : !configured ? (
+        <p className="mt-3 text-base text-slate-400 sm:text-lg">
+          Set{" "}
+          <code className="rounded bg-slate-800 px-1 py-0.5 text-slate-200">
+            WEATHER_LAT
+          </code>{" "}
+          and{" "}
+          <code className="rounded bg-slate-800 px-1 py-0.5 text-slate-200">
+            WEATHER_LON
+          </code>
+          .
+        </p>
+      ) : current ? (
+        <div className="mt-2 space-y-2">
+          <div className="flex items-center gap-3">
+            <p className="text-4xl font-semibold leading-none tabular-nums text-white sm:text-5xl">
+              {Math.round(current.temperatureF ?? 0)}°
+            </p>
+            <WeatherIcon
+              code={Number(current.code ?? 0)}
+              isNight={weatherIconIsNight}
+              className="h-9 w-9 shrink-0 text-sky-200 sm:h-10 sm:w-10"
+            />
+            <div className="min-w-0 flex-1 leading-tight">
+              <p className="truncate text-base font-medium text-slate-100 sm:text-lg">
+                {wmoLabel(Number(current.code ?? 0))}
+              </p>
+              {todayForecast &&
+              typeof todayForecast.minF === "number" &&
+              typeof todayForecast.maxF === "number" ? (
+                <p className="truncate text-sm tabular-nums text-slate-300 sm:text-base">
+                  <span className="font-semibold text-white">
+                    {Math.round(todayForecast.maxF)}°
+                  </span>
+                  <span className="text-slate-500"> / </span>
+                  <span>{Math.round(todayForecast.minF)}°</span>
+                  {typeof todayForecast.precipChance === "number" &&
+                  todayForecast.precipChance >= 20 ? (
+                    <span className="ml-2 text-sky-300">
+                      {todayForecast.precipChance}% rain
+                    </span>
+                  ) : null}
+                </p>
+              ) : null}
+            </div>
+          </div>
+          {weatherDayParts.length > 0 ? (
+            <WeatherDayParts parts={weatherDayParts} />
+          ) : null}
+          <p className="truncate text-xs tabular-nums text-slate-400 sm:text-sm">
+            Humidity {Math.round(current.humidity ?? 0)}% · Wind{" "}
+            {Math.round(current.windMph ?? 0)} mph
+          </p>
+        </div>
+      ) : (
+        <p className="mt-3 text-base text-slate-400 sm:text-lg">
+          Loading weather…
+        </p>
+      )}
     </section>
   );
 }
@@ -1278,8 +1472,14 @@ export const Board = memo(function Board({
   const [calendars, setCalendars] = useState<CalendarOption[]>([]);
   const [selectedCalendarId, setSelectedCalendarId] = useState("primary");
 
-  /** Slow board clock for day-boundary / weather (not the visible 1s clock widget). */
-  const [boardNow, setBoardNow] = useState(() => new Date());
+  /**
+   * Calendar "today" key only — updates at most once per local day so the
+   * dense grid is not forced to re-reconcile on a minute clock. Weather's
+   * night/day-parts clock lives inside WeatherWidget.
+   */
+  const [todayDateKey, setTodayDateKey] = useState(() =>
+    dateKeyInTimeZone(new Date(), displayTz.displayTimeZone),
+  );
   const [showOtherHueAreas, setShowOtherHueAreas] = useState(false);
   const [hueThemeByArea, setHueThemeByArea] = useState<Record<string, HueThemeKey>>({});
   const [collapsedWidgets, setCollapsedWidgets] = useState<
@@ -1355,9 +1555,21 @@ export const Board = memo(function Board({
 
   useEffect(() => {
     if (!pollsActive) return;
-    const id = window.setInterval(() => setBoardNow(new Date()), 60_000);
-    return () => window.clearInterval(id);
-  }, [pollsActive]);
+    const syncTodayKey = () => {
+      const next = dateKeyInTimeZone(new Date(), displayTz.displayTimeZone);
+      setTodayDateKey((prev) => (prev === next ? prev : next));
+    };
+    syncTodayKey();
+    const id = window.setInterval(syncTodayKey, 60_000);
+    function onVisible() {
+      if (document.visibilityState === "visible") syncTodayKey();
+    }
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [pollsActive, displayTz.displayTimeZone]);
 
   function toggleWidgetCollapse(key: RightWidgetKey) {
     setCollapsedWidgets((prev) => {
@@ -2671,7 +2883,16 @@ export const Board = memo(function Board({
         }),
       );
       if (!ac.signal.aborted) {
-        setLocationWeatherByQuery((prev) => ({ ...prev, ...next }));
+        setLocationWeatherByQuery((prev) => {
+          let changed = false;
+          const merged = { ...prev };
+          for (const [q, entry] of Object.entries(next)) {
+            if (sameJsonSnapshot(prev[q], entry)) continue;
+            merged[q] = entry;
+            changed = true;
+          }
+          return changed ? merged : prev;
+        });
       }
     })();
 
@@ -2686,8 +2907,6 @@ export const Board = memo(function Board({
     },
     [locationWeatherByQuery],
   );
-
-  const todayDateKey = dateKeyInTimeZone(boardNow, displayTz.displayTimeZone);
 
   async function saveEdit() {
     if (!editOpen?.id) return;
@@ -3285,16 +3504,8 @@ export const Board = memo(function Board({
   );
   const hourlyNext18 = weather?.hourlyNext18 as WeatherHourlyPoint[] | undefined;
   const weatherSunByDate = weather?.sunByDate as Record<string, SunTimes> | undefined;
-  const weatherIconIsNight = useMemo(
-    () => isNightForWeatherIcon(boardNow, weatherSunByDate),
-    [boardNow, weatherSunByDate],
-  );
   const todayForecast =
     calendarDailyForecast[todayDateKey] ?? daily?.[0];
-  const weatherDayParts = useMemo(
-    () => summarizeWeatherDayParts(hourlyNext18, boardNow, 3),
-    [hourlyNext18, boardNow],
-  );
   const catlinkCatName =
     typeof catlink?.catName === "string" && catlink.catName ? catlink.catName : null;
   const catlinkCatWeightKg =
@@ -3454,7 +3665,11 @@ export const Board = memo(function Board({
     <div
       className={`flex h-full max-h-full min-h-0 flex-col overflow-hidden bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950 text-base text-slate-100 sm:text-lg ${
         // Keep color when the waste bin needs attention so the red blink reads clearly.
-        nightModeEnabled && nightGreyscale && !catlinkWasteBinFull ? "grayscale" : ""
+        // Isolated greyscale layer (see .fb-board-night-greyscale) so nav/Oneko
+        // outside this surface are not pulled into the filter paint.
+        nightModeEnabled && nightGreyscale && !catlinkWasteBinFull
+          ? "fb-board-night-greyscale"
+          : ""
       }`}
     >
       <div className="box-border flex min-h-0 w-full min-w-0 flex-1 flex-col gap-2 overflow-hidden px-2 py-2 sm:gap-3 sm:px-4 sm:py-3 md:gap-4 lg:px-6 lg:py-4 xl:px-8 xl:py-5 2xl:px-10">
@@ -3855,131 +4070,16 @@ export const Board = memo(function Board({
                 />
               ),
               weather: (
-                <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 shadow-lg shadow-slate-950/40 sm:rounded-2xl sm:p-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      {collapsedWidgets.weather ? (
-                        current ? (
-                          <WeatherIcon
-                            code={Number(current.code ?? 0)}
-                            isNight={weatherIconIsNight}
-                            className={`${WIDGET_TITLE_ICON} text-sky-300`}
-                          />
-                        ) : (
-                          <div
-                            className={`${WIDGET_TITLE_ICON} rounded-lg border border-slate-700/80 bg-slate-950/50`}
-                            aria-hidden
-                          />
-                        )
-                      ) : null}
-                      <h2 className="truncate text-xl font-medium text-white sm:text-2xl">Weather</h2>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-3">
-                      <button
-                        type="button"
-                        className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800/70 hover:text-white"
-                        onClick={() => void fetchBoard()}
-                        aria-label="Refresh weather"
-                        title="Refresh weather"
-                      >
-                        <svg
-                          aria-hidden="true"
-                          viewBox="0 0 24 24"
-                          className="h-5 w-5"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.8"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        >
-                          <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-                          <path d="M21 3v6h-6" />
-                        </svg>
-                      </button>
-                      <button
-                        type="button"
-                        className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800/70 hover:text-white"
-                        onClick={() => toggleWidgetCollapse("weather")}
-                        aria-label={collapsedWidgets.weather ? "Expand weather" : "Collapse weather"}
-                        title={collapsedWidgets.weather ? "Expand weather" : "Collapse weather"}
-                      >
-                        <svg
-                          aria-hidden="true"
-                          viewBox="0 0 24 24"
-                          className="h-5 w-5"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.8"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        >
-                          {collapsedWidgets.weather ? (
-                            <path d="M6 15l6-6 6 6" />
-                          ) : (
-                            <path d="M6 9l6 6 6-6" />
-                          )}
-                        </svg>
-                      </button>
-                    </div>
-                  </div>
-                  {collapsedWidgets.weather ? null : !status?.weatherConfigured ? (
-                    <p className="mt-3 text-base text-slate-400 sm:text-lg">
-                      Set{" "}
-                      <code className="rounded bg-slate-800 px-1 py-0.5 text-slate-200">
-                        WEATHER_LAT
-                      </code>{" "}
-                      and{" "}
-                      <code className="rounded bg-slate-800 px-1 py-0.5 text-slate-200">
-                        WEATHER_LON
-                      </code>
-                      .
-                    </p>
-                  ) : current ? (
-                    <div className="mt-2 space-y-2">
-                      <div className="flex items-center gap-3">
-                        <p className="text-4xl font-semibold leading-none tabular-nums text-white sm:text-5xl">
-                          {Math.round(current.temperatureF ?? 0)}°
-                        </p>
-                        <WeatherIcon
-                          code={Number(current.code ?? 0)}
-                          isNight={weatherIconIsNight}
-                          className="h-9 w-9 shrink-0 text-sky-200 sm:h-10 sm:w-10"
-                        />
-                        <div className="min-w-0 flex-1 leading-tight">
-                          <p className="truncate text-base font-medium text-slate-100 sm:text-lg">
-                            {wmoLabel(Number(current.code ?? 0))}
-                          </p>
-                          {todayForecast &&
-                          typeof todayForecast.minF === "number" &&
-                          typeof todayForecast.maxF === "number" ? (
-                            <p className="truncate text-sm tabular-nums text-slate-300 sm:text-base">
-                              <span className="font-semibold text-white">
-                                {Math.round(todayForecast.maxF)}°
-                              </span>
-                              <span className="text-slate-500"> / </span>
-                              <span>{Math.round(todayForecast.minF)}°</span>
-                              {typeof todayForecast.precipChance === "number" &&
-                              todayForecast.precipChance >= 20 ? (
-                                <span className="ml-2 text-sky-300">
-                                  {todayForecast.precipChance}% rain
-                                </span>
-                              ) : null}
-                            </p>
-                          ) : null}
-                        </div>
-                      </div>
-                      {weatherDayParts.length > 0 ? (
-                        <WeatherDayParts parts={weatherDayParts} />
-                      ) : null}
-                      <p className="truncate text-xs tabular-nums text-slate-400 sm:text-sm">
-                        Humidity {Math.round(current.humidity ?? 0)}% · Wind{" "}
-                        {Math.round(current.windMph ?? 0)} mph
-                      </p>
-                    </div>
-                  ) : (
-                    <p className="mt-3 text-base text-slate-400 sm:text-lg">Loading weather…</p>
-                  )}
-                </section>
+                <WeatherWidget
+                  collapsed={collapsedWidgets.weather}
+                  onToggleCollapse={() => toggleWidgetCollapse("weather")}
+                  onRefresh={() => void fetchBoard()}
+                  configured={Boolean(status?.weatherConfigured)}
+                  current={current}
+                  todayForecast={todayForecast}
+                  hourlyNext18={hourlyNext18}
+                  sunByDate={weatherSunByDate}
+                />
               ),
               catlink: (
                 <section
@@ -4590,6 +4690,10 @@ export const Board = memo(function Board({
                                 <img
                                   src={spotifyCover}
                                   alt=""
+                                  width={56}
+                                  height={56}
+                                  decoding="async"
+                                  loading="lazy"
                                   className="h-14 w-14 shrink-0 rounded-md object-cover"
                                 />
                               ) : (
