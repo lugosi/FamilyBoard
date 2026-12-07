@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getNestProjectId, readGoogleTokens } from "@/lib/google";
 import { getKnownHueBridgeIp, readHueUsername } from "@/lib/hue";
-import { readSpotifyTokens } from "@/lib/spotify";
+import { readSpotifyTokens, spotifyTokenHasScope } from "@/lib/spotify";
 import { getWeatherCoordinates } from "@/lib/weather";
 import { getCatlinkEnvReady, isCatlinkLinked } from "@/lib/catlink";
 import { getPetlibroEnvReady, isPetlibroLinked } from "@/lib/petlibro";
@@ -177,6 +177,8 @@ export async function GET(request: NextRequest) {
     spotifyConfigured: Boolean(
       process.env.SPOTIFY_CLIENT_ID && process.env.SPOTIFY_CLIENT_SECRET,
     ),
+    /** `null` = legacy token file without scope string; `false` → re-link for Web Player. */
+    spotifyHasStreamingScope: spotifyTokenHasScope(spotify?.scope, "streaming"),
     // Username is enough: bridge IP is cached and rediscovered after DHCP changes.
     hueReady: Boolean(hueUser),
     hueBridgeIp: hueIp,

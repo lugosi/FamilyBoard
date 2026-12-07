@@ -4,6 +4,7 @@ import {
   readSpotifyTokens,
   requireSpotifyOAuthEnv,
   spotifyApiFetch,
+  spotifyHttpStatusForError,
 } from "@/lib/spotify";
 
 export async function GET() {
@@ -44,8 +45,10 @@ export async function GET() {
       return NextResponse.json({ devices: out.data?.devices ?? [] });
     } catch (e) {
       const message = e instanceof Error ? e.message : "spotify_error";
-      const status = message.includes("not linked") ? 401 : 500;
-      return NextResponse.json({ error: message }, { status });
+      return NextResponse.json(
+        { error: message },
+        { status: spotifyHttpStatusForError(message) },
+      );
     }
   });
 }

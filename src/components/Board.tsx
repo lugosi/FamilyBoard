@@ -103,6 +103,8 @@ type Status = {
   nestConfigured?: boolean;
   spotifyLinked: boolean;
   spotifyConfigured: boolean;
+  /** `null` when legacy tokens omit scope; `false` means re-link for Web Player. */
+  spotifyHasStreamingScope?: boolean | null;
   hueReady: boolean;
   hueBridgeIp: string | null;
   huePaired: boolean;
@@ -1342,6 +1344,25 @@ export const Board = memo(function Board({
     return () => window.clearTimeout(id);
   }, [alertText, dismissedAlertSignature]);
 
+  const markSpotifyUnlinked = useCallback((notice?: string) => {
+    setStatus((prev) =>
+      prev
+        ? {
+            ...prev,
+            spotifyLinked: false,
+            spotifyHasStreamingScope: null,
+          }
+        : prev,
+    );
+    setSpotifyPlayback(null);
+    setSpotifyDevices([]);
+    setSpotifySdkReady(false);
+    setSpotifySdkDeviceId(null);
+    setSpotifySelectedDeviceId("");
+    spotifyPollDeviceIdRef.current = undefined;
+    if (notice) setSpotifyNotice(notice);
+  }, []);
+
   const fetchSpotifyDevices = useCallback(
     async (
       signal?: AbortSignal,
@@ -1355,10 +1376,17 @@ export const Board = memo(function Board({
       parts?.push(part);
       if (signal?.aborted) return null;
       if (dRes.status === 401) {
-        setSpotifyDevices([]);
+        const j = (await dRes.json().catch(() => ({}))) as { error?: string };
+        markSpotifyUnlinked(
+          j.error || "Spotify link expired. Re-link Spotify on the board.",
+        );
         return [];
       }
-      if (!dRes.ok) return null;
+      if (!dRes.ok) {
+        const j = (await dRes.json().catch(() => ({}))) as { error?: string };
+        if (j.error) setSpotifyNotice(j.error);
+        return null;
+      }
       const data = (await dRes.json()) as { devices?: SpotifyDevice[] };
       const devices = data.devices ?? [];
       setSpotifyDevices(devices);
@@ -1374,7 +1402,7 @@ export const Board = memo(function Board({
       });
       return devices;
     },
-    [],
+    [markSpotifyUnlinked],
   );
 
   const fetchBoard = useCallback(
@@ -1568,6 +1596,11 @@ export const Board = memo(function Board({
       }
 
       if (s.spotifyConfigured && s.spotifyLinked && enabled.spotify) {
+        if (s.spotifyHasStreamingScope === false) {
+          setSpotifyNotice(
+            "Spotify link is missing the streaming scope. Re-link Spotify for the FamilyBoard Web Player.",
+          );
+        }
         widgetTasks.push(
           runWidgetTask(async () => {
             const { res: pRes, part } = await timedFetch(
@@ -1578,9 +1611,16 @@ export const Board = memo(function Board({
             parts.push(part);
             if (signal?.aborted) return;
             if (pRes.status === 401) {
-              setSpotifyPlayback(null);
-              setSpotifyDevices([]);
-            } else if (pRes.ok) {
+              const j = (await pRes.json().catch(() => ({}))) as {
+                error?: string;
+              };
+              markSpotifyUnlinked(
+                j.error ||
+                  "Spotify link expired. Re-link Spotify on the board.",
+              );
+              return;
+            }
+            if (pRes.ok) {
               const data = (await pRes.json()) as {
                 playback?: SpotifyPlayback | null;
               };
@@ -1588,6 +1628,11 @@ export const Board = memo(function Board({
               setSpotifyPlayback((prev) =>
                 shouldApplySpotifyPlayback(prev, playback) ? playback : prev,
               );
+            } else {
+              const j = (await pRes.json().catch(() => ({}))) as {
+                error?: string;
+              };
+              if (j.error) setSpotifyNotice(j.error);
             }
             await fetchSpotifyDevices(signal, parts);
           }),
@@ -1733,7 +1778,13 @@ export const Board = memo(function Board({
         source: "board",
       });
     },
-    [fetchIso.from, fetchIso.to, selectedCalendarId, fetchSpotifyDevices],
+    [
+      fetchIso.from,
+      fetchIso.to,
+      selectedCalendarId,
+      fetchSpotifyDevices,
+      markSpotifyUnlinked,
+    ],
   );
 
   useEffect(() => {
@@ -1793,12 +1844,17 @@ export const Board = memo(function Board({
         const pRes = await fetch("/api/spotify/now-playing");
         if (cancelled) return;
         if (pRes.status === 401) {
-          setSpotifyPlayback(null);
-          setSpotifyDevices([]);
-          spotifyPollDeviceIdRef.current = undefined;
+          const j = (await pRes.json().catch(() => ({}))) as { error?: string };
+          markSpotifyUnlinked(
+            j.error || "Spotify link expired. Re-link Spotify on the board.",
+          );
           return;
         }
-        if (!pRes.ok) return;
+        if (!pRes.ok) {
+          const j = (await pRes.json().catch(() => ({}))) as { error?: string };
+          if (j.error) setSpotifyNotice(j.error);
+          return;
+        }
         const data = (await pRes.json()) as { playback?: SpotifyPlayback | null };
         if (cancelled) return;
         if (scrollBusyRef.current) return;
@@ -1835,6 +1891,7 @@ export const Board = memo(function Board({
     spotifyWidgetEnabled,
     spotifyIsPlayingForPoll,
     fetchSpotifyDevices,
+    markSpotifyUnlinked,
     pollsActive,
   ]);
 
@@ -1859,8 +1916,25 @@ export const Board = memo(function Board({
         name: "FamilyBoard Web Player",
         getOAuthToken: (cb) => {
           void fetch("/api/spotify/sdk-token")
-            .then((r) => r.json())
-            .then((j: { accessToken?: string }) => cb(j.accessToken ?? ""))
+            .then(async (r) => {
+              const j = (await r.json().catch(() => ({}))) as {
+                accessToken?: string;
+                error?: string;
+              };
+              if (!r.ok || !j.accessToken) {
+                if (r.status === 401) {
+                  markSpotifyUnlinked(
+                    j.error ||
+                      "Spotify link expired. Re-link Spotify on the board.",
+                  );
+                } else if (j.error) {
+                  setSpotifyNotice(j.error);
+                }
+                cb("");
+                return;
+              }
+              cb(j.accessToken);
+            })
             .catch(() => cb(""));
         },
         volume: 0.7,
@@ -1930,7 +2004,12 @@ export const Board = memo(function Board({
     return () => {
       cancelled = true;
     };
-  }, [status?.spotifyConfigured, status?.spotifyLinked, fetchBoard]);
+  }, [
+    status?.spotifyConfigured,
+    status?.spotifyLinked,
+    fetchBoard,
+    markSpotifyUnlinked,
+  ]);
 
   useEffect(() => {
     const knownIds = new Set(

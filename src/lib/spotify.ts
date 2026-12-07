@@ -1,10 +1,19 @@
 import fs from "fs/promises";
 import path from "path";
 import { getDataDir } from "./data-dir";
+import { isPermanentSpotifyRefreshFailure } from "./spotify-auth-format";
 
 const TOKEN_FILE = "spotify-tokens.json";
 const SPOTIFY_API_BASE = "https://api.spotify.com/v1";
 const SPOTIFY_ACCOUNTS_BASE = "https://accounts.spotify.com";
+/** Spotify cloud can stall; don't pin Board/Web Player behind an open socket. */
+const SPOTIFY_REQUEST_MS = 15_000;
+
+export {
+  isPermanentSpotifyRefreshFailure,
+  spotifyHttpStatusForError,
+  spotifyTokenHasScope,
+} from "./spotify-auth-format";
 
 export const SPOTIFY_SCOPES = [
   "user-read-playback-state",
@@ -96,10 +105,19 @@ export async function refreshSpotifyAccessToken(): Promise<StoredSpotifyTokens> 
       },
       body,
       cache: "no-store",
+      signal: AbortSignal.timeout(SPOTIFY_REQUEST_MS),
     });
 
     if (!res.ok) {
       const text = await res.text().catch(() => "");
+      // Match Google: dead refresh tokens must unlink so the Board shows Link Spotify
+      // instead of a silent empty now-playing panel.
+      if (isPermanentSpotifyRefreshFailure(res.status, text)) {
+        await clearSpotifyTokens();
+        throw new Error(
+          "Spotify link expired. Re-link Spotify on the board.",
+        );
+      }
       throw new Error(`spotify_refresh_failed:${res.status}:${text}`);
     }
 
@@ -151,6 +169,7 @@ export async function spotifyApiFetch<T = unknown>(
         ...(init?.headers ?? {}),
       },
       cache: "no-store",
+      signal: init?.signal ?? AbortSignal.timeout(SPOTIFY_REQUEST_MS),
     });
 
     if (res.status === 204) return { status: 204, data: null as T | null };

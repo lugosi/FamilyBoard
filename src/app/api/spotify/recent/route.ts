@@ -3,6 +3,7 @@ import {
   readSpotifyTokens,
   requireSpotifyOAuthEnv,
   spotifyApiFetch,
+  spotifyHttpStatusForError,
 } from "@/lib/spotify";
 
 type RecentTrackItem = {
@@ -77,8 +78,10 @@ export async function GET(request: Request) {
     return NextResponse.json({ recent });
   } catch (e) {
     const message = e instanceof Error ? e.message : "spotify_error";
-    const status = message.includes("not linked") ? 401 : 500;
-    return NextResponse.json({ error: message }, { status });
+    return NextResponse.json(
+      { error: message },
+      { status: spotifyHttpStatusForError(message) },
+    );
   }
 }
 
