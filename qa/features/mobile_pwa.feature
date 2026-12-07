@@ -20,7 +20,7 @@ Feature: Mobile web experience and installable PWA
     When I tap "Home" in the mobile navigation bar
     Then I see the home widgets without scrolling past the calendar
     When I tap "Todos" in the mobile navigation bar
-    Then I see the interactive Todos view directly
+    Then I see the interactive Todos checklist directly (items + checkboxes), not only the wiki folder sidebar
     When I tap "AI" in the mobile navigation bar
     Then I see the assistant chat with a readable Slack-like mobile composer (~15px body text)
     When I tap "Wiki" in the mobile navigation bar

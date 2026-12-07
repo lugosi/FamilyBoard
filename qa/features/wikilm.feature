@@ -78,11 +78,12 @@ Feature: WikiLLM AI tab
     And the scan note reports suggested task(s) (not auto-added) and calendar event(s)
 
   Scenario: Interactive Todos in the Wiki tab
-    When I open the AI tab and switch to "Wiki"
-    Then I can access Todos directly (pinned at the top of the Wiki sidebar, or right below the wiki setup banner when unlinked)
-    And I can add a todo with title, owner, and due date
+    When I open the AI tab and switch to "Todos" (desktop Chat/Todos/Wiki/Tools tabs) or tap Todos in the phone bottom bar
+    Then I see the interactive checklist immediately (not only the wiki folder list)
+    And I can add a todo with title, optional shopping link, owner, and due date
     And I can filter open todos by owner
-    And I can check a todo off as completed, reopen it, edit its owner or due date, or delete it
+    And I can check a todo off as completed (large tap target / row title), reopen it, edit its owner or due date, or delete it
+    And wiki shopping-list pages with `- [ ]` items show tappable checkboxes (sections with lists auto-expand)
 
   Scenario: Slack setup when not configured
     Given auth status has slackConfigured false

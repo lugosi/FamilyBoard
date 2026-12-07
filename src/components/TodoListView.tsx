@@ -255,24 +255,35 @@ export function TodoListView({
   }
 
   async function handleToggle(todo: FamilyTodo) {
-    if (busy) return;
+    // Allow toggling while another item is saving; only block the same row.
+    if (busy === `toggle:${todo.id}` || busy === "load") return;
+    const previous = todos;
+    const optimistic: FamilyTodo = {
+      ...todo,
+      done: !todo.done,
+      completedAt: !todo.done ? new Date().toISOString() : undefined,
+    };
     setBusy(`toggle:${todo.id}`);
     setError(null);
     setNotice(null);
     setConfirmDeleteId(null);
+    applyNextList(
+      (todos ?? []).map((t) => (t.id === todo.id ? optimistic : t)),
+    );
     try {
       const json = await todoControl<{ todo: FamilyTodo }>({
         action: todo.done ? "uncomplete" : "complete",
         id: todo.id,
       });
       applyNextList(
-        (todos ?? []).map((t) => (t.id === todo.id ? json.todo : t)),
+        (previous ?? []).map((t) => (t.id === todo.id ? json.todo : t)),
         json.todo.done ? `Completed “${json.todo.title}”.` : `Reopened “${json.todo.title}”.`,
       );
     } catch (err) {
+      if (previous) applyNextList(previous);
       setError(err instanceof Error ? err.message : "Could not update todo");
     } finally {
-      setBusy(null);
+      setBusy((prev) => (prev === `toggle:${todo.id}` ? null : prev));
     }
   }
 
@@ -386,8 +397,8 @@ export function TodoListView({
               </span>
             ) : null}
           </div>
-          <p className="mt-1 hidden text-sm text-slate-400 sm:block sm:text-base">
-            Added only when asked. Tap a box to complete, edit owner or due date, or delete.
+          <p className="mt-1 text-sm text-slate-400 sm:text-base">
+            Tap a row or box to complete. Add shopping items with an optional link.
           </p>
         </div>
 
@@ -446,7 +457,7 @@ export function TodoListView({
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[minmax(0,1fr)_11rem_11.5rem]">
               <input
                 className={inputClass}
-                placeholder="Task title, e.g. Pay field trip fee"
+                placeholder="Item or task, e.g. Milk or Pay field trip"
                 value={addForm.title}
                 onChange={(e) => setAddForm({ ...addForm, title: e.target.value })}
                 aria-label="Todo title"
@@ -468,21 +479,24 @@ export function TodoListView({
               />
             </div>
 
+            <div className="mt-2.5">
+              <input
+                className={inputClass}
+                placeholder="Shopping link https://… (optional)"
+                value={addForm.url}
+                onChange={(e) => setAddForm({ ...addForm, url: e.target.value })}
+                aria-label="Link URL"
+              />
+            </div>
+
             {showAddMore ? (
-              <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="mt-2.5">
                 <input
                   className={inputClass}
                   placeholder="Notes (optional)"
                   value={addForm.notes}
                   onChange={(e) => setAddForm({ ...addForm, notes: e.target.value })}
                   aria-label="Notes"
-                />
-                <input
-                  className={inputClass}
-                  placeholder="Link https://… (optional)"
-                  value={addForm.url}
-                  onChange={(e) => setAddForm({ ...addForm, url: e.target.value })}
-                  aria-label="Link URL"
                 />
               </div>
             ) : null}
@@ -493,7 +507,7 @@ export function TodoListView({
                 className={ghostBtn}
                 onClick={() => setShowAddMore((v) => !v)}
               >
-                {showAddMore ? "Hide notes & link" : "+ Notes or link"}
+                {showAddMore ? "Hide notes" : "+ Notes"}
               </button>
               <div className="flex gap-2">
                 <button
@@ -639,11 +653,11 @@ export function TodoListView({
                               role="checkbox"
                               aria-checked={false}
                               aria-label={`Mark “${todo.title}” complete`}
-                              disabled={Boolean(busy)}
+                              disabled={busy === `toggle:${todo.id}` || busy === "load"}
                               onClick={() => void handleToggle(todo)}
-                              className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border-2 border-slate-600 bg-slate-950/70 text-transparent transition-colors hover:border-emerald-400 hover:bg-emerald-950/40 disabled:opacity-50"
+                              className="mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border-2 border-slate-600 bg-slate-950/70 text-transparent transition-colors hover:border-emerald-400 hover:bg-emerald-950/40 disabled:opacity-50 sm:h-9 sm:w-9"
                             >
-                              <CheckIcon className="h-4 w-4" />
+                              <CheckIcon className="h-5 w-5" />
                             </button>
 
                             <div className="min-w-0 flex-1">
@@ -658,9 +672,14 @@ export function TodoListView({
                                     {todo.title}
                                   </a>
                                 ) : (
-                                  <span className="text-xl font-medium text-white">
+                                  <button
+                                    type="button"
+                                    className="text-left text-xl font-medium text-white hover:text-sky-100 disabled:opacity-50"
+                                    disabled={busy === `toggle:${todo.id}` || busy === "load"}
+                                    onClick={() => void handleToggle(todo)}
+                                  >
                                     {todo.title}
-                                  </span>
+                                  </button>
                                 )}
                                 {todo.owner ? (
                                   <span className="rounded-md border border-sky-700/60 bg-sky-950/50 px-2 py-0.5 text-sm font-medium text-sky-200">
@@ -703,7 +722,7 @@ export function TodoListView({
                                 <>
                                   <button
                                     type="button"
-                                    className={ghostBtn}
+                                    className={`${ghostBtn} min-h-11 min-w-11 sm:min-h-0 sm:min-w-0`}
                                     disabled={Boolean(busy)}
                                     onClick={() => startEditing(todo)}
                                   >
@@ -711,7 +730,7 @@ export function TodoListView({
                                   </button>
                                   <button
                                     type="button"
-                                    className="rounded-md px-2.5 py-1.5 text-base font-medium text-slate-400 hover:bg-red-950/60 hover:text-red-200 disabled:opacity-50"
+                                    className="min-h-11 min-w-11 rounded-md px-2.5 py-1.5 text-base font-medium text-slate-400 hover:bg-red-950/60 hover:text-red-200 disabled:opacity-50 sm:min-h-0 sm:min-w-0"
                                     disabled={Boolean(busy)}
                                     onClick={() => setConfirmDeleteId(todo.id)}
                                   >
@@ -791,13 +810,18 @@ export function TodoListView({
                           role="checkbox"
                           aria-checked={true}
                           aria-label={`Mark “${todo.title}” incomplete`}
-                          disabled={Boolean(busy)}
+                          disabled={busy === `toggle:${todo.id}` || busy === "load"}
                           onClick={() => void handleToggle(todo)}
-                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border-2 border-emerald-600/80 bg-emerald-600/25 text-emerald-300 transition-colors hover:bg-emerald-600/40 disabled:opacity-50"
+                          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border-2 border-emerald-600/80 bg-emerald-600/25 text-emerald-300 transition-colors hover:bg-emerald-600/40 disabled:opacity-50 sm:h-9 sm:w-9"
                         >
-                          <CheckIcon className="h-4 w-4" />
+                          <CheckIcon className="h-5 w-5" />
                         </button>
-                        <div className="min-w-0 flex-1">
+                        <button
+                          type="button"
+                          className="min-w-0 flex-1 rounded-lg text-left hover:bg-slate-800/30 disabled:opacity-50"
+                          onClick={() => void handleToggle(todo)}
+                          disabled={busy === `toggle:${todo.id}` || busy === "load"}
+                        >
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                             <span className="text-lg text-slate-400 line-through">
                               {todo.title}
@@ -813,7 +837,7 @@ export function TodoListView({
                               </span>
                             ) : null}
                           </div>
-                        </div>
+                        </button>
                         <button
                           type="button"
                           className="shrink-0 rounded-md px-2.5 py-1.5 text-sm font-medium text-slate-400 hover:bg-red-950/60 hover:text-red-200 disabled:opacity-50"

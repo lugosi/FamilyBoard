@@ -112,23 +112,69 @@ const components: Components = {
  * GitHub-flavored Markdown with no raw HTML. `onRelativeLink` receives links
  * without a scheme (e.g. wiki cross-links like `../people/maya.md`).
  * Fenced ` ```chart ` JSON blocks render as inline SVG charts.
+ * When `onToggleChecklist` is set (wiki view), GFM task-list boxes are tappable.
  */
 export function ChatMarkdown({
   children,
   onRelativeLink,
+  onToggleChecklist,
+  checklistBaseIndex = 0,
   /** Wiki pages read larger than chat bubbles. */
   size = "chat",
 }: {
   children: string;
   onRelativeLink?: (href: string) => void;
+  /** Absolute checklist index in the page body (0-based). */
+  onToggleChecklist?: (index: number, nextChecked: boolean) => void;
+  /** Offset so preamble + section renders share one index space. */
+  checklistBaseIndex?: number;
   size?: "chat" | "wiki";
 }) {
   const merged = useMemo<Components>(() => {
-    if (!onRelativeLink) return components;
+    let localIndex = 0;
+    const inputComponent: Components["input"] = onToggleChecklist
+      ? ({ checked }) => {
+          const absoluteIndex = checklistBaseIndex + localIndex;
+          localIndex += 1;
+          const isChecked = Boolean(checked);
+          return (
+            <button
+              type="button"
+              role="checkbox"
+              aria-checked={isChecked}
+              aria-label={isChecked ? "Mark item incomplete" : "Mark item complete"}
+              className={`mr-2 inline-flex h-7 w-7 shrink-0 translate-y-0.5 items-center justify-center rounded-md border-2 align-middle transition-colors ${
+                isChecked
+                  ? "border-emerald-600/80 bg-emerald-600/25 text-emerald-300"
+                  : "border-slate-500 bg-slate-950/70 text-transparent hover:border-emerald-400"
+              }`}
+              onClick={(e) => {
+                e.preventDefault();
+                onToggleChecklist(absoluteIndex, !isChecked);
+              }}
+            >
+              <svg
+                aria-hidden
+                viewBox="0 0 16 16"
+                className="h-4 w-4"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
+              </svg>
+            </button>
+          );
+        }
+      : components.input;
+
     return {
       ...components,
+      input: inputComponent,
       a: ({ href, children: label }) =>
-        href && !/^[a-z][a-z0-9+.-]*:|^\/\/|^#/i.test(href) ? (
+        href && !/^[a-z][a-z0-9+.-]*:|^\/\/|^#/i.test(href) && onRelativeLink ? (
           <button
             type="button"
             className={`${linkClass} cursor-pointer`}
@@ -142,7 +188,7 @@ export function ChatMarkdown({
           </a>
         ),
     };
-  }, [onRelativeLink]);
+  }, [onRelativeLink, onToggleChecklist, checklistBaseIndex]);
 
   // Chat: Slack-like ~15px body (not wall-display xl). Wiki pages stay larger.
   const sizeClass =

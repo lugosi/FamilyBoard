@@ -53,7 +53,7 @@ export default function manifest(): MetadataRoute.Manifest {
         name: "Todos",
         short_name: "Todos",
         description: "Open the family checklist",
-        url: "/?tab=ai&view=wiki&focus=todos/list.md",
+        url: "/?tab=ai&view=todos",
         icons: [{ src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }],
       },
       {

@@ -74,19 +74,26 @@ export function parseInitialAppDeepLink(search: string): {
     parseBoardMobilePane(params.get("mobile")) ??
     (rawTab === "widgets" ? "home" : null);
 
-  const aiView = parseAiSubView(params.get("view"));
-  const rawFocus = params.get("focus")?.trim() || null;
+  const rawView = params.get("view");
+  let aiView = parseAiSubView(rawView);
+  let wikiFocus = params.get("focus")?.trim() || null;
+
+  // ?view=todos is a first-class shortcut alias for the interactive checklist.
+  if (rawView === "todos") {
+    aiView = "wiki";
+    wikiFocus = wikiFocus || TODOS_WIKI_PATH;
+  }
 
   // If a shortcut specifies ?view=... or ?focus=... without ?tab=, jump to AI.
-  if (!tab && (aiView || rawFocus)) {
+  if (!tab && (aiView || wikiFocus || rawView === "todos")) {
     tab = "ai";
   }
 
   return {
     tab,
     mobilePane,
-    aiView: rawFocus && !aiView ? "wiki" : aiView,
-    wikiFocus: rawFocus,
+    aiView: wikiFocus && !aiView ? "wiki" : aiView,
+    wikiFocus,
   };
 }
 
