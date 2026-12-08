@@ -83,9 +83,10 @@ Feature: Right-column widgets
 
   Scenario: Indoor presence-heat rules editor (board knobs primary)
     Given GET "/api/nest/presence-heat" returns rules, night temps, quietPeriodMinutes, and overridePauseMinutes
-    Then the "Indoor" widget shows day-bucket and night home/empty steppers plus quiet/override timing
+    Then the "Indoor" widget shows a collapsible Heat rules block (collapsed by default with a short night/quiet peek)
+    And expanding it shows day-bucket and night home/empty steppers plus quiet/override timing
     And PATCH "/api/nest/presence-heat" updates those fields within soft band 55–72
-    And Add to chat still clips the rules for nest_presence_heat
+    And Add to chat still clips the rules for nest_presence_heat when expanded
 
   Scenario: Indoor temperature chart logs heat setpoint
     Given GET "/api/nest/indoor" returns history samples with temperatureF and heatSetpointF
