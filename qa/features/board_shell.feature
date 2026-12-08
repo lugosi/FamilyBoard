@@ -15,6 +15,15 @@ Feature: Board shell and access gate
     And I see tab controls for Board and AI
     And there is no floating bottom-right robot FAB (Ask lives in the nav)
 
+  Scenario: Slow Board polls show a Oneko loading cue
+    Given the board shell is visible on the Board tab
+    When a Board poll (fetchBoard) takes longer than the show-delay (~280ms)
+    Then a Oneko-themed loading cue appears (centered "Loading board…" on empty first paint; corner "Updating…" once status/content has painted)
+    And the cue is pointer-events-none (does not trap taps)
+    And the free-roaming OnekoCat park/idle / no-wander-until-pointer behavior is unchanged
+    When the poll finishes
+    Then the cue dismisses promptly (with a short min-visible so fast polls do not flicker)
+
   Scenario: Locked root shows public FamilyBoard landing
     Given Google Sign-In unlock is configured (BOARD_GOOGLE_ALLOWLIST is set)
     And I do not have a valid fb_user cookie

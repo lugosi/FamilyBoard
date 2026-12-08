@@ -65,6 +65,7 @@ import { wmoLabel } from "@/lib/wmo";
 import { IndoorClimateCharts } from "@/components/IndoorClimateCharts";
 import { NestThermostatControls } from "@/components/NestThermostatControls";
 import { NestPresenceHeatStatus } from "@/components/NestPresenceHeatStatus";
+import { OnekoLoadingCue } from "@/components/OnekoLoadingCue";
 import type { ThermostatState } from "@/lib/nest-thermostat";
 import { nightWindowFromSettings } from "@/lib/board-settings";
 import { useBoardSettings } from "@/components/useBoardSettings";
@@ -1309,6 +1310,9 @@ export const Board = memo(function Board({
     "agenda",
   );
   const [status, setStatus] = useState<Status | null>(null);
+  /** True while a Board poll is in flight (drives Oneko loading cue). */
+  const [boardPollBusy, setBoardPollBusy] = useState(false);
+  const boardPollGenRef = useRef(0);
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [todayEvents, setTodayEvents] = useState<CalendarEvent[]>([]);
   const [areas, setAreas] = useState<HueArea[]>([]);
@@ -1751,7 +1755,13 @@ export const Board = memo(function Board({
     async (signal?: AbortSignal) => {
       const pollStarted = performance.now();
       const parts: ObsPart[] = [];
+      const pollGen = ++boardPollGenRef.current;
+      setBoardPollBusy(true);
+      const finishPoll = () => {
+        if (boardPollGenRef.current === pollGen) setBoardPollBusy(false);
+      };
 
+      try {
       const { res: sRes, part: statusPart } = await timedFetch(
         "auth.status",
         "/api/auth/status",
@@ -2222,6 +2232,9 @@ export const Board = memo(function Board({
         parts,
         source: "board",
       });
+      } finally {
+        finishPoll();
+      }
     },
     [
       fetchIso.from,
@@ -6468,6 +6481,10 @@ export const Board = memo(function Board({
         </div>
       ) : null}
     </div>
+    <OnekoLoadingCue
+      active={boardPollBusy}
+      mode={status === null ? "boot" : "refresh"}
+    />
   </>
   );
 });
