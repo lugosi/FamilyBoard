@@ -21,7 +21,7 @@ import {
 } from "./nest-presence-heat";
 import {
   OCCUPANCY_BUCKETS,
-  type OccupancyBucket,
+  parsePresenceHeatToolSetArgs,
 } from "./nest-presence-heat-format";
 import {
   ThermostatError,
@@ -394,128 +394,120 @@ export function buildDeviceTools(ready: {
         }
       },
     });
-
-    tools.push({
-      declaration: {
-        name: "nest_presence_heat",
-        description:
-          "Read or change Nest presence-heat rules (Who’s Home → daytime HEAT buckets + Pacific night home/empty temps). action=status returns the live rules and current desired target. action=set updates enabled, quietPeriodMinutes, overridePauseMinutes, softMinF/softMaxF, nightEnabled, night window hours/minutes, nightHomeTargetF, nightEmptyTargetF, and/or daytime rules (nobody_home, just_hugo, just_caroline, both_parents, at_least_one_kid). Soft band clamps temps. Rule changes do not write Nest immediately — quiet period still applies. Prefer this over inventing Settings UI when the family clips rules into chat or asks e.g. \"make night empty 58\".",
-        parameters: {
-          type: "object",
-          properties: {
-            action: { type: "string", enum: ["status", "set"] },
-            enabled: { type: "boolean" },
-            quietPeriodMinutes: { type: "number" },
-            overridePauseMinutes: { type: "number" },
-            softMinF: { type: "number" },
-            softMaxF: { type: "number" },
-            nightEnabled: { type: "boolean" },
-            nightStartHour: { type: "number" },
-            nightStartMinute: { type: "number" },
-            nightEndHour: { type: "number" },
-            nightEndMinute: { type: "number" },
-            nightHomeTargetF: {
-              type: "number",
-              description: "Night setpoint °F when anyone is home",
-            },
-            nightEmptyTargetF: {
-              type: "number",
-              description: "Night setpoint °F when the house is empty",
-            },
-            nobody_home: { type: "number", description: "Daytime °F when nobody is home" },
-            just_hugo: { type: "number", description: "Daytime °F when only Hugo is home" },
-            just_caroline: {
-              type: "number",
-              description: "Daytime °F when only Caroline is home",
-            },
-            both_parents: {
-              type: "number",
-              description: "Daytime °F when both parents are home (no kids)",
-            },
-            at_least_one_kid: {
-              type: "number",
-              description: "Daytime °F when at least one kid is home",
-            },
-            clearOverride: {
-              type: "boolean",
-              description: "Clear the 60-minute manual pause early",
-            },
-            pause: {
-              type: "boolean",
-              description: "Start a manual override pause now",
-            },
-          },
-          required: ["action"],
-        },
-      },
-      async run(args) {
-        const action = str(args.action) ?? "";
-        if (action === "status") {
-          const status = await getPresenceHeatStatus();
-          return {
-            response: status,
-            label: status.enabled
-              ? `Presence heat · on · ${status.desiredTargetF}°F`
-              : "Presence heat · off",
-          };
-        }
-        if (action !== "set") throw new Error("Unsupported presence-heat action");
-
-        const rules: Partial<Record<OccupancyBucket, number>> = {};
-        for (const bucket of OCCUPANCY_BUCKETS) {
-          const n =
-            typeof args[bucket] === "number"
-              ? (args[bucket] as number)
-              : Number(args[bucket]);
-          if (Number.isFinite(n)) rules[bucket] = n;
-        }
-
-        const num = (v: unknown): number | undefined => {
-          if (v === undefined || v === null || v === "") return undefined;
-          const n = typeof v === "number" ? v : Number(v);
-          return Number.isFinite(n) ? n : undefined;
-        };
-
-        const status = await patchPresenceHeatConfig({
-          enabled: bool(args.enabled),
-          quietPeriodMinutes: num(args.quietPeriodMinutes),
-          overridePauseMinutes: num(args.overridePauseMinutes),
-          softMinF: num(args.softMinF),
-          softMaxF: num(args.softMaxF),
-          nightEnabled: bool(args.nightEnabled),
-          nightStartHour: num(args.nightStartHour),
-          nightStartMinute: num(args.nightStartMinute),
-          nightEndHour: num(args.nightEndHour),
-          nightEndMinute: num(args.nightEndMinute),
-          nightHomeTargetF: num(args.nightHomeTargetF),
-          nightEmptyTargetF: num(args.nightEmptyTargetF),
-          rules: Object.keys(rules).length ? rules : undefined,
-          pause: args.pause === true || args.pause === "true",
-          clearOverride: args.clearOverride === true || args.clearOverride === "true",
-        });
-
-        const bits: string[] = [];
-        if (bool(args.enabled) !== undefined) bits.push(status.enabled ? "on" : "off");
-        if (num(args.nightEmptyTargetF) !== undefined) {
-          bits.push(`night empty ${status.nightEmptyTargetF}°`);
-        }
-        if (num(args.nightHomeTargetF) !== undefined) {
-          bits.push(`night home ${status.nightHomeTargetF}°`);
-        }
-        for (const bucket of OCCUPANCY_BUCKETS) {
-          if (rules[bucket] !== undefined) {
-            bits.push(`${bucket} ${status.rules[bucket].targetF}°`);
-          }
-        }
-        return {
-          response: { ok: true, ...status },
-          label: bits.length
-            ? `Presence heat · ${bits.join(" · ")}`
-            : "Presence heat · updated",
-        };
-      },
-    });
   }
+
+  // Presence-heat *rules* live in DATA_DIR — Nest SDM is not required to edit them.
+  // Always expose the tool so Add to chat → “make night empty 58” works even when
+  // Google Nest tokens are briefly unavailable (nest_thermostat stays gated above).
+  tools.push({
+    declaration: {
+      name: "nest_presence_heat",
+      description:
+        "Read or change Nest presence-heat rules (Who’s Home → daytime HEAT buckets + Pacific night home/empty temps). Rules live in FamilyBoard DATA_DIR — Nest SDM link is not required to edit them. action=status returns the live rules and current desired target. action=set updates enabled, quietPeriodMinutes, overridePauseMinutes, softMinF/softMaxF, nightEnabled, night window hours/minutes, nightHomeTargetF (alias night_home), nightEmptyTargetF (alias night_empty), and/or daytime rules (nobody_home, just_hugo, just_caroline, both_parents, at_least_one_kid). Soft band clamps temps. Rule changes do not write Nest immediately — quiet period still applies. Prefer this when the family clips Heat rules into chat or asks e.g. \"make night empty 58\".",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["status", "set"] },
+          enabled: { type: "boolean" },
+          quietPeriodMinutes: { type: "number" },
+          overridePauseMinutes: { type: "number" },
+          softMinF: { type: "number" },
+          softMaxF: { type: "number" },
+          nightEnabled: { type: "boolean" },
+          nightStartHour: { type: "number" },
+          nightStartMinute: { type: "number" },
+          nightEndHour: { type: "number" },
+          nightEndMinute: { type: "number" },
+          nightHomeTargetF: {
+            type: "number",
+            description: "Night setpoint °F when anyone is home (alias: night_home)",
+          },
+          night_home: {
+            type: "number",
+            description: "Alias for nightHomeTargetF",
+          },
+          nightEmptyTargetF: {
+            type: "number",
+            description: "Night setpoint °F when the house is empty (alias: night_empty)",
+          },
+          night_empty: {
+            type: "number",
+            description: "Alias for nightEmptyTargetF — use for “make night empty 58”",
+          },
+          nobody_home: { type: "number", description: "Daytime °F when nobody is home" },
+          just_hugo: { type: "number", description: "Daytime °F when only Hugo is home" },
+          just_caroline: {
+            type: "number",
+            description: "Daytime °F when only Caroline is home",
+          },
+          both_parents: {
+            type: "number",
+            description: "Daytime °F when both parents are home (no kids)",
+          },
+          at_least_one_kid: {
+            type: "number",
+            description: "Daytime °F when at least one kid is home",
+          },
+          clearOverride: {
+            type: "boolean",
+            description: "Clear the 60-minute manual pause early",
+          },
+          pause: {
+            type: "boolean",
+            description: "Start a manual override pause now",
+          },
+        },
+        required: ["action"],
+      },
+    },
+    async run(args) {
+      const action = str(args.action) ?? "";
+      if (action === "status") {
+        const status = await getPresenceHeatStatus();
+        return {
+          response: status,
+          label: status.enabled
+            ? `Presence heat · on · ${status.desiredTargetF}°F`
+            : "Presence heat · off",
+        };
+      }
+      if (action !== "set") throw new Error("Unsupported presence-heat action");
+
+      const { patch, recognizedKeys } = parsePresenceHeatToolSetArgs(args);
+      if (recognizedKeys.length === 0) {
+        throw new Error(
+          "No presence-heat fields recognized. Use nightEmptyTargetF (or night_empty), nightHomeTargetF (or night_home), daytime buckets (nobody_home, just_hugo, …), enabled, quietPeriodMinutes, clearOverride, etc.",
+        );
+      }
+
+      const status = await patchPresenceHeatConfig(patch);
+
+      const bits: string[] = [];
+      if (patch.enabled !== undefined) bits.push(status.enabled ? "on" : "off");
+      if (patch.nightEmptyTargetF !== undefined) {
+        bits.push(`night empty ${status.nightEmptyTargetF}°`);
+      }
+      if (patch.nightHomeTargetF !== undefined) {
+        bits.push(`night home ${status.nightHomeTargetF}°`);
+      }
+      if (patch.quietPeriodMinutes !== undefined) {
+        bits.push(`quiet ${status.quietPeriodMinutes}m`);
+      }
+      if (patch.clearOverride) bits.push("override cleared");
+      if (patch.pause) bits.push("paused");
+      for (const bucket of OCCUPANCY_BUCKETS) {
+        if (patch.rules?.[bucket] !== undefined) {
+          bits.push(`${bucket} ${status.rules[bucket].targetF}°`);
+        }
+      }
+      return {
+        response: { ok: true, ...status },
+        label: bits.length
+          ? `Presence heat · ${bits.join(" · ")}`
+          : "Presence heat · updated",
+      };
+    },
+  });
 
   return tools;
 }
