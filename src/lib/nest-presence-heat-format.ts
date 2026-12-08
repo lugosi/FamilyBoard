@@ -37,7 +37,13 @@ export const OVERRIDE_TARGET_EPSILON_F = 1;
  * Skip live-vs-lastApplied override detection during this settle window so lag
  * does not look like a manual change (and start a 60m pause).
  */
-export const OVERRIDE_APPLY_SETTLE_MS = 3 * 60_000;
+export const OVERRIDE_APPLY_SETTLE_MS = 5 * 60_000;
+/**
+ * Require this many consecutive out-of-settle mismatch ticks before starting
+ * a manual override. Filters longer SDM lag / one-off trait noise after settle.
+ * At the default 60s tick this is ~3 minutes of sustained mismatch.
+ */
+export const OVERRIDE_MISMATCH_STREAK_REQUIRED = 3;
 
 /** Night window is always Pacific wall-clock (family home zone). */
 export const PRESENCE_HEAT_TIME_ZONE = "America/Los_Angeles";
@@ -111,6 +117,11 @@ export type PresenceHeatRuntime = {
   lastAppliedTargetF: number | null;
   /** ISO until which automation stays paused after a manual Nest/board/agent change. */
   overrideUntil: string | null;
+  /**
+   * Consecutive ticks where live Nest differed from lastApplied outside settle.
+   * Override only starts at OVERRIDE_MISMATCH_STREAK_REQUIRED.
+   */
+  overrideMismatchStreak: number;
   lastSkipReason: string | null;
   lastError: string | null;
   lastTickAt: string | null;
@@ -193,6 +204,7 @@ export function emptyPresenceHeatRuntime(): PresenceHeatRuntime {
     lastAppliedMode: null,
     lastAppliedTargetF: null,
     overrideUntil: null,
+    overrideMismatchStreak: 0,
     lastSkipReason: null,
     lastError: null,
     lastTickAt: null,
@@ -432,6 +444,30 @@ export type LiveNestForOverride = {
   eco?: boolean;
 };
 
+/** Normalize SDM mode strings the same way as nestLooksManuallyChanged. */
+export function normalizeLiveNestMode(mode: string | null | undefined): string {
+  return (mode ?? "").trim().toUpperCase().replace(/[\s_-]+/g, "");
+}
+
+/**
+ * Effective heat setpoint for override compares: HEAT uses targetF;
+ * HEATCOOL uses heatF floor. null when unknown / not a heat-bearing mode.
+ */
+export function effectiveLiveHeatF(live: LiveNestForOverride): number | null {
+  const mode = normalizeLiveNestMode(live.mode);
+  if (mode === "HEAT" || mode === "") {
+    return typeof live.targetF === "number" && Number.isFinite(live.targetF)
+      ? Math.round(live.targetF)
+      : null;
+  }
+  if (mode === "HEATCOOL") {
+    return typeof live.heatF === "number" && Number.isFinite(live.heatF)
+      ? Math.round(live.heatF)
+      : null;
+  }
+  return null;
+}
+
 /**
  * True when live Nest heat looks like a human (or Nest app/schedule) change
  * away from the last automation apply.
@@ -447,22 +483,14 @@ export function nestLooksManuallyChanged(
   lastApplied: { mode: "HEAT" | null; targetF: number | null },
 ): boolean {
   if (lastApplied.targetF == null || lastApplied.mode == null) return false;
-  const mode = (live.mode ?? "").trim().toUpperCase().replace(/[\s_-]+/g, "");
+  const mode = normalizeLiveNestMode(live.mode);
   if (mode === "COOL" || mode === "OFF") return true;
-
-  let liveHeat: number | null = null;
-  if (mode === "HEAT" || mode === "") {
-    liveHeat = live.targetF;
-  } else if (mode === "HEATCOOL") {
-    liveHeat =
-      typeof live.heatF === "number" && Number.isFinite(live.heatF)
-        ? live.heatF
-        : null;
-  } else if (mode) {
+  if (mode && mode !== "HEAT" && mode !== "HEATCOOL" && mode !== "") {
     // Unknown mode string — treat as departure from HEAT automation.
     return true;
   }
 
+  const liveHeat = effectiveLiveHeatF(live);
   if (liveHeat == null) return false;
   return Math.abs(liveHeat - lastApplied.targetF) > OVERRIDE_TARGET_EPSILON_F;
 }
@@ -479,19 +507,111 @@ export function isWithinApplySettleWindow(
   return now.getTime() - applied < settleMs;
 }
 
+/**
+ * Adopt Nest's echoed setpoint into lastApplied when it is within epsilon of
+ * what we commanded (C↔F snap). Prevents a permanent ±2°F echo from looking
+ * like a human change after settle.
+ */
+export function adoptLiveEchoIfClose(
+  runtime: PresenceHeatRuntime,
+  live: LiveNestForOverride,
+): PresenceHeatRuntime {
+  if (runtime.lastAppliedTargetF == null || runtime.lastAppliedMode == null) {
+    return runtime;
+  }
+  const liveHeat = effectiveLiveHeatF(live);
+  if (liveHeat == null) return runtime;
+  if (Math.abs(liveHeat - runtime.lastAppliedTargetF) > OVERRIDE_TARGET_EPSILON_F) {
+    return runtime;
+  }
+  if (liveHeat === runtime.lastAppliedTargetF) return runtime;
+  return { ...runtime, lastAppliedTargetF: liveHeat };
+}
+
+/**
+ * After a confirmed external Nest change: pause automation and *acknowledge*
+ * the live setpoint so the same mismatch cannot re-arm a new 60m pause when
+ * the current one expires (Nest schedule / human dial / sticky SDM echo).
+ */
+export function withConfirmedManualOverride(
+  runtime: PresenceHeatRuntime,
+  live: LiveNestForOverride,
+  now: Date,
+  overridePauseMinutes: number = DEFAULT_OVERRIDE_PAUSE_MINUTES,
+): PresenceHeatRuntime {
+  const until = new Date(now.getTime() + overridePauseMinutes * 60_000).toISOString();
+  const mode = normalizeLiveNestMode(live.mode);
+  const liveHeat = effectiveLiveHeatF(live);
+  const detail =
+    mode === "COOL" || mode === "OFF"
+      ? `live Nest ${mode || "?"} (left HEAT); was ${runtime.lastAppliedTargetF}°F`
+      : `live Nest ${mode || "?"} ${liveHeat ?? "?"}°F vs lastApplied ${runtime.lastAppliedTargetF}°F`;
+
+  const next: PresenceHeatRuntime = {
+    ...runtime,
+    overrideUntil: until,
+    pendingIntent: null,
+    pendingSince: null,
+    overrideMismatchStreak: 0,
+    lastSkipReason: "manual_override",
+    lastError: detail,
+  };
+
+  if (mode === "COOL" || mode === "OFF") {
+    // Left heat — forget the prior apply so we re-apply after the pause.
+    return {
+      ...next,
+      lastAppliedIntent: null,
+      lastAppliedMode: null,
+      lastAppliedTargetF: null,
+      lastAppliedAt: null,
+    };
+  }
+
+  if (liveHeat != null) {
+    // Acknowledge the external heat setpoint so nestLooksManuallyChanged
+    // stops firing on the same sticky value after overrideUntil expires.
+    // Desired ≠ lastAppliedTargetF then drives quiet → re-apply.
+    return {
+      ...next,
+      lastAppliedTargetF: liveHeat,
+      lastAppliedMode: "HEAT",
+    };
+  }
+
+  return next;
+}
+
 export function withManualOverride(
   runtime: PresenceHeatRuntime,
   now: Date,
   overridePauseMinutes: number = DEFAULT_OVERRIDE_PAUSE_MINUTES,
 ): PresenceHeatRuntime {
+  // Board/agent explicit pause — no live Nest to acknowledge.
   const until = new Date(now.getTime() + overridePauseMinutes * 60_000).toISOString();
   return {
     ...runtime,
     overrideUntil: until,
     pendingIntent: null,
     pendingSince: null,
+    overrideMismatchStreak: 0,
     lastSkipReason: "manual_override",
   };
+}
+
+/** Human-readable override compare for logs / lastError. */
+export function formatOverrideMismatch(
+  live: LiveNestForOverride,
+  lastApplied: { mode: "HEAT" | null; targetF: number | null },
+  streak: number,
+): string {
+  const mode = normalizeLiveNestMode(live.mode) || "?";
+  const liveHeat = effectiveLiveHeatF(live);
+  return (
+    `override candidate streak=${streak}/${OVERRIDE_MISMATCH_STREAK_REQUIRED} ` +
+    `live=${mode}${liveHeat != null ? ` ${liveHeat}°F` : ""} ` +
+    `lastApplied=${lastApplied.mode ?? "?"} ${lastApplied.targetF ?? "?"}°F`
+  );
 }
 
 export type PlanPresenceHeatTickInput = {
@@ -575,7 +695,11 @@ export function planPresenceHeatTick(input: PlanPresenceHeatTickInput): Presence
   // Eco / offline before override detection — Eco heat setpoints and trait
   // churn must not look like a manual comfort-setpoint change.
   if (input.liveNest?.eco) {
-    runtime = { ...runtime, lastSkipReason: "eco_mode" };
+    runtime = {
+      ...runtime,
+      overrideMismatchStreak: 0,
+      lastSkipReason: "eco_mode",
+    };
     return {
       action: "skip",
       reason: "eco_mode",
@@ -587,7 +711,11 @@ export function planPresenceHeatTick(input: PlanPresenceHeatTickInput): Presence
   }
 
   if (input.liveNest && input.liveNest.online === false) {
-    runtime = { ...runtime, lastSkipReason: "offline" };
+    runtime = {
+      ...runtime,
+      overrideMismatchStreak: 0,
+      lastSkipReason: "offline",
+    };
     return {
       action: "skip",
       reason: "offline",
@@ -598,23 +726,48 @@ export function planPresenceHeatTick(input: PlanPresenceHeatTickInput): Presence
     };
   }
 
-  if (
-    input.liveNest &&
-    !isWithinApplySettleWindow(runtime, now) &&
-    nestLooksManuallyChanged(input.liveNest, {
+  if (input.liveNest) {
+    // Absorb Nest's C↔F snap into lastApplied while close (incl. during settle).
+    runtime = adoptLiveEchoIfClose(runtime, input.liveNest);
+
+    const lastApplied = {
       mode: runtime.lastAppliedMode,
       targetF: runtime.lastAppliedTargetF,
-    })
-  ) {
-    runtime = withManualOverride(runtime, now, config.overridePauseMinutes);
-    return {
-      action: "skip",
-      reason: "manual_override_detected",
-      bucket,
-      intent,
-      desiredTargetF,
-      runtime,
     };
+    const settling = isWithinApplySettleWindow(runtime, now);
+    const mismatched = nestLooksManuallyChanged(input.liveNest, lastApplied);
+
+    if (settling || !mismatched) {
+      // Our write still settling, or Nest matches — clear any partial streak.
+      if (runtime.overrideMismatchStreak !== 0) {
+        runtime = { ...runtime, overrideMismatchStreak: 0 };
+      }
+    } else {
+      const streak = (runtime.overrideMismatchStreak || 0) + 1;
+      if (streak < OVERRIDE_MISMATCH_STREAK_REQUIRED) {
+        runtime = {
+          ...runtime,
+          overrideMismatchStreak: streak,
+          lastError: formatOverrideMismatch(input.liveNest, lastApplied, streak),
+        };
+        // Keep planning (noop / quiet / apply) — do not pause yet.
+      } else {
+        runtime = withConfirmedManualOverride(
+          runtime,
+          input.liveNest,
+          now,
+          config.overridePauseMinutes,
+        );
+        return {
+          action: "skip",
+          reason: "manual_override_detected",
+          bucket,
+          intent,
+          desiredTargetF,
+          runtime,
+        };
+      }
+    }
   }
 
   if (
@@ -695,6 +848,7 @@ export function withSuccessfulApply(
     lastAppliedAt: now.toISOString(),
     lastAppliedMode: "HEAT",
     lastAppliedTargetF: targetF,
+    overrideMismatchStreak: 0,
     lastSkipReason: null,
     lastError: null,
     lastTickAt: now.toISOString(),
@@ -885,6 +1039,11 @@ function parseRuntime(raw: unknown): PresenceHeatRuntime {
     parseIntent(o.pendingIntent) ?? parseIntent(o.pendingBucket);
   const lastAppliedIntent =
     parseIntent(o.lastAppliedIntent) ?? parseIntent(o.lastAppliedBucket);
+  const streakRaw = o.overrideMismatchStreak;
+  const overrideMismatchStreak =
+    typeof streakRaw === "number" && Number.isFinite(streakRaw)
+      ? Math.max(0, Math.min(100, Math.round(streakRaw)))
+      : 0;
   return {
     pendingIntent,
     pendingSince: iso(o.pendingSince),
@@ -893,6 +1052,7 @@ function parseRuntime(raw: unknown): PresenceHeatRuntime {
     lastAppliedMode: o.lastAppliedMode === "HEAT" ? "HEAT" : null,
     lastAppliedTargetF: num(o.lastAppliedTargetF),
     overrideUntil: iso(o.overrideUntil),
+    overrideMismatchStreak,
     lastSkipReason: typeof o.lastSkipReason === "string" ? o.lastSkipReason : null,
     lastError: typeof o.lastError === "string" ? o.lastError : null,
     lastTickAt: iso(o.lastTickAt),
@@ -964,6 +1124,7 @@ export function normalizeStoredPresenceHeat(raw: unknown): StoredPresenceHeat {
           lastAppliedMode: o.lastAppliedMode,
           lastAppliedTargetF: o.lastAppliedTargetF,
           overrideUntil: o.overrideUntil,
+          overrideMismatchStreak: o.overrideMismatchStreak,
           lastSkipReason: o.lastSkipReason,
           lastError: o.lastError,
           lastTickAt: o.lastTickAt,
