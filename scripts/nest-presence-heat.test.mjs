@@ -21,7 +21,27 @@ import {
   withSuccessfulApply,
   normalizeStoredPresenceHeat,
   OVERRIDE_APPLY_SETTLE_MS,
+  OVERRIDE_MISMATCH_STREAK_REQUIRED,
 } from "../src/lib/nest-presence-heat-format.ts";
+
+/** Drive N consecutive mismatch ticks until override confirms (or fail). */
+function confirmOverrideTicks({ config, runtime, peopleRows, from, liveNest }) {
+  let rt = runtime;
+  let decision = null;
+  const t0 = from.getTime();
+  for (let i = 0; i < OVERRIDE_MISMATCH_STREAK_REQUIRED; i++) {
+    decision = planPresenceHeatTick({
+      config,
+      runtime: rt,
+      people: people(...peopleRows),
+      now: new Date(t0 + i * 60_000),
+      envAllowed: true,
+      liveNest,
+    });
+    rt = decision.runtime;
+  }
+  return decision;
+}
 
 const cfg = () => defaultPresenceHeatConfig();
 const people = (...rows) =>
@@ -249,21 +269,41 @@ test("manual override pauses for 60 minutes", () => {
   assert.equal(after.action, "noop");
 });
 
-test("live Nest drift starts override after settle window", () => {
+test("live Nest drift starts override only after sustained mismatch streak", () => {
   const config = { ...cfg(), enabled: true };
   const appliedAt = DAY;
   const runtime = withSuccessfulApply(emptyPresenceHeatRuntime(), "just_hugo", 66, appliedAt);
-  const decision = planPresenceHeatTick({
+  const from = new Date(appliedAt.getTime() + OVERRIDE_APPLY_SETTLE_MS + 60_000);
+  const liveNest = { mode: "HEAT", targetF: 72, online: true, eco: false };
+
+  // First mismatch tick only arms the streak — no pause yet.
+  const first = planPresenceHeatTick({
     config,
     runtime,
     people: people(["members/hugo", true]),
-    now: new Date(appliedAt.getTime() + OVERRIDE_APPLY_SETTLE_MS + 60_000),
+    now: from,
     envAllowed: true,
-    liveNest: { mode: "HEAT", targetF: 72, online: true, eco: false },
+    liveNest,
   });
-  assert.equal(decision.action, "skip");
-  assert.equal(decision.reason, "manual_override_detected");
-  assert.ok(decision.runtime.overrideUntil);
+  assert.notEqual(first.reason, "manual_override_detected");
+  assert.equal(first.runtime.overrideUntil, null);
+  assert.equal(first.runtime.overrideMismatchStreak, 1);
+  assert.equal(first.action, "noop");
+
+  const confirmed = confirmOverrideTicks({
+    config,
+    runtime,
+    peopleRows: [["members/hugo", true]],
+    from,
+    liveNest,
+  });
+  assert.equal(confirmed.action, "skip");
+  assert.equal(confirmed.reason, "manual_override_detected");
+  assert.ok(confirmed.runtime.overrideUntil);
+  // Acknowledged live 72 so the same sticky value cannot re-arm forever.
+  assert.equal(confirmed.runtime.lastAppliedTargetF, 72);
+  assert.equal(confirmed.runtime.overrideMismatchStreak, 0);
+  assert.match(confirmed.runtime.lastError ?? "", /72.*66|66.*72/);
 });
 
 test("SDM lag right after our apply does not start override", () => {
@@ -281,10 +321,41 @@ test("SDM lag right after our apply does not start override", () => {
   });
   assert.notEqual(decision.reason, "manual_override_detected");
   assert.equal(decision.runtime.overrideUntil, null);
+  assert.equal(decision.runtime.overrideMismatchStreak, 0);
   assert.equal(decision.action, "noop");
 });
 
-test("sticky mismatch does not renew override pause forever", () => {
+test("post-settle lag clears streak when Nest catches up before confirm", () => {
+  const config = { ...cfg(), enabled: true };
+  const appliedAt = DAY;
+  let runtime = withSuccessfulApply(emptyPresenceHeatRuntime(), "just_hugo", 66, appliedAt);
+  const from = new Date(appliedAt.getTime() + OVERRIDE_APPLY_SETTLE_MS + 60_000);
+
+  const lag1 = planPresenceHeatTick({
+    config,
+    runtime,
+    people: people(["members/hugo", true]),
+    now: from,
+    envAllowed: true,
+    liveNest: { mode: "HEAT", targetF: 62, online: true, eco: false },
+  });
+  assert.equal(lag1.runtime.overrideMismatchStreak, 1);
+
+  // SDM finally shows our apply — streak must reset, no pause.
+  const caughtUp = planPresenceHeatTick({
+    config,
+    runtime: lag1.runtime,
+    people: people(["members/hugo", true]),
+    now: new Date(from.getTime() + 60_000),
+    envAllowed: true,
+    liveNest: { mode: "HEAT", targetF: 66, online: true, eco: false },
+  });
+  assert.equal(caughtUp.runtime.overrideMismatchStreak, 0);
+  assert.equal(caughtUp.runtime.overrideUntil, null);
+  assert.equal(caughtUp.action, "noop");
+});
+
+test("sticky mismatch after pause resumes toward desired (no forever hold)", () => {
   const config = { ...cfg(), enabled: true, overridePauseMinutes: 60 };
   const now = DAY;
   let runtime = withSuccessfulApply(
@@ -293,42 +364,49 @@ test("sticky mismatch does not renew override pause forever", () => {
     66,
     new Date(now.getTime() - OVERRIDE_APPLY_SETTLE_MS - 60_000),
   );
-  const first = planPresenceHeatTick({
+  const first = confirmOverrideTicks({
     config,
     runtime,
-    people: people(["members/hugo", true]),
-    now,
-    envAllowed: true,
+    peopleRows: [["members/hugo", true]],
+    from: now,
     liveNest: { mode: "HEAT", targetF: 72, online: true, eco: false },
   });
   assert.equal(first.reason, "manual_override_detected");
   const untilFirst = first.runtime.overrideUntil;
   assert.ok(untilFirst);
+  assert.equal(first.runtime.lastAppliedTargetF, 72);
+  // Override starts on the Nth streak tick (not the first).
+  const confirmedAt = new Date(
+    now.getTime() + (OVERRIDE_MISMATCH_STREAK_REQUIRED - 1) * 60_000,
+  );
 
   // Same mismatch 10 minutes later must not push overrideUntil forward.
   const later = planPresenceHeatTick({
     config,
     runtime: first.runtime,
     people: people(["members/hugo", true]),
-    now: new Date(now.getTime() + 10 * 60_000),
+    now: new Date(confirmedAt.getTime() + 10 * 60_000),
     envAllowed: true,
     liveNest: { mode: "HEAT", targetF: 72, online: true, eco: false },
   });
   assert.equal(later.reason, "override_active");
   assert.equal(later.runtime.overrideUntil, untilFirst);
 
-  // After the original 60m window, automation resumes (noop — still just_hugo @ 66 desired,
-  // but live is 72 so it will re-detect; use matching live to show pause ended).
+  // After 60m, live still at 72 (Nest schedule / human left it). Acknowledged
+  // lastApplied=72 means we must NOT re-detect override — instead quiet→apply 66.
   const after = planPresenceHeatTick({
     config,
     runtime: first.runtime,
     people: people(["members/hugo", true]),
-    now: new Date(now.getTime() + 61 * 60_000),
+    now: new Date(confirmedAt.getTime() + 61 * 60_000),
     envAllowed: true,
-    liveNest: { mode: "HEAT", targetF: 66, online: true, eco: false },
+    liveNest: { mode: "HEAT", targetF: 72, online: true, eco: false },
   });
-  assert.equal(after.action, "noop");
+  assert.notEqual(after.reason, "manual_override_detected");
   assert.equal(after.runtime.overrideUntil, null);
+  assert.equal(after.action, "wait");
+  assert.equal(after.intent, "just_hugo");
+  assert.equal(after.desiredTargetF, 66);
 });
 
 test("eco and offline skip without clearing Eco", () => {

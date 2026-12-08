@@ -7,6 +7,7 @@ import { getBackgroundGoogleRedirectUri } from "./app-url";
 import { getNestProjectId, requireGoogleOAuthEnv } from "./google";
 import {
   OCCUPANCY_BUCKETS,
+  OVERRIDE_MISMATCH_STREAK_REQUIRED,
   buildPresenceHeatStatus,
   clampSoftTargetF,
   normalizeOverridePauseMinutes,
@@ -262,6 +263,18 @@ export async function tickNestPresenceHeat(now = new Date()): Promise<{
   });
 
   if (decision.action !== "apply") {
+    if (decision.reason === "manual_override_detected") {
+      console.warn(
+        `[nest-presence-heat] manual override paused · ${decision.runtime.lastError ?? "live Nest ≠ lastApplied"}`,
+      );
+    } else if (
+      decision.runtime.overrideMismatchStreak > 0 &&
+      decision.runtime.overrideMismatchStreak < OVERRIDE_MISMATCH_STREAK_REQUIRED
+    ) {
+      console.log(
+        `[nest-presence-heat] ${decision.runtime.lastError ?? `mismatch streak ${decision.runtime.overrideMismatchStreak}`}`,
+      );
+    }
     await writePresenceHeatStore({
       config: stored.config,
       runtime: decision.runtime,
