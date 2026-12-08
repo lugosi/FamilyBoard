@@ -33,6 +33,91 @@ body {
   overscroll-behavior-y: none;
 }
 
+/**
+ * Installed mobile PWA logo splash (first paint).
+ * Boot script sets html[data-fb-splash="pending"] only for standalone + phone width.
+ * Controller flips to "leaving" then removes the attribute.
+ */
+#fb-pwa-splash {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  align-items: center;
+  justify-content: center;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  background:
+    radial-gradient(
+      ellipse 120% 80% at 10% -20%,
+      rgba(70, 110, 150, 0.28),
+      transparent 55%
+    ),
+    radial-gradient(
+      ellipse 90% 70% at 100% 0%,
+      rgba(40, 70, 50, 0.22),
+      transparent 50%
+    ),
+    var(--color-slate-950, #020617);
+  color: #e8eef4;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity 280ms ease;
+}
+
+html[data-fb-splash="pending"] #fb-pwa-splash,
+html[data-fb-splash="leaving"] #fb-pwa-splash {
+  display: flex;
+}
+
+html[data-fb-splash="leaving"] #fb-pwa-splash {
+  opacity: 0;
+}
+
+.fb-pwa-splash-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.85rem;
+  transform: translateY(0);
+  transition: transform 280ms ease, opacity 280ms ease;
+}
+
+html[data-fb-splash="leaving"] .fb-pwa-splash-inner {
+  transform: translateY(-6px);
+  opacity: 0.92;
+}
+
+.fb-pwa-splash-logo {
+  display: block;
+  width: 96px;
+  height: 96px;
+  border-radius: 14px;
+  background: #10161c;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+}
+
+.fb-pwa-splash-name {
+  margin: 0;
+  font-family: var(--font-geist-sans), "Segoe UI", system-ui, sans-serif;
+  font-size: 0.95rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #e8eef4;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #fb-pwa-splash,
+  .fb-pwa-splash-inner {
+    transition: none;
+  }
+
+  html[data-fb-splash="leaving"] .fb-pwa-splash-inner {
+    transform: none;
+  }
+}
+
 button,
 a,
 [role="button"],

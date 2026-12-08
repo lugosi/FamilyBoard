@@ -11,6 +11,8 @@ export default function manifest(): MetadataRoute.Manifest {
     display: "standalone",
     display_override: ["standalone", "minimal-ui"],
     orientation: "any",
+    // Android / Chromium launch screen uses background + icons until first paint.
+    // iOS / installed phones get a short in-app logo splash (see PwaSplash).
     background_color: "#020617",
     theme_color: "#020617",
     categories: ["lifestyle", "productivity", "utilities"],

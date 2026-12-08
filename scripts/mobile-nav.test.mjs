@@ -23,6 +23,8 @@ test("isPwaPublicPath allows manifest, service worker, and PWA icons", () => {
   assert.equal(isPwaPublicPath("/sw.js"), true);
   assert.equal(isPwaPublicPath("/icons/icon-192.png"), true);
   assert.equal(isPwaPublicPath("/icons/apple-touch-icon.png"), true);
+  assert.equal(isPwaPublicPath("/familyboard/logo-128.png"), true);
+  assert.equal(isPwaPublicPath("/familyboard/logo.png"), true);
   assert.equal(isPwaPublicPath("/api/board"), false);
   assert.equal(isPwaPublicPath("/"), false);
 });
@@ -213,6 +215,8 @@ test("PWA assets exist on disk and service worker never caches /api/ routes", ()
     "public/icons/icon-512.png",
     "public/icons/icon-maskable-512.png",
     "public/icons/apple-touch-icon.png",
+    "public/familyboard/logo-128.png",
+    "public/familyboard/logo.png",
   ]) {
     const full = path.join(repoRoot, rel);
     assert.ok(fs.existsSync(full), `Expected ${rel} to exist`);
@@ -222,4 +226,5 @@ test("PWA assets exist on disk and service worker never caches /api/ routes", ()
   const swSource = fs.readFileSync(path.join(repoRoot, "public/sw.js"), "utf8");
   assert.match(swSource, /url\.pathname\.startsWith\("\/api\/"\)/);
   assert.match(swSource, /url\.pathname === "\/unlock"/);
+  assert.match(swSource, /\/familyboard\/logo-128\.png/);
 });

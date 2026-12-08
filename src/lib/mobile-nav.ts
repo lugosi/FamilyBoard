@@ -42,7 +42,8 @@ export function isPwaPublicPath(pathname: string): boolean {
   return (
     pathname === "/manifest.webmanifest" ||
     pathname === "/sw.js" ||
-    pathname.startsWith("/icons/")
+    pathname.startsWith("/icons/") ||
+    pathname.startsWith("/familyboard/logo")
   );
 }
 

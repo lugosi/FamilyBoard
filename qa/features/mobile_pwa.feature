@@ -7,8 +7,18 @@ Feature: Mobile web experience and installable PWA
     When I fetch GET "/manifest.webmanifest"
     Then it returns 200 with display "standalone" and icons for 192x192 and 512x512
     And it exposes shortcuts for Calendar, Home controls, Todos, and Assistant
+    And theme_color / background_color stay slate dark (#020617) for the OS launch screen
     When I fetch GET "/sw.js"
     Then it returns 200 with JavaScript content
+    And it precaches the FamilyBoard logo used by the installed-phone splash
+
+  Scenario: Installed phone PWA shows a brief logo splash on cold start
+    Given the app was added to the home screen and opens in standalone display-mode
+    And the viewport is phone-width (max-width 767px)
+    When I cold-launch the PWA
+    Then a short FamilyBoard logo splash appears before first content
+    And it dismisses after the shell is ready (min beat ~480ms, hard max ~1.4s)
+    And desktop / wall browser windows do not get the splash
 
   Scenario: Phone viewport uses bottom navigation and separated panes
     Given the viewport is 390x844

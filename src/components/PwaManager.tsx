@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { detectPwaStandalone } from "@/lib/pwa-splash";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -44,11 +45,7 @@ const SERVER_SNAPSHOT: PwaState = {
 
 function detectStandalone(): boolean {
   if (typeof window === "undefined") return false;
-  const nav = window.navigator as Navigator & { standalone?: boolean };
-  return (
-    window.matchMedia("(display-mode: standalone)").matches ||
-    nav.standalone === true
-  );
+  return detectPwaStandalone(window);
 }
 
 function detectIosSafari(): boolean {
