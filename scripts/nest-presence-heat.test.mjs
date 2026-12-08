@@ -20,6 +20,7 @@ import {
   withManualOverride,
   withSuccessfulApply,
   normalizeStoredPresenceHeat,
+  OVERRIDE_APPLY_SETTLE_MS,
 } from "../src/lib/nest-presence-heat-format.ts";
 
 const cfg = () => defaultPresenceHeatConfig();
@@ -248,21 +249,86 @@ test("manual override pauses for 60 minutes", () => {
   assert.equal(after.action, "noop");
 });
 
-test("live Nest drift starts override", () => {
+test("live Nest drift starts override after settle window", () => {
   const config = { ...cfg(), enabled: true };
-  const now = DAY;
-  const runtime = withSuccessfulApply(emptyPresenceHeatRuntime(), "just_hugo", 66, now);
+  const appliedAt = DAY;
+  const runtime = withSuccessfulApply(emptyPresenceHeatRuntime(), "just_hugo", 66, appliedAt);
   const decision = planPresenceHeatTick({
     config,
     runtime,
     people: people(["members/hugo", true]),
-    now: new Date(now.getTime() + 60_000),
+    now: new Date(appliedAt.getTime() + OVERRIDE_APPLY_SETTLE_MS + 60_000),
     envAllowed: true,
     liveNest: { mode: "HEAT", targetF: 72, online: true, eco: false },
   });
   assert.equal(decision.action, "skip");
   assert.equal(decision.reason, "manual_override_detected");
   assert.ok(decision.runtime.overrideUntil);
+});
+
+test("SDM lag right after our apply does not start override", () => {
+  const config = { ...cfg(), enabled: true };
+  const appliedAt = DAY;
+  const runtime = withSuccessfulApply(emptyPresenceHeatRuntime(), "just_hugo", 66, appliedAt);
+  // Next tick still reports the previous setpoint — classic SDM read lag.
+  const decision = planPresenceHeatTick({
+    config,
+    runtime,
+    people: people(["members/hugo", true]),
+    now: new Date(appliedAt.getTime() + 60_000),
+    envAllowed: true,
+    liveNest: { mode: "HEAT", targetF: 62, online: true, eco: false },
+  });
+  assert.notEqual(decision.reason, "manual_override_detected");
+  assert.equal(decision.runtime.overrideUntil, null);
+  assert.equal(decision.action, "noop");
+});
+
+test("sticky mismatch does not renew override pause forever", () => {
+  const config = { ...cfg(), enabled: true, overridePauseMinutes: 60 };
+  const now = DAY;
+  let runtime = withSuccessfulApply(
+    emptyPresenceHeatRuntime(),
+    "just_hugo",
+    66,
+    new Date(now.getTime() - OVERRIDE_APPLY_SETTLE_MS - 60_000),
+  );
+  const first = planPresenceHeatTick({
+    config,
+    runtime,
+    people: people(["members/hugo", true]),
+    now,
+    envAllowed: true,
+    liveNest: { mode: "HEAT", targetF: 72, online: true, eco: false },
+  });
+  assert.equal(first.reason, "manual_override_detected");
+  const untilFirst = first.runtime.overrideUntil;
+  assert.ok(untilFirst);
+
+  // Same mismatch 10 minutes later must not push overrideUntil forward.
+  const later = planPresenceHeatTick({
+    config,
+    runtime: first.runtime,
+    people: people(["members/hugo", true]),
+    now: new Date(now.getTime() + 10 * 60_000),
+    envAllowed: true,
+    liveNest: { mode: "HEAT", targetF: 72, online: true, eco: false },
+  });
+  assert.equal(later.reason, "override_active");
+  assert.equal(later.runtime.overrideUntil, untilFirst);
+
+  // After the original 60m window, automation resumes (noop — still just_hugo @ 66 desired,
+  // but live is 72 so it will re-detect; use matching live to show pause ended).
+  const after = planPresenceHeatTick({
+    config,
+    runtime: first.runtime,
+    people: people(["members/hugo", true]),
+    now: new Date(now.getTime() + 61 * 60_000),
+    envAllowed: true,
+    liveNest: { mode: "HEAT", targetF: 66, online: true, eco: false },
+  });
+  assert.equal(after.action, "noop");
+  assert.equal(after.runtime.overrideUntil, null);
 });
 
 test("eco and offline skip without clearing Eco", () => {
@@ -283,6 +349,19 @@ test("eco and offline skip without clearing Eco", () => {
   assert.equal(eco.action, "skip");
   assert.equal(eco.reason, "eco_mode");
 
+  // Eco with a comfort setpoint far from lastApplied must not look like a manual override.
+  const applied = withSuccessfulApply(emptyPresenceHeatRuntime(), "nobody_home", 62, new Date(now.getTime() - 10 * 60_000));
+  const ecoDrift = planPresenceHeatTick({
+    config,
+    runtime: applied,
+    people: [],
+    now,
+    envAllowed: true,
+    liveNest: { mode: "HEAT", targetF: 50, online: true, eco: true },
+  });
+  assert.equal(ecoDrift.reason, "eco_mode");
+  assert.equal(ecoDrift.runtime.overrideUntil, null);
+
   const offline = planPresenceHeatTick({
     config,
     runtime,
@@ -295,7 +374,7 @@ test("eco and offline skip without clearing Eco", () => {
   assert.equal(offline.reason, "offline");
 });
 
-test("nestLooksManuallyChanged epsilon", () => {
+test("nestLooksManuallyChanged epsilon and HEATCOOL heat floor", () => {
   assert.equal(
     nestLooksManuallyChanged({ mode: "HEAT", targetF: 66 }, { mode: "HEAT", targetF: 66 }),
     false,
@@ -311,6 +390,30 @@ test("nestLooksManuallyChanged epsilon", () => {
   assert.equal(
     nestLooksManuallyChanged({ mode: "COOL", targetF: 66 }, { mode: "HEAT", targetF: 66 }),
     true,
+  );
+  assert.equal(
+    nestLooksManuallyChanged({ mode: "OFF", targetF: null }, { mode: "HEAT", targetF: 66 }),
+    true,
+  );
+  // Range mode with the same heat floor is benign Nest churn, not a manual change.
+  assert.equal(
+    nestLooksManuallyChanged(
+      { mode: "HEATCOOL", targetF: null, heatF: 66 },
+      { mode: "HEAT", targetF: 66 },
+    ),
+    false,
+  );
+  assert.equal(
+    nestLooksManuallyChanged(
+      { mode: "HEATCOOL", targetF: null, heatF: 70 },
+      { mode: "HEAT", targetF: 66 },
+    ),
+    true,
+  );
+  // Missing setpoint during a poll → not enough evidence.
+  assert.equal(
+    nestLooksManuallyChanged({ mode: "HEAT", targetF: null }, { mode: "HEAT", targetF: 66 }),
+    false,
   );
 });
 
