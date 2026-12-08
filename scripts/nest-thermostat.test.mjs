@@ -5,6 +5,7 @@ import {
   ThermostatError,
   applyPlanToState,
   fToSdmCelsius,
+  heatSetpointFromThermostat,
   listThermostats,
   mapSdmCommandError,
   normalizeMode,
@@ -216,4 +217,27 @@ test("SDM errors map to clear statuses", () => {
   assert.equal(mapSdmCommandError(429).status, 429);
   assert.equal(mapSdmCommandError(400, "bad").status, 409);
   assert.equal(mapSdmCommandError(500).status, 502);
+});
+
+test("heatSetpointFromThermostat logs HEAT / HEATCOOL only", () => {
+  assert.equal(
+    heatSetpointFromThermostat({ mode: "HEAT", targetF: 68.4, heatF: 66 }),
+    68,
+  );
+  assert.equal(
+    heatSetpointFromThermostat({ mode: "HEAT", targetF: null, heatF: 67.2 }),
+    67,
+  );
+  assert.equal(
+    heatSetpointFromThermostat({ mode: "HEATCOOL", targetF: 70, heatF: 64.6 }),
+    65,
+  );
+  assert.equal(
+    heatSetpointFromThermostat({ mode: "COOL", targetF: 72, heatF: 60 }),
+    null,
+  );
+  assert.equal(
+    heatSetpointFromThermostat({ mode: "OFF", targetF: null, heatF: null }),
+    null,
+  );
 });

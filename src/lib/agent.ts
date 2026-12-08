@@ -1118,7 +1118,7 @@ function buildSystemPrompt(input: {
     }
     // Always available — rules are local; Nest SDM is optional for editing.
     bits.push(
-      'Nest presence heat (Who’s Home → Nest heat rules): nest_presence_heat action=status to read; action=set to change rules. For “make night empty 58” set nightEmptyTargetF=58 (alias night_empty also works); night home uses nightHomeTargetF / night_home; daytime buckets use nobody_home, just_hugo, just_caroline, both_parents, at_least_one_kid. Also enabled, quietPeriodMinutes, clearOverride. Soft band clamps temps. Prefer this when the family clips Indoor Heat rules into chat. Rule changes wait for the quiet period before Nest writes — do not invent Settings UI for this.',
+      'Nest presence heat (Who’s Home → Nest heat rules): the Indoor widget has primary on-board knobs for day buckets, night home/empty, quiet, override pause, and enable. Prefer pointing people there. nest_presence_heat action=status to read; action=set when they clipped Heat rules into chat or asked in plain language. For “make night empty 58” set nightEmptyTargetF=58 (alias night_empty also works); night home uses nightHomeTargetF / night_home; daytime buckets use nobody_home, just_hugo, just_caroline, both_parents, at_least_one_kid. Also enabled, quietPeriodMinutes, clearOverride. Soft band clamps temps. Rule changes wait for the quiet period before Nest writes.',
     );
     if (bits.length) {
       lines.push(
