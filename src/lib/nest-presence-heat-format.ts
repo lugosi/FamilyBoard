@@ -32,6 +32,12 @@ export const DEFAULT_SOFT_MIN_F = 55;
 export const DEFAULT_SOFT_MAX_F = 72;
 /** Ignore ±1°F drift when deciding the Nest was changed by a human. */
 export const OVERRIDE_TARGET_EPSILON_F = 1;
+/**
+ * After our own SetHeat, SDM can keep reporting the previous setpoint for a bit.
+ * Skip live-vs-lastApplied override detection during this settle window so lag
+ * does not look like a manual change (and start a 60m pause).
+ */
+export const OVERRIDE_APPLY_SETTLE_MS = 3 * 60_000;
 
 /** Night window is always Pacific wall-clock (family home zone). */
 export const PRESENCE_HEAT_TIME_ZONE = "America/Los_Angeles";
@@ -417,14 +423,60 @@ export function quietRemainingMs(
   return Math.max(0, need - elapsed);
 }
 
+export type LiveNestForOverride = {
+  mode: string | null;
+  targetF: number | null;
+  /** Heat floor — used when mode is HEATCOOL (targetF is null in range mode). */
+  heatF?: number | null;
+  online?: boolean;
+  eco?: boolean;
+};
+
+/**
+ * True when live Nest heat looks like a human (or Nest app/schedule) change
+ * away from the last automation apply.
+ *
+ * - COOL / OFF → always manual (left heat automation).
+ * - HEAT → compare single targetF.
+ * - HEATCOOL → compare heat floor only (benign range/churn with the same heat
+ *   setpoint is not an override; a different heat floor is).
+ * - Missing setpoint traits → not enough evidence (avoid status-poll false positives).
+ */
 export function nestLooksManuallyChanged(
-  live: { mode: string | null; targetF: number | null },
+  live: LiveNestForOverride,
   lastApplied: { mode: "HEAT" | null; targetF: number | null },
 ): boolean {
   if (lastApplied.targetF == null || lastApplied.mode == null) return false;
-  if (live.mode && live.mode !== lastApplied.mode) return true;
-  if (live.targetF == null) return false;
-  return Math.abs(live.targetF - lastApplied.targetF) > OVERRIDE_TARGET_EPSILON_F;
+  const mode = (live.mode ?? "").trim().toUpperCase().replace(/[\s_-]+/g, "");
+  if (mode === "COOL" || mode === "OFF") return true;
+
+  let liveHeat: number | null = null;
+  if (mode === "HEAT" || mode === "") {
+    liveHeat = live.targetF;
+  } else if (mode === "HEATCOOL") {
+    liveHeat =
+      typeof live.heatF === "number" && Number.isFinite(live.heatF)
+        ? live.heatF
+        : null;
+  } else if (mode) {
+    // Unknown mode string — treat as departure from HEAT automation.
+    return true;
+  }
+
+  if (liveHeat == null) return false;
+  return Math.abs(liveHeat - lastApplied.targetF) > OVERRIDE_TARGET_EPSILON_F;
+}
+
+/** True for a short window after automation wrote Nest (SDM read lag). */
+export function isWithinApplySettleWindow(
+  runtime: Pick<PresenceHeatRuntime, "lastAppliedAt">,
+  now: Date,
+  settleMs: number = OVERRIDE_APPLY_SETTLE_MS,
+): boolean {
+  if (!runtime.lastAppliedAt) return false;
+  const applied = Date.parse(runtime.lastAppliedAt);
+  if (!Number.isFinite(applied)) return false;
+  return now.getTime() - applied < settleMs;
 }
 
 export function withManualOverride(
@@ -450,7 +502,7 @@ export type PlanPresenceHeatTickInput = {
   /** When false (env kill-switch), never apply. */
   envAllowed: boolean;
   /** Live Nest reading for override detection; omit to skip that check. */
-  liveNest?: { mode: string | null; targetF: number | null; online?: boolean; eco?: boolean } | null;
+  liveNest?: LiveNestForOverride | null;
 };
 
 /**
@@ -500,24 +552,9 @@ export function planPresenceHeatTick(input: PlanPresenceHeatTickInput): Presence
     };
   }
 
-  if (
-    input.liveNest &&
-    nestLooksManuallyChanged(input.liveNest, {
-      mode: runtime.lastAppliedMode,
-      targetF: runtime.lastAppliedTargetF,
-    })
-  ) {
-    runtime = withManualOverride(runtime, now, config.overridePauseMinutes);
-    return {
-      action: "skip",
-      reason: "manual_override_detected",
-      bucket,
-      intent,
-      desiredTargetF,
-      runtime,
-    };
-  }
-
+  // Honor an in-flight pause without re-arming the timer every tick. Sticky
+  // live-vs-lastApplied mismatch (SDM lag, Nest schedule, Eco setpoint) used
+  // to call withManualOverride repeatedly and never let the 60m window end.
   if (isOverrideActive(runtime, now)) {
     runtime = { ...runtime, lastSkipReason: "override_active" };
     return {
@@ -535,6 +572,8 @@ export function planPresenceHeatTick(input: PlanPresenceHeatTickInput): Presence
     runtime = { ...runtime, overrideUntil: null };
   }
 
+  // Eco / offline before override detection — Eco heat setpoints and trait
+  // churn must not look like a manual comfort-setpoint change.
   if (input.liveNest?.eco) {
     runtime = { ...runtime, lastSkipReason: "eco_mode" };
     return {
@@ -552,6 +591,25 @@ export function planPresenceHeatTick(input: PlanPresenceHeatTickInput): Presence
     return {
       action: "skip",
       reason: "offline",
+      bucket,
+      intent,
+      desiredTargetF,
+      runtime,
+    };
+  }
+
+  if (
+    input.liveNest &&
+    !isWithinApplySettleWindow(runtime, now) &&
+    nestLooksManuallyChanged(input.liveNest, {
+      mode: runtime.lastAppliedMode,
+      targetF: runtime.lastAppliedTargetF,
+    })
+  ) {
+    runtime = withManualOverride(runtime, now, config.overridePauseMinutes);
+    return {
+      action: "skip",
+      reason: "manual_override_detected",
       bucket,
       intent,
       desiredTargetF,

@@ -210,6 +210,7 @@ export async function noteManualNestHeatOverride(now = new Date()): Promise<void
 async function liveNestForTick(projectId: string): Promise<{
   mode: string | null;
   targetF: number | null;
+  heatF: number | null;
   online: boolean;
   eco: boolean;
 } | null> {
@@ -228,6 +229,7 @@ async function liveNestForTick(projectId: string): Promise<{
     return {
       mode: t.mode,
       targetF: t.targetF,
+      heatF: t.heatF,
       online: t.online,
       eco: t.eco,
     };
