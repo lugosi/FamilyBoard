@@ -1,7 +1,13 @@
 import type { Metadata, Viewport } from "next";
 import { connection } from "next/server";
 import { Geist, Geist_Mono, Noto_Color_Emoji } from "next/font/google";
+import Script from "next/script";
 import { PwaRegistrar } from "@/components/PwaManager";
+import {
+  PWA_SPLASH_BOOT_SCRIPT,
+  PwaSplashController,
+  PwaSplashMarkup,
+} from "@/components/PwaSplash";
 import { readBoardSettings } from "@/lib/board-settings-store";
 import { themeMetaColor } from "@/lib/mobile-nav";
 import "./globals.css";
@@ -76,6 +82,13 @@ export default async function RootLayout({
       className={`${geistSans.variable} ${geistMono.variable} ${notoEmoji.variable} h-full antialiased`}
     >
       <body className="flex min-h-dvh flex-col bg-slate-950 text-slate-100">
+        <Script
+          id="fb-pwa-splash-boot"
+          strategy="beforeInteractive"
+          dangerouslySetInnerHTML={{ __html: PWA_SPLASH_BOOT_SCRIPT }}
+        />
+        <PwaSplashMarkup />
+        <PwaSplashController />
         <PwaRegistrar />
         {children}
       </body>

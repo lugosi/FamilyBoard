@@ -3,7 +3,7 @@
 // - Caches immutable Next static chunks & icons for fast phone launches.
 // - Provides a clean offline screen with a Retry button when the home server is unreachable.
 
-const CACHE_NAME = "familyboard-static-v2";
+const CACHE_NAME = "familyboard-static-v3";
 
 const OFFLINE_HTML = `<!doctype html>
 <html lang="en">
@@ -62,7 +62,13 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(["/icons/icon-192.png", "/icons/icon-512.png"]))
+      .then((cache) =>
+        cache.addAll([
+          "/icons/icon-192.png",
+          "/icons/icon-512.png",
+          "/familyboard/logo-128.png",
+        ]),
+      )
       .catch(() => undefined)
       .then(() => self.skipWaiting()),
   );
