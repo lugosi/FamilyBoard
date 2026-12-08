@@ -10,7 +10,7 @@ import {
   mapGoogleOAuthError,
   pickClimateDevice,
 } from "@/lib/nest-sdm";
-import { listThermostats } from "@/lib/nest-thermostat";
+import { heatSetpointFromThermostat, listThermostats } from "@/lib/nest-thermostat";
 import { withRouteObs } from "@/lib/obs";
 
 export async function GET(request: Request) {
@@ -99,16 +99,28 @@ export async function GET(request: Request) {
 
       const temperatureF = Number.isFinite(tempC) ? Math.round(cToF(tempC) * 10) / 10 : null;
       const humidityRounded = Number.isFinite(humidity) ? Math.round(humidity) : null;
+      const thermostats = listThermostats(deviceList);
+      // Prefer the climate device's thermostat row when several exist.
+      const climateId = withClimate.name?.split("/").pop() ?? null;
+      const thermostat =
+        (climateId ? thermostats.find((t) => t.id === climateId) : null) ??
+        (thermostats.length === 1 ? thermostats[0] : null);
+      const heatSetpointF = thermostat ? heatSetpointFromThermostat(thermostat) : null;
 
-      await appendClimateSample({ temperatureF, humidity: humidityRounded });
+      await appendClimateSample({
+        temperatureF,
+        humidity: humidityRounded,
+        heatSetpointF,
+      });
 
       return NextResponse.json({
         temperatureF,
         humidity: humidityRounded,
+        heatSetpointF,
         deviceName: name,
         hasData: Number.isFinite(tempC) || Number.isFinite(humidity),
         history: await getClimateHistory12h(),
-        thermostats: listThermostats(deviceList),
+        thermostats,
         apiVersion: NEST_API_VERSION,
       });
     } catch (e) {

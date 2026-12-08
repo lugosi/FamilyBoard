@@ -161,6 +161,7 @@ type CalendarEvent = GEvent & {
 type IndoorClimate = {
   temperatureF?: number | null;
   humidity?: number | null;
+  heatSetpointF?: number | null;
   deviceName?: string | null;
   hasData?: boolean;
   error?: string;

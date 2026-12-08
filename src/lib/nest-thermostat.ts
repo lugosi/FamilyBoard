@@ -137,6 +137,30 @@ export function modeLabel(mode: ThermostatMode): string {
   }
 }
 
+/**
+ * Heat setpoint to log for Indoor charts: HEAT target, or HEATCOOL heat floor.
+ * Null when the thermostat is not in a heating-capable mode.
+ */
+export function heatSetpointFromThermostat(t: {
+  mode: string | null;
+  targetF: number | null;
+  heatF: number | null;
+}): number | null {
+  if (t.mode === "HEAT") {
+    return typeof t.targetF === "number" && Number.isFinite(t.targetF)
+      ? Math.round(t.targetF)
+      : typeof t.heatF === "number" && Number.isFinite(t.heatF)
+        ? Math.round(t.heatF)
+        : null;
+  }
+  if (t.mode === "HEATCOOL") {
+    return typeof t.heatF === "number" && Number.isFinite(t.heatF)
+      ? Math.round(t.heatF)
+      : null;
+  }
+  return null;
+}
+
 export function thermostatLabel(d: ThermostatDeviceLike): string {
   const custom = (trait(d, TRAIT.info)?.customName as string | undefined)?.trim();
   if (custom) return custom;

@@ -1,19 +1,29 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  DEFAULT_SOFT_MAX_F,
+  DEFAULT_SOFT_MIN_F,
+  MAX_QUIET_PERIOD_MINUTES,
+  MIN_QUIET_PERIOD_MINUTES,
   OCCUPANCY_BUCKETS,
   bucketLabel,
   formatPresenceHeatNightWindow,
   formatQuietRemaining,
   intentLabel,
   presenceHeatRulesToChatAttachment,
+  type OccupancyBucket,
   type PresenceHeatIntent,
   type PresenceHeatStatus,
 } from "@/lib/nest-presence-heat-format";
 import type { ChatAttachment } from "@/lib/tabular";
 
 type StatusPayload = PresenceHeatStatus & { error?: string };
+
+const APPLY_DELAY_MS = 450;
+const OVERRIDE_MIN = 15;
+const OVERRIDE_MAX = 180;
+const OVERRIDE_STEP = 15;
 
 function summarize(s: PresenceHeatStatus): string {
   const sourceLabel = intentLabel(s.desiredSource as PresenceHeatIntent);
@@ -38,6 +48,58 @@ function summarize(s: PresenceHeatStatus): string {
   return `Presence heat · ${source}`;
 }
 
+function CompactStepper({
+  label,
+  value,
+  unit,
+  min,
+  max,
+  step = 1,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  unit?: string;
+  min: number;
+  max: number;
+  step?: number;
+  disabled: boolean;
+  onChange: (next: number) => void;
+}) {
+  const btn =
+    "flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-slate-700 bg-slate-800/80 text-lg leading-none text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40 sm:h-9 sm:w-9";
+  return (
+    <div className="flex items-center justify-between gap-2">
+      <span className="min-w-0 flex-1 truncate text-slate-300">{label}</span>
+      <div className="flex shrink-0 items-center gap-1.5">
+        <button
+          type="button"
+          className={btn}
+          aria-label={`${label} down`}
+          disabled={disabled || value <= min}
+          onClick={() => onChange(Math.max(min, value - step))}
+        >
+          −
+        </button>
+        <span className="min-w-[3.25rem] text-center text-sm font-semibold tabular-nums text-white sm:text-base">
+          {value}
+          {unit ?? ""}
+        </span>
+        <button
+          type="button"
+          className={btn}
+          aria-label={`${label} up`}
+          disabled={disabled || value >= max}
+          onClick={() => onChange(Math.min(max, value + step))}
+        >
+          +
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function NestPresenceHeatStatus({
   onClipToChat,
 }: {
@@ -46,6 +108,10 @@ export function NestPresenceHeatStatus({
 } = {}) {
   const [status, setStatus] = useState<StatusPayload | null>(null);
   const [busy, setBusy] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<PresenceHeatStatus | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -59,6 +125,7 @@ export function NestPresenceHeatStatus({
         return;
       }
       setStatus(data);
+      setDraft((prev) => (prev ? prev : null));
     } catch {
       if (signal?.aborted) return;
       setStatus(null);
@@ -76,54 +143,103 @@ export function NestPresenceHeatStatus({
       window.clearTimeout(t);
       ac.abort();
       window.clearInterval(id);
+      if (timer.current) clearTimeout(timer.current);
     };
   }, [refresh]);
 
+  // Keep draft in sync when not mid-edit / not busy with a queued patch.
+  useEffect(() => {
+    if (!status || status.error) return;
+    if (editing) return;
+    const t = window.setTimeout(() => setDraft(status), 0);
+    return () => window.clearTimeout(t);
+  }, [status, editing]);
+
   if (!status || status.error) return null;
 
-  const toggle = async () => {
+  const view = draft ?? status;
+  const softMin = view.softMinF ?? DEFAULT_SOFT_MIN_F;
+  const softMax = view.softMaxF ?? DEFAULT_SOFT_MAX_F;
+  const locked = busy || status.envKillSwitch;
+
+  const applyPatch = async (body: Record<string, unknown>) => {
     setBusy(true);
+    setSaveError(null);
     try {
       const res = await fetch("/api/nest/presence-heat", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enabled: !status.enabled }),
+        body: JSON.stringify(body),
       });
       const data = (await res.json().catch(() => ({}))) as StatusPayload;
-      if (res.ok) setStatus(data);
+      if (!res.ok) {
+        setSaveError(data.error || `Could not save (HTTP ${res.status})`);
+        return;
+      }
+      setStatus(data);
+      setDraft(data);
+    } catch {
+      setSaveError("Could not reach the board server.");
     } finally {
       setBusy(false);
     }
   };
 
-  const clearPause = async () => {
-    setBusy(true);
-    try {
-      const res = await fetch("/api/nest/presence-heat", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ clearOverride: true }),
+  const queuePatch = (body: Record<string, unknown>, nextDraft: PresenceHeatStatus) => {
+    setEditing(true);
+    setDraft(nextDraft);
+    setSaveError(null);
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      void applyPatch(body).finally(() => {
+        setEditing(false);
       });
-      const data = (await res.json().catch(() => ({}))) as StatusPayload;
-      if (res.ok) setStatus(data);
-    } finally {
-      setBusy(false);
-    }
+    }, APPLY_DELAY_MS);
+  };
+
+  const setBucketTarget = (bucket: OccupancyBucket, targetF: number) => {
+    const next: PresenceHeatStatus = {
+      ...view,
+      rules: {
+        ...view.rules,
+        [bucket]: { mode: "HEAT", targetF },
+      },
+    };
+    queuePatch({ rules: { [bucket]: targetF } }, next);
+  };
+
+  const setNightHome = (nightHomeTargetF: number) => {
+    queuePatch({ nightHomeTargetF }, { ...view, nightHomeTargetF });
+  };
+
+  const setNightEmpty = (nightEmptyTargetF: number) => {
+    queuePatch({ nightEmptyTargetF }, { ...view, nightEmptyTargetF });
+  };
+
+  const setQuiet = (quietPeriodMinutes: number) => {
+    queuePatch({ quietPeriodMinutes }, { ...view, quietPeriodMinutes });
+  };
+
+  const setOverridePause = (overridePauseMinutes: number) => {
+    queuePatch({ overridePauseMinutes }, { ...view, overridePauseMinutes });
+  };
+
+  const toggle = () => {
+    void applyPatch({ enabled: !status.enabled });
+  };
+
+  const toggleNight = () => {
+    void applyPatch({ nightEnabled: !view.nightEnabled });
+  };
+
+  const clearPause = () => {
+    void applyPatch({ clearOverride: true });
   };
 
   const addRulesToChat = () => {
     if (!onClipToChat) return;
     onClipToChat(presenceHeatRulesToChatAttachment(status));
   };
-
-  const dayBits = OCCUPANCY_BUCKETS.map((bucket) => {
-    const target = status.rules?.[bucket]?.targetF;
-    return `${bucketLabel(bucket)} ${target ?? "?"}°`;
-  }).join(" · ");
-
-  const nightLine = !status.nightEnabled
-    ? "Night schedule off"
-    : `Night ${formatPresenceHeatNightWindow(status)}: home ${status.nightHomeTargetF}° · empty ${status.nightEmptyTargetF}°`;
 
   return (
     <div
@@ -136,7 +252,7 @@ export function NestPresenceHeatStatus({
           {status.overrideActive ? (
             <button
               type="button"
-              disabled={busy || status.envKillSwitch}
+              disabled={locked}
               onClick={() => void clearPause()}
               className="rounded-md border border-slate-700 px-2 py-1 text-xs text-slate-200 hover:bg-slate-800 disabled:opacity-40"
             >
@@ -145,9 +261,10 @@ export function NestPresenceHeatStatus({
           ) : null}
           <button
             type="button"
-            disabled={busy || status.envKillSwitch}
+            disabled={locked}
             onClick={() => void toggle()}
             className="rounded-md border border-slate-700 px-2 py-1 text-xs text-slate-200 hover:bg-slate-800 disabled:opacity-40"
+            data-testid="nest-presence-heat-enable"
           >
             {status.enabled ? "Turn off" : "Turn on"}
           </button>
@@ -155,16 +272,105 @@ export function NestPresenceHeatStatus({
       </div>
 
       <div
-        className="mt-2 space-y-1 border-t border-slate-800/80 pt-2 text-xs leading-snug text-slate-400 sm:text-sm"
+        className="mt-2 space-y-2 border-t border-slate-800/80 pt-2 text-xs leading-snug text-slate-400 sm:text-sm"
         data-testid="nest-presence-heat-rules"
       >
-        <p className="font-medium uppercase tracking-wide text-slate-500">Rules</p>
-        <p>Day: {dayBits}</p>
-        <p>{nightLine}</p>
-        <p>
-          Quiet {status.quietPeriodMinutes} min · Manual pause {status.overridePauseMinutes}{" "}
-          min · Soft {status.softMinF}–{status.softMaxF}°F
-        </p>
+        <div className="flex items-center justify-between gap-2">
+          <p className="font-medium uppercase tracking-wide text-slate-500">Heat rules</p>
+          <p className="text-[10px] text-slate-500 sm:text-xs">
+            Soft {softMin}–{softMax}°F
+          </p>
+        </div>
+
+        <div className="space-y-1.5" data-testid="nest-presence-heat-day-editor">
+          <p className="text-[10px] font-medium uppercase tracking-wide text-slate-500 sm:text-xs">
+            Day (Who’s home)
+          </p>
+          {OCCUPANCY_BUCKETS.map((bucket) => {
+            const target = view.rules?.[bucket]?.targetF ?? softMin;
+            return (
+              <CompactStepper
+                key={bucket}
+                label={bucketLabel(bucket)}
+                value={target}
+                unit="°"
+                min={softMin}
+                max={softMax}
+                disabled={locked}
+                onChange={(v) => setBucketTarget(bucket, v)}
+              />
+            );
+          })}
+        </div>
+
+        <div className="space-y-1.5 border-t border-slate-800/60 pt-2" data-testid="nest-presence-heat-night-editor">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[10px] font-medium uppercase tracking-wide text-slate-500 sm:text-xs">
+              Night {formatPresenceHeatNightWindow(view)}
+            </p>
+            <button
+              type="button"
+              disabled={locked}
+              onClick={() => void toggleNight()}
+              className="rounded-md border border-slate-700 px-2 py-0.5 text-[10px] text-slate-200 hover:bg-slate-800 disabled:opacity-40 sm:text-xs"
+              data-testid="nest-presence-heat-night-toggle"
+            >
+              {view.nightEnabled ? "Night on" : "Night off"}
+            </button>
+          </div>
+          <CompactStepper
+            label="Someone home"
+            value={view.nightHomeTargetF}
+            unit="°"
+            min={softMin}
+            max={softMax}
+            disabled={locked || !view.nightEnabled}
+            onChange={setNightHome}
+          />
+          <CompactStepper
+            label="Empty house"
+            value={view.nightEmptyTargetF}
+            unit="°"
+            min={softMin}
+            max={softMax}
+            disabled={locked || !view.nightEnabled}
+            onChange={setNightEmpty}
+          />
+        </div>
+
+        <div className="space-y-1.5 border-t border-slate-800/60 pt-2" data-testid="nest-presence-heat-timing-editor">
+          <p className="text-[10px] font-medium uppercase tracking-wide text-slate-500 sm:text-xs">
+            Timing
+          </p>
+          <CompactStepper
+            label="Quiet before apply"
+            value={view.quietPeriodMinutes}
+            unit="m"
+            min={MIN_QUIET_PERIOD_MINUTES}
+            max={MAX_QUIET_PERIOD_MINUTES}
+            disabled={locked}
+            onChange={setQuiet}
+          />
+          <CompactStepper
+            label="Manual pause"
+            value={view.overridePauseMinutes}
+            unit="m"
+            min={OVERRIDE_MIN}
+            max={OVERRIDE_MAX}
+            step={OVERRIDE_STEP}
+            disabled={locked}
+            onChange={setOverridePause}
+          />
+        </div>
+
+        {status.envKillSwitch ? (
+          <p className="text-amber-300/90">
+            Env kill-switch is on (NEST_PRESENCE_HEAT_ENABLED=0) — board edits are locked.
+          </p>
+        ) : null}
+        {saveError ? <p className="text-rose-300/90">{saveError}</p> : null}
+        {busy ? <p className="animate-pulse text-sky-300/90">Saving…</p> : null}
+
         {onClipToChat ? (
           <div className="pt-1">
             <button

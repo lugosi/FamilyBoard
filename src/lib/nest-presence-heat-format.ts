@@ -1228,6 +1228,120 @@ export type PresenceHeatChatAttachment = {
 };
 
 /**
+ * Parse nest_presence_heat action=set args from the agent (or PATCH body-like
+ * objects). Accepts clip-friendly aliases (`night_empty`, `night_home`) and a
+ * nested `rules` map so the model cannot silently no-op after Add to chat.
+ */
+export type PresenceHeatToolSetPatch = {
+  enabled?: boolean;
+  quietPeriodMinutes?: number;
+  overridePauseMinutes?: number;
+  softMinF?: number;
+  softMaxF?: number;
+  nightEnabled?: boolean;
+  nightStartHour?: number;
+  nightStartMinute?: number;
+  nightEndHour?: number;
+  nightEndMinute?: number;
+  nightHomeTargetF?: number;
+  nightEmptyTargetF?: number;
+  rules?: Partial<Record<OccupancyBucket, number>>;
+  pause?: boolean;
+  clearOverride?: boolean;
+};
+
+export function parsePresenceHeatToolSetArgs(
+  args: Record<string, unknown>,
+): { patch: PresenceHeatToolSetPatch; recognizedKeys: string[] } {
+  const num = (v: unknown): number | undefined => {
+    if (v === undefined || v === null || v === "") return undefined;
+    const n = typeof v === "number" ? v : Number(v);
+    return Number.isFinite(n) ? n : undefined;
+  };
+  const bool = (v: unknown): boolean | undefined =>
+    typeof v === "boolean"
+      ? v
+      : v === "true"
+        ? true
+        : v === "false"
+          ? false
+          : undefined;
+
+  const recognizedKeys: string[] = [];
+  const patch: PresenceHeatToolSetPatch = {};
+
+  const takeBool = (key: keyof PresenceHeatToolSetPatch, ...aliases: string[]) => {
+    for (const k of [key as string, ...aliases]) {
+      if (!(k in args)) continue;
+      const v = bool(args[k]);
+      if (v === undefined) continue;
+      (patch as Record<string, unknown>)[key] = v;
+      recognizedKeys.push(k);
+      return;
+    }
+  };
+  const takeNum = (key: keyof PresenceHeatToolSetPatch, ...aliases: string[]) => {
+    for (const k of [key as string, ...aliases]) {
+      if (!(k in args)) continue;
+      const v = num(args[k]);
+      if (v === undefined) continue;
+      (patch as Record<string, unknown>)[key] = v;
+      recognizedKeys.push(k);
+      return;
+    }
+  };
+
+  takeBool("enabled");
+  takeNum("quietPeriodMinutes");
+  takeNum("overridePauseMinutes");
+  takeNum("softMinF");
+  takeNum("softMaxF");
+  takeBool("nightEnabled");
+  takeNum("nightStartHour");
+  takeNum("nightStartMinute");
+  takeNum("nightEndHour");
+  takeNum("nightEndMinute");
+  // Clip lists night_home / night_empty; tool schema uses camelCase — accept both.
+  takeNum("nightHomeTargetF", "night_home", "nightHome");
+  takeNum("nightEmptyTargetF", "night_empty", "nightEmpty");
+  takeBool("pause");
+  takeBool("clearOverride");
+
+  const rules: Partial<Record<OccupancyBucket, number>> = {};
+  for (const bucket of OCCUPANCY_BUCKETS) {
+    if (args[bucket] !== undefined) {
+      const n = num(args[bucket]);
+      if (n !== undefined) {
+        rules[bucket] = n;
+        recognizedKeys.push(bucket);
+      }
+    }
+  }
+  // Nested rules: { nobody_home: 62 } or { nobody_home: { targetF: 62 } }
+  const nested = args.rules;
+  if (nested && typeof nested === "object" && !Array.isArray(nested)) {
+    for (const bucket of OCCUPANCY_BUCKETS) {
+      if (rules[bucket] !== undefined) continue;
+      const entry = (nested as Record<string, unknown>)[bucket];
+      if (entry === undefined) continue;
+      const n =
+        typeof entry === "number" || typeof entry === "string"
+          ? num(entry)
+          : entry && typeof entry === "object"
+            ? num((entry as { targetF?: unknown }).targetF)
+            : undefined;
+      if (n !== undefined) {
+        rules[bucket] = n;
+        recognizedKeys.push(`rules.${bucket}`);
+      }
+    }
+  }
+  if (Object.keys(rules).length) patch.rules = rules;
+
+  return { patch, recognizedKeys };
+}
+
+/**
  * Build a chat composer attachment from the Indoor presence-heat rules view
  * so the family can ask for plain-language adjustments (e.g. "make night empty 58").
  */
@@ -1242,15 +1356,15 @@ export function presenceHeatRulesToChatAttachment(
 
   const dayLines = OCCUPANCY_BUCKETS.map((bucket) => {
     const target = s.rules[bucket]?.targetF;
-    return `- ${bucket} (${bucketLabel(bucket)}): ${target}°F`;
+    return `- ${bucket}: ${target}°F`;
   });
 
   const nightLines = !s.nightEnabled
     ? ["Night schedule: disabled"]
     : [
         `Night window (Pacific): ${formatPresenceHeatNightWindow(s)}`,
-        `- night_home (anyone home): ${s.nightHomeTargetF}°F`,
-        `- night_empty (house empty): ${s.nightEmptyTargetF}°F`,
+        `- nightHomeTargetF (anyone home / night_home): ${s.nightHomeTargetF}°F`,
+        `- nightEmptyTargetF (house empty / night_empty): ${s.nightEmptyTargetF}°F`,
       ];
 
   const body = [
@@ -1261,15 +1375,22 @@ export function presenceHeatRulesToChatAttachment(
     `Manual override pause: ${s.overridePauseMinutes} minutes`,
     `Soft band: ${s.softMinF}–${s.softMaxF}°F`,
     "",
-    "Daytime occupancy → HEAT:",
+    "Daytime occupancy → HEAT (nest_presence_heat parameter names):",
     ...dayLines,
     "",
     ...nightLines,
     "",
+    "Tool parameters for nest_presence_heat action=set:",
+    "enabled, quietPeriodMinutes, overridePauseMinutes, softMinF, softMaxF,",
+    "nightEnabled, nightStartHour, nightStartMinute, nightEndHour, nightEndMinute,",
+    "nightHomeTargetF, nightEmptyTargetF,",
+    "nobody_home, just_hugo, just_caroline, both_parents, at_least_one_kid,",
+    "clearOverride, pause.",
+    "",
     "Human summary:",
     formatPresenceHeatRulesSummary(s),
     "",
-    "The family clipped this from the Indoor Nest widget. When they ask to change presence-heat rules (night empty/home temps, daytime who→temp buckets, quiet period, enable/disable), call nest_presence_heat action=set with the matching fields. Soft band clamps targets. Rule changes do not write Nest immediately — quiet period still applies before auto-apply. Do not invent Settings UI for this; the board face only shows the rules + Add to chat.",
+    "Board clip (Heat rules). When the family asks to change these rules, call nest_presence_heat action=set using the exact tool parameter names above (e.g. nightEmptyTargetF=58 for “make night empty 58”). Soft band clamps temps. Rule changes do not write Nest immediately — quiet period still applies.",
   ].join("\n");
 
   const cut = truncateClip(body);

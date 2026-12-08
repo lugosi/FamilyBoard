@@ -81,6 +81,16 @@ Feature: Right-column widgets
     And POST "/api/nest/thermostat" with targetF 49 or 91 returns 400 and does not change the device
     And Eco mode shows locked controls and POST returns 409 with an Eco message
 
+  Scenario: Indoor presence-heat rules editor (board knobs primary)
+    Given GET "/api/nest/presence-heat" returns rules, night temps, quietPeriodMinutes, and overridePauseMinutes
+    Then the "Indoor" widget shows day-bucket and night home/empty steppers plus quiet/override timing
+    And PATCH "/api/nest/presence-heat" updates those fields within soft band 55–72
+    And Add to chat still clips the rules for nest_presence_heat
+
+  Scenario: Indoor temperature chart logs heat setpoint
+    Given GET "/api/nest/indoor" returns history samples with temperatureF and heatSetpointF
+    Then the Indoor temperature chart plots ambient and a heat-setpoint line when heating
+
   Scenario: Indoor when Nest is not ready
     Given auth status has nestConfigured false or googleLinked false
     Then the "Indoor" widget shows Link Google or Nest setup copy

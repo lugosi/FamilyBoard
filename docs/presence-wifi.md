@@ -17,7 +17,7 @@ FamilyBoard must be able to reach those IPs on the LAN (same requirement as Hue)
 - A phone stays **Home** for ~12 minutes after last success (phones sleep Wi‑Fi).
 - Board widget, house dashboard, and the assistant use `GET /api/presence`.
 - Disable in-app probing with `PRESENCE_PROBE_ENABLED=0`.
-- Optional **presence heat** (Indoor widget / `DATA_DIR/nest-presence-heat.json`, off by default) reads this snapshot, waits 15 minutes in an occupancy bucket, then auto-sets Nest heat — see `GET/PATCH /api/nest/presence-heat`. The Indoor card shows the active rules and can clip them into chat (**Add to chat**) for plain-language changes via `nest_presence_heat`.
+- Optional **presence heat** (Indoor widget / `DATA_DIR/nest-presence-heat.json`, off by default) reads this snapshot, waits 15 minutes in an occupancy bucket, then auto-sets Nest heat — see `GET/PATCH /api/nest/presence-heat`. Edit day/night temps, quiet, override pause, and enable on the Indoor card (primary); **Add to chat** remains for plain-language tweaks via `nest_presence_heat`.
 
 ## Optional external reporter
 
