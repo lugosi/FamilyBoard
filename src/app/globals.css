@@ -251,6 +251,67 @@ html[data-theme="github"] {
   background: transparent;
 }
 
+/**
+ * Oneko board loading cue — soft ring + gentle sprite nod.
+ * Kept separate from OnekoCat's park/idle RAF so wall idle stays cheap.
+ */
+@keyframes fb-oneko-loading-ring {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes fb-oneko-loading-nod {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(1px);
+  }
+}
+
+.fb-oneko-loading-ring {
+  position: relative;
+  border-radius: 9999px;
+}
+
+.fb-oneko-loading-ring::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 1.5px solid rgb(148 163 184 / 0.35);
+  border-top-color: rgb(125 211 252 / 0.85);
+  border-right-color: rgb(125 211 252 / 0.45);
+  pointer-events: none;
+}
+
+.fb-oneko-loading-sprite {
+  position: relative;
+  z-index: 1;
+}
+
+.fb-oneko-loading-sprite--spin {
+  animation: fb-oneko-loading-nod 0.48s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .fb-oneko-loading-ring::before {
+    animation: fb-oneko-loading-ring 1.35s linear infinite;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fb-oneko-loading-ring::before,
+  .fb-oneko-loading-sprite--spin {
+    animation: none;
+  }
+}
+
 /** CatLink waste-bin full: attention beacon until Change bag / Reset clears it. */
 @keyframes catlink-alert-blink {
   0%,
