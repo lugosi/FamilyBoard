@@ -140,7 +140,7 @@ test("night overrides daytime buckets with home vs empty only", () => {
 });
 
 test("quiet period waits then applies; bucket flip resets timer", () => {
-  const config = { ...cfg(), enabled: true };
+  const config = { ...cfg(), enabled: true, quietPeriodMinutes: 15 };
   const t0 = DAY;
   const first = planPresenceHeatTick({
     config,
@@ -188,8 +188,22 @@ test("quiet period waits then applies; bucket flip resets timer", () => {
   assert.equal(apply.intent, "just_caroline");
 });
 
+test("quiet period 0 applies on the first tick", () => {
+  const config = { ...cfg(), enabled: true, quietPeriodMinutes: 0 };
+  const decision = planPresenceHeatTick({
+    config,
+    runtime: emptyPresenceHeatRuntime(),
+    people: people(["members/hugo", true]),
+    now: DAY,
+    envAllowed: true,
+  });
+  assert.equal(decision.action, "apply");
+  assert.equal(decision.intent, "just_hugo");
+  assert.equal(decision.targetF, 66);
+});
+
 test("night quiet period then applies night_home", () => {
-  const config = { ...cfg(), enabled: true };
+  const config = { ...cfg(), enabled: true, quietPeriodMinutes: 15 };
   const first = planPresenceHeatTick({
     config,
     runtime: emptyPresenceHeatRuntime(),
@@ -393,7 +407,7 @@ test("sticky mismatch after pause resumes toward desired (no forever hold)", () 
   assert.equal(later.runtime.overrideUntil, untilFirst);
 
   // After 60m, live still at 72 (Nest schedule / human left it). Acknowledged
-  // lastApplied=72 means we must NOT re-detect override — instead quiet→apply 66.
+  // lastApplied=72 means we must NOT re-detect override — default quiet 0 → apply 66.
   const after = planPresenceHeatTick({
     config,
     runtime: first.runtime,
@@ -404,9 +418,9 @@ test("sticky mismatch after pause resumes toward desired (no forever hold)", () 
   });
   assert.notEqual(after.reason, "manual_override_detected");
   assert.equal(after.runtime.overrideUntil, null);
-  assert.equal(after.action, "wait");
+  assert.equal(after.action, "apply");
   assert.equal(after.intent, "just_hugo");
-  assert.equal(after.desiredTargetF, 66);
+  assert.equal(after.targetF, 66);
 });
 
 test("eco and offline skip without clearing Eco", () => {
@@ -514,7 +528,7 @@ test("quietRemainingMs and labels", () => {
 test("store normalize defaults: off, soft 55–72, night 10:30–6:30 / 64+60", () => {
   const stored = normalizeStoredPresenceHeat({});
   assert.equal(stored.config.enabled, false);
-  assert.equal(stored.config.quietPeriodMinutes, 15);
+  assert.equal(stored.config.quietPeriodMinutes, 0);
   assert.equal(stored.config.overridePauseMinutes, 60);
   assert.equal(stored.config.softMinF, 55);
   assert.equal(stored.config.softMaxF, 72);

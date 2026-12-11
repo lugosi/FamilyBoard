@@ -24,8 +24,8 @@ export type OccupancyBucket = (typeof OCCUPANCY_BUCKETS)[number];
 export const PRESENCE_HEAT_ROLES = ["parent_hugo", "parent_caroline", "kid"] as const;
 export type PresenceHeatRole = (typeof PRESENCE_HEAT_ROLES)[number];
 
-export const DEFAULT_QUIET_PERIOD_MINUTES = 15;
-export const MIN_QUIET_PERIOD_MINUTES = 15;
+export const DEFAULT_QUIET_PERIOD_MINUTES = 0;
+export const MIN_QUIET_PERIOD_MINUTES = 0;
 export const MAX_QUIET_PERIOD_MINUTES = 20;
 export const DEFAULT_OVERRIDE_PAUSE_MINUTES = 60;
 export const DEFAULT_SOFT_MIN_F = 55;
