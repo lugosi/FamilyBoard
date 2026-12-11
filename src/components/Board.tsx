@@ -14,6 +14,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useSearchParams } from "next/navigation";
+import { CompactCalendarAgenda } from "@/components/calendar/CompactCalendarAgenda";
 import { CompactCalendarGrid } from "@/components/calendar/CompactCalendarGrid";
 import { MobileCalendarAgenda } from "@/components/calendar/MobileCalendarAgenda";
 import type { BoardMobilePane } from "@/lib/mobile-nav";
@@ -1195,6 +1196,7 @@ function pickDefaultCalendarId(options: CalendarOption[]): string {
 const SESSION_EXPLICIT_CALENDAR = "familyboard_explicit_calendar";
 const SPOTIFY_KNOWN_DEVICES_KEY = "familyboard_spotify_known_devices";
 const SPOTIFY_RECENT_ITEMS_KEY = "familyboard_spotify_recent_items";
+const CALENDAR_VIEW_KEY = "familyboard_calendar_view";
 const SPOTIFY_VOLUME_STEP = 5;
 
 function mergeSpotifyDevices(
@@ -1423,6 +1425,7 @@ export const Board = memo(function Board({
     defaultCalendarRangeKeys(DEFAULT_HOME_CALENDAR_WEEKS),
   );
   const calendarScrollRef = useRef<HTMLDivElement>(null);
+  const calendarAgendaScrollRef = useRef<HTMLDivElement>(null);
   const widgetsScrollRef = useRef<HTMLDivElement>(null);
   /** True while any board column is scrolling/dragging — defer poll setState. */
   const scrollBusyRef = useRef(false);
@@ -1478,7 +1481,27 @@ export const Board = memo(function Board({
 
   useEffect(() => {
     calendarScrollRef.current?.scrollTo({ top: 0 });
+    calendarAgendaScrollRef.current?.scrollTo({ top: 0 });
   }, [rangeKeys.fromKey]);
+
+  const [calendarView, setCalendarView] = useState<"grid" | "agenda">(() => {
+    try {
+      if (typeof window === "undefined") return "grid";
+      return localStorage.getItem(CALENDAR_VIEW_KEY) === "agenda" ? "agenda" : "grid";
+    } catch {
+      return "grid";
+    }
+  });
+  function chooseCalendarView(v: "grid" | "agenda") {
+    setCalendarView(v);
+    try {
+      localStorage.setItem(CALENDAR_VIEW_KEY, v);
+    } catch {
+      /* ignore */
+    }
+    calendarScrollRef.current?.scrollTo({ top: 0 });
+    calendarAgendaScrollRef.current?.scrollTo({ top: 0 });
+  }
 
   const [calendars, setCalendars] = useState<CalendarOption[]>([]);
   const [selectedCalendarId, setSelectedCalendarId] = useState("primary");
@@ -3925,8 +3948,12 @@ export const Board = memo(function Board({
                         ref={calendarScrollRef}
                         className={`board-scrollbar h-full min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto ${
                           mobileCalendarView === "agenda"
-                            ? "hidden md:flex"
-                            : "flex"
+                            ? calendarView === "agenda"
+                              ? "hidden"
+                              : "hidden md:flex"
+                            : calendarView === "agenda"
+                              ? "flex md:hidden"
+                              : "flex"
                         }`}
                       >
                         <CompactCalendarGrid
@@ -3946,6 +3973,29 @@ export const Board = memo(function Board({
                           onDoubleClickDay={openNewEventModal}
                         />
                       </div>
+                      {calendarView === "agenda" ? (
+                        <div
+                          ref={calendarAgendaScrollRef}
+                          className="board-scrollbar hidden min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto md:block"
+                        >
+                          <CompactCalendarAgenda
+                            from={weekStarts[0]!}
+                            toInclusive={addDays(weekStarts[weekStarts.length - 1]!, 6)}
+                            events={events}
+                            dailyForecastByDate={
+                              status?.weatherConfigured
+                                ? calendarDailyForecast
+                                : undefined
+                            }
+                            showCalendarSource={selectedCalendarId === "__all__"}
+                            comfortable={calendarComfortable}
+                            timeZone={displayTz.displayTimeZone}
+                            todayKey={todayDateKey}
+                            onSelectEvent={openEventDetail}
+                            onDoubleClickDay={openNewEventModal}
+                          />
+                        </div>
+                      ) : null}
                     </>
                   )}
                 </div>
@@ -3980,6 +4030,27 @@ export const Board = memo(function Board({
                   >
                     New event
                   </button>
+                  <div
+                    className="hidden items-center overflow-hidden rounded-md border border-slate-800 md:flex"
+                    role="group"
+                    aria-label="Calendar view"
+                  >
+                    {(["grid", "agenda"] as const).map((v) => (
+                      <button
+                        key={v}
+                        type="button"
+                        aria-pressed={calendarView === v}
+                        className={`px-3 py-1.5 text-sm capitalize sm:text-base ${
+                          calendarView === v
+                            ? "bg-slate-800 font-medium text-white"
+                            : "text-slate-400 hover:bg-slate-800/80 hover:text-slate-100"
+                        }`}
+                        onClick={() => chooseCalendarView(v)}
+                      >
+                        {v}
+                      </button>
+                    ))}
+                  </div>
                   <div className="flex flex-wrap items-center gap-1 sm:gap-1.5">
                     <button
                       type="button"
