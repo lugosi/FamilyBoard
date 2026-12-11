@@ -9,6 +9,7 @@ import {
 } from "react";
 import { Board } from "@/components/Board";
 import { OnekoCat } from "@/components/OnekoCat";
+import { PrivacyAwayScreensaver } from "@/components/PrivacyAwayScreensaver";
 import { GearIcon, SettingsPane } from "@/components/SettingsPane";
 import { WikiLlm, type AiClipIntent, type AiViewIntent } from "@/components/WikiLlm";
 import {
@@ -719,6 +720,7 @@ export function AppShell() {
       {/* Desktop fine-pointer only; park on AI/Settings so Board calendar is not
           sharing a sprite RAF/wander loop with the chat megatree. */}
       <OnekoCat enabled={tab === "board" && !settingsOpen} />
+      <PrivacyAwayScreensaver />
     </div>
   );
 }

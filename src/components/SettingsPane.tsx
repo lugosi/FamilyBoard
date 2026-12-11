@@ -282,14 +282,17 @@ export function SettingsPane({ onClose }: { onClose: () => void }) {
                   </section>
                 ) : null}
 
-                <section className="space-y-3">
+                <section className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/40 p-4">
                   <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0">
-                      <p className={FIELD_LABEL} id="board-night-mode-label">
+                      <h3
+                        className="text-sm font-semibold tracking-tight text-white sm:text-base"
+                        id="board-night-mode-label"
+                      >
                         Night mode
-                      </p>
-                      <p className="text-xs text-slate-400 sm:text-sm">
-                        {nightStatus}
+                      </h3>
+                      <p className="mt-0.5 text-xs text-slate-400 sm:text-sm">
+                        Greyscale the board on a schedule. {nightStatus}
                       </p>
                     </div>
                     <button
@@ -379,6 +382,50 @@ export function SettingsPane({ onClose }: { onClose: () => void }) {
                       </div>
                     </div>
                   ) : null}
+                </section>
+
+                <section className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/40 p-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <h3
+                        className="text-sm font-semibold tracking-tight text-white sm:text-base"
+                        id="board-privacy-away-label"
+                      >
+                        Privacy
+                      </h3>
+                      <p className="mt-0.5 text-xs text-slate-400 sm:text-sm">
+                        When Who&apos;s home says nobody is present, cover the
+                        board with a cat screensaver. Type{" "}
+                        <span className="font-mono text-slate-300">0000</span> to
+                        unlock if detection is wrong. Needs phone maps under
+                        Household → Who&apos;s home.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={settings.privacyAwayScreensaver}
+                      aria-labelledby="board-privacy-away-label"
+                      className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${
+                        settings.privacyAwayScreensaver
+                          ? "bg-sky-500"
+                          : "bg-slate-700"
+                      }`}
+                      onClick={() =>
+                        onChange({
+                          privacyAwayScreensaver: !settings.privacyAwayScreensaver,
+                        })
+                      }
+                    >
+                      <span
+                        className={`absolute top-0.5 left-0.5 h-6 w-6 rounded-full bg-white shadow transition-transform ${
+                          settings.privacyAwayScreensaver
+                            ? "translate-x-5"
+                            : "translate-x-0"
+                        }`}
+                      />
+                    </button>
+                  </div>
                 </section>
 
                 <section className="space-y-1.5">
