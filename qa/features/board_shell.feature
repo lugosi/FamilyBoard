@@ -24,6 +24,17 @@ Feature: Board shell and access gate
     When the poll finishes
     Then the cue dismisses promptly (with a short min-visible so fast polls do not flicker)
 
+  Scenario: Cold board load does not flash env KEY setup copy
+    Given the board shell is visible on the Board tab
+    And GET "/api/auth/status" has not returned yet (status is still null)
+    When widgets render their body (Weather / Spotify / Nest / Hue / Catlink / Petlibro / calendar Google setup)
+    Then I do not see env KEY placeholders such as WEATHER_LAT, SPOTIFY_CLIENT_ID, GOOGLE_CLIENT_ID, or CATLINK_PHONE
+    And the Oneko boot cue stays active (boardPollBusy) until the first status poll finishes
+    And after a successful status poll, sessionStorage soft-caches the flags (familyboard_auth_status_v1)
+    When the Board remounts in the same tab session before the next status response
+    Then useSyncExternalStore restores the cached flags so configured widgets skip setup copy
+    And a live status poll still refreshes the cache (equality-skipped when unchanged)
+
   Scenario: Locked root shows public FamilyBoard landing
     Given Google Sign-In unlock is configured (BOARD_GOOGLE_ALLOWLIST is set)
     And I do not have a valid fb_user cookie

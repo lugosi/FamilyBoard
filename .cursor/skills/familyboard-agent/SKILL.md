@@ -47,7 +47,7 @@ When adding or changing a right-column widget:
 1. `<section className="rounded-xl border border-slate-800 bg-slate-900/60 …">`
 2. Title row + optional collapsed icon (`WIDGET_TITLE_ICON`)
 3. Refresh → `void fetchBoard()`; collapse → `toggleWidgetCollapse(key)`
-4. Body: collapsed → null; not configured → setup copy; else live UI
+4. Body: collapsed → null; `status === null` (auth status not ready) → null (Oneko boot cue); not configured → setup copy; else live UI. Never treat missing status as “unconfigured” (`!status?.fooConfigured` flashes `XXXX_KEY`).
 5. Mutations use `busy` string keys (`"catlink-clean_now"`); disable + “Working…”; then `fetchBoard()`
 6. Register key on `BOARD_WIDGET_KEYS` / `BOARD_WIDGET_META` in `board-widget-layout.ts`, `collapsedWidgets` defaults, and `widgetNodes` map
 7. Wire fetch into `fetchBoard` (respect `AbortSignal`, 60s poll)
