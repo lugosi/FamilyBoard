@@ -3814,8 +3814,14 @@ export const Board = memo(function Board({
 
             <div
               className={`${
-                status?.googleLinked && mobileCalendarView === "agenda"
-                  ? "hidden md:flex"
+                status?.googleLinked
+                  ? mobileCalendarView === "agenda" && calendarView === "agenda"
+                    ? "hidden"
+                    : mobileCalendarView === "agenda"
+                      ? "hidden md:flex"
+                      : calendarView === "agenda"
+                        ? "flex md:hidden"
+                        : "flex"
                   : "flex"
               } mb-3 min-w-0 shrink-0 items-start gap-3 rounded-xl border border-slate-800 bg-slate-950/50 px-3 py-3 sm:mb-4 sm:gap-4 sm:px-4 sm:py-3.5`}
             >
@@ -3974,13 +3980,9 @@ export const Board = memo(function Board({
                         />
                       </div>
                       {calendarView === "agenda" ? (
-                        <div
-                          ref={calendarAgendaScrollRef}
-                          className="board-scrollbar hidden min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto md:block"
-                        >
+                        <div className="hidden min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:flex">
                           <CompactCalendarAgenda
-                            from={weekStarts[0]!}
-                            toInclusive={addDays(weekStarts[weekStarts.length - 1]!, 6)}
+                            weekStarts={weekStarts}
                             events={events}
                             dailyForecastByDate={
                               status?.weatherConfigured
@@ -3991,6 +3993,7 @@ export const Board = memo(function Board({
                             comfortable={calendarComfortable}
                             timeZone={displayTz.displayTimeZone}
                             todayKey={todayDateKey}
+                            scrollRef={calendarAgendaScrollRef}
                             onSelectEvent={openEventDetail}
                             onDoubleClickDay={openNewEventModal}
                           />
