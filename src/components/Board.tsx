@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { CompactCalendarAgenda } from "@/components/calendar/CompactCalendarAgenda";
 import { CompactCalendarGrid } from "@/components/calendar/CompactCalendarGrid";
 import { EventDateTimePicker } from "@/components/calendar/EventDateTimePicker";
 import {
@@ -316,6 +317,7 @@ function pickDefaultCalendarId(options: CalendarOption[]): string {
 const SESSION_EXPLICIT_CALENDAR = "familyboard_explicit_calendar";
 const SPOTIFY_KNOWN_DEVICES_KEY = "familyboard_spotify_known_devices";
 const SPOTIFY_RECENT_ITEMS_KEY = "familyboard_spotify_recent_items";
+const CALENDAR_VIEW_KEY = "familyboard_calendar_view";
 const SPOTIFY_VOLUME_STEP = 5;
 
 function mergeSpotifyDevices(
@@ -489,6 +491,24 @@ export function Board() {
   useEffect(() => {
     calendarScrollRef.current?.scrollTo({ top: 0 });
   }, [rangeKeys.fromKey]);
+
+  const [calendarView, setCalendarView] = useState<"grid" | "agenda">(() => {
+    try {
+      if (typeof window === "undefined") return "grid";
+      return localStorage.getItem(CALENDAR_VIEW_KEY) === "agenda" ? "agenda" : "grid";
+    } catch {
+      return "grid";
+    }
+  });
+  function chooseCalendarView(v: "grid" | "agenda") {
+    setCalendarView(v);
+    try {
+      localStorage.setItem(CALENDAR_VIEW_KEY, v);
+    } catch {
+      /* ignore */
+    }
+    calendarScrollRef.current?.scrollTo({ top: 0 });
+  }
 
   const [calendars, setCalendars] = useState<CalendarOption[]>([]);
   const [selectedCalendarId, setSelectedCalendarId] = useState("primary");
@@ -1995,17 +2015,39 @@ export function Board() {
                       ref={calendarScrollRef}
                       className="board-scrollbar flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto"
                     >
-                      <CompactCalendarGrid
-                        weekStarts={weekStarts}
-                        events={events}
-                        dailyForecastByDate={
-                          status?.weatherConfigured ? calendarDailyForecast : undefined
-                        }
-                        showCalendarSource={selectedCalendarId === "__all__"}
-                        comfortable={calendarComfortable}
-                        onSelectEvent={(ev) => openEdit(ev)}
-                        onDoubleClickDay={(day) => openNewEventModal(day)}
-                      />
+                      <div
+                        className={`h-full min-h-0 ${
+                          calendarView === "agenda" ? "lg:hidden" : ""
+                        }`}
+                      >
+                        <CompactCalendarGrid
+                          weekStarts={weekStarts}
+                          events={events}
+                          dailyForecastByDate={
+                            status?.weatherConfigured ? calendarDailyForecast : undefined
+                          }
+                          showCalendarSource={selectedCalendarId === "__all__"}
+                          comfortable={calendarComfortable}
+                          onSelectEvent={(ev) => openEdit(ev)}
+                          onDoubleClickDay={(day) => openNewEventModal(day)}
+                        />
+                      </div>
+                      {calendarView === "agenda" ? (
+                        <div className="hidden min-h-0 lg:block">
+                          <CompactCalendarAgenda
+                            from={weekStarts[0]!}
+                            toInclusive={addDays(weekStarts[weekStarts.length - 1]!, 6)}
+                            events={events}
+                            dailyForecastByDate={
+                              status?.weatherConfigured ? calendarDailyForecast : undefined
+                            }
+                            showCalendarSource={selectedCalendarId === "__all__"}
+                            comfortable={calendarComfortable}
+                            onSelectEvent={(ev) => openEdit(ev)}
+                            onDoubleClickDay={(day) => openNewEventModal(day)}
+                          />
+                        </div>
+                      ) : null}
                     </div>
                   )}
                 </div>
@@ -2040,6 +2082,27 @@ export function Board() {
                   >
                     New event
                   </button>
+                  <div
+                    className="hidden items-center overflow-hidden rounded-full border border-slate-600 lg:flex"
+                    role="group"
+                    aria-label="Calendar view"
+                  >
+                    {(["grid", "agenda"] as const).map((v) => (
+                      <button
+                        key={v}
+                        type="button"
+                        aria-pressed={calendarView === v}
+                        className={`px-4 py-2.5 text-base capitalize ${
+                          calendarView === v
+                            ? "bg-slate-200 font-medium text-slate-900"
+                            : "text-slate-100 hover:bg-slate-800"
+                        }`}
+                        onClick={() => chooseCalendarView(v)}
+                      >
+                        {v}
+                      </button>
+                    ))}
+                  </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
