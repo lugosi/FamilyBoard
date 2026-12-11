@@ -1303,46 +1303,88 @@ function clearCalendarExplicitChoice() {
   }
 }
 
+/**
+ * Desktop Calendar ↔ Widgets-only switch.
+ * Copy names the destination (where the click takes you), matching phone
+ * Calendar / Home language instead of "expand/collapse".
+ */
 function WidgetsExpandToggle({
   expanded,
   onToggle,
   className = "",
+  variant = "compact",
 }: {
   expanded: boolean;
   onToggle: () => void;
   className?: string;
+  /** `rail` = tall labeled divider control; `compact` = nav chip. */
+  variant?: "rail" | "compact";
 }) {
+  const destination = expanded ? "Calendar" : "Widgets";
+  const ariaLabel = expanded ? "Back to calendar" : "Show widgets only";
+  const title = expanded
+    ? "Back to calendar"
+    : "Widgets only — full catalog";
+
+  const chevron = (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className="h-4 w-4 shrink-0"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      {expanded ? (
+        <path d="M15 6l-6 6 6 6" />
+      ) : (
+        <path d="M9 6l6 6-6 6" />
+      )}
+    </svg>
+  );
+
+  if (variant === "rail") {
+    return (
+      <button
+        type="button"
+        className={`group relative flex h-[7.25rem] w-9 flex-col items-center justify-center gap-2.5 rounded-2xl border border-slate-700/90 bg-slate-900/95 text-slate-300 shadow-md shadow-black/25 transition-[border-color,background-color,color,transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:border-sky-500/70 hover:bg-slate-800 hover:text-white hover:shadow-lg hover:shadow-sky-950/30 active:translate-y-0 active:scale-[0.98] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 ${className}`}
+        onClick={onToggle}
+        aria-pressed={expanded}
+        aria-label={ariaLabel}
+        title={title}
+      >
+        <span
+          className={`transition-transform duration-200 ${
+            expanded
+              ? "group-hover:-translate-x-0.5"
+              : "group-hover:translate-x-0.5"
+          }`}
+        >
+          {chevron}
+        </span>
+        <span
+          className="select-none text-[0.65rem] font-semibold uppercase tracking-[0.2em] text-slate-400 transition-colors group-hover:text-sky-200"
+          style={{ writingMode: "vertical-rl", transform: "rotate(180deg)" }}
+        >
+          {destination}
+        </span>
+      </button>
+    );
+  }
+
   return (
     <button
       type="button"
-      className={`inline-flex items-center justify-center rounded-md border border-slate-700 bg-slate-900/90 text-slate-200 hover:border-sky-500/60 hover:bg-slate-800 hover:text-white ${className}`}
+      className={`inline-flex items-center justify-center gap-1 rounded-full border border-slate-700 bg-slate-900/90 px-2.5 text-sm font-medium text-slate-200 transition-[border-color,background-color,color] duration-150 hover:border-sky-500/60 hover:bg-slate-800 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 ${className}`}
       onClick={onToggle}
       aria-pressed={expanded}
-      aria-label={expanded ? "Collapse widgets" : "Expand all widgets"}
-      title={expanded ? "Collapse widgets" : "Expand all widgets"}
+      aria-label={ariaLabel}
+      title={title}
     >
-      <svg
-        aria-hidden="true"
-        viewBox="0 0 24 24"
-        className="h-5 w-5"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        {expanded ? (
-          <>
-            <path d="M9 6l-6 6 6 6" />
-            <path d="M3 12h18" />
-          </>
-        ) : (
-          <>
-            <path d="M15 6l6 6-6 6" />
-            <path d="M3 12h18" />
-          </>
-        )}
-      </svg>
+      {chevron}
+      <span className="pr-0.5">{destination}</span>
     </button>
   );
 }
@@ -4166,11 +4208,16 @@ export const Board = memo(function Board({
           ) : null}
 
           {!widgetsExpanded ? (
-            <div className="relative z-30 hidden items-center justify-center px-0.5 lg:flex">
+            <div className="relative z-30 hidden items-center justify-center lg:flex">
+              <div
+                className="pointer-events-none absolute inset-y-8 w-px bg-gradient-to-b from-transparent via-slate-700/70 to-transparent"
+                aria-hidden
+              />
               <WidgetsExpandToggle
+                variant="rail"
                 expanded={false}
                 onToggle={() => setWidgetsExpanded(true)}
-                className="h-11 w-8 shrink-0"
+                className="relative shrink-0"
               />
             </div>
           ) : null}
@@ -4179,18 +4226,19 @@ export const Board = memo(function Board({
             ref={widgetsScrollRef}
             className={
               widgetsExpanded
-                ? "board-scrollbar absolute inset-0 z-20 flex min-h-0 min-w-0 flex-col gap-2 overflow-x-hidden overflow-y-auto overscroll-y-contain bg-slate-950 p-2 sm:gap-3 sm:p-3"
+                ? "board-scrollbar absolute inset-0 z-20 flex min-h-0 min-w-0 flex-col gap-2 overflow-x-hidden overflow-y-auto overscroll-y-contain bg-slate-950 p-2 sm:gap-3 sm:p-3 lg:pl-12"
                 : `board-scrollbar ${
                     mobilePane === "home" ? "flex" : "hidden md:flex"
                   } h-full max-h-full min-h-0 min-w-0 flex-col gap-3 overflow-x-hidden overflow-y-auto overscroll-y-contain pb-2 sm:gap-4 lg:ml-1`
             }
           >
             {widgetsExpanded ? (
-              <div className="pointer-events-none absolute inset-y-0 left-0 z-30 hidden items-center pl-1 lg:flex">
+              <div className="pointer-events-none absolute inset-y-0 left-0 z-30 hidden w-11 items-center justify-center lg:flex">
                 <WidgetsExpandToggle
+                  variant="rail"
                   expanded
                   onToggle={() => setWidgetsExpanded(false)}
-                  className="pointer-events-auto h-11 w-8 shrink-0 shadow-lg shadow-black/40"
+                  className="pointer-events-auto shrink-0"
                 />
               </div>
             ) : null}
@@ -4198,15 +4246,16 @@ export const Board = memo(function Board({
               ? createPortal(
                   <div className="ml-auto flex items-center gap-2">
                     <WidgetsExpandToggle
+                      variant="compact"
                       expanded={widgetsExpanded}
                       onToggle={() => setWidgetsExpanded((v) => !v)}
-                      className="hidden h-9 w-9 md:inline-flex lg:hidden"
+                      className="hidden h-9 md:inline-flex lg:hidden"
                     />
                     <button
                       type="button"
                       className={`${
                         mobilePane === "home" ? "inline-flex" : "hidden md:inline-flex"
-                      } h-9 w-9 items-center justify-center rounded-md border ${
+                      } h-9 items-center justify-center gap-1.5 rounded-full border px-2.5 text-sm font-medium ${
                         widgetArrangeMode
                           ? "border-sky-500 bg-sky-600 text-white hover:bg-sky-500"
                           : "border-slate-700 bg-slate-900/80 text-slate-300 hover:border-slate-500 hover:text-white"
@@ -4218,17 +4267,13 @@ export const Board = memo(function Board({
                         })
                       }
                       aria-pressed={widgetArrangeMode}
-                      aria-label={
-                        widgetArrangeMode ? "Done arranging widgets" : "Arrange widgets"
-                      }
-                      title={
-                        widgetArrangeMode ? "Done arranging widgets" : "Arrange widgets"
-                      }
+                      aria-label={widgetArrangeMode ? "Done arranging" : "Arrange"}
+                      title={widgetArrangeMode ? "Done arranging" : "Arrange"}
                     >
                       <svg
                         aria-hidden
                         viewBox="0 0 24 24"
-                        className="h-5 w-5"
+                        className="h-4 w-4"
                         fill="none"
                         stroke="currentColor"
                         strokeWidth="1.8"
@@ -4238,6 +4283,7 @@ export const Board = memo(function Board({
                         <path d="M4 7h16M4 12h16M4 17h10" />
                         <circle cx="19" cy="17" r="2" fill="currentColor" stroke="none" />
                       </svg>
+                      <span>{widgetArrangeMode ? "Done" : "Arrange"}</span>
                     </button>
                   </div>,
                   navActionsSlot,

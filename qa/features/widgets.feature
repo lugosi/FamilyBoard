@@ -14,10 +14,10 @@ Feature: Right-column widgets
     And GET "/api/board/widgets" returns widget order and enabled flags
 
   Scenario: All widgets can expand over the calendar
-    Then I see an expand control on the calendar/widgets divider (desktop) or widget stack top (mobile)
-    And expanding shows every widget (full catalog, including ones hidden on the Board column) in a multi-column scrolling layout
+    Then I see a Calendar↔Widgets rail control on the desktop divider (labeled "Widgets" / "Calendar") or a compact chip in the tablet nav
+    And choosing Widgets shows every widget (full catalog, including ones hidden on the Board column) in a multi-column scrolling layout
     And Arrange mode can still list enable checkboxes / reorder for the Board column
-    And the same control collapses back to the board column
+    And choosing Calendar returns to the board column
     # Expanded page polls disabled widgets so none stick on "Loading…"
 
   Scenario: Settings pane configures model, night mode, theme, and who's-home IPs
