@@ -239,14 +239,27 @@ function isAuthStatusShape(value: unknown): value is Status {
   );
 }
 
+let cachedAuthStatusMemory: { raw: string | null; parsed: Status | null } = {
+  raw: null,
+  parsed: null,
+};
+
 /** Soft-cache last auth/config status so remounts skip the XXXX_KEY flash. */
 function readCachedAuthStatus(): Status | null {
   try {
     if (typeof window === "undefined") return null;
     const raw = sessionStorage.getItem(AUTH_STATUS_CACHE_KEY);
-    if (!raw) return null;
+    if (raw === cachedAuthStatusMemory.raw) {
+      return cachedAuthStatusMemory.parsed;
+    }
+    if (!raw) {
+      cachedAuthStatusMemory = { raw: null, parsed: null };
+      return null;
+    }
     const parsed: unknown = JSON.parse(raw);
-    return isAuthStatusShape(parsed) ? parsed : null;
+    const valid = isAuthStatusShape(parsed) ? parsed : null;
+    cachedAuthStatusMemory = { raw, parsed: valid };
+    return valid;
   } catch {
     return null;
   }
@@ -256,7 +269,9 @@ function writeCachedAuthStatus(s: Status) {
   try {
     if (typeof window === "undefined") return;
     if (statusBoardKey(readCachedAuthStatus()) === statusBoardKey(s)) return;
-    sessionStorage.setItem(AUTH_STATUS_CACHE_KEY, JSON.stringify(s));
+    const raw = JSON.stringify(s);
+    sessionStorage.setItem(AUTH_STATUS_CACHE_KEY, raw);
+    cachedAuthStatusMemory = { raw, parsed: s };
     authStatusCacheListeners.forEach((listener) => listener());
   } catch {
     /* private mode / quota — ignore */
