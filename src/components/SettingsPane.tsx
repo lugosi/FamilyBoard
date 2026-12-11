@@ -12,6 +12,7 @@ import { shortTimeZoneName } from "@/lib/display-timezone";
 import { nightModeStatusText } from "@/lib/weather";
 import { PwaInstallCard } from "@/components/PwaManager";
 import { PresenceSettingsSection } from "@/components/PresenceSettingsSection";
+import { SettingsIntegrationsSection } from "@/components/SettingsIntegrationsSection";
 import { useBoardSettings } from "@/components/useBoardSettings";
 import { useDisplayTimeZone } from "@/components/useDisplayTimeZone";
 import { clearUxActor, setUxActor, trackUx } from "@/lib/ux-client";
@@ -477,6 +478,8 @@ export function SettingsPane({ onClose }: { onClose: () => void }) {
 
                 <PresenceSettingsSection />
               </section>
+
+              <SettingsIntegrationsSection />
 
               <PwaInstallCard compact />
 

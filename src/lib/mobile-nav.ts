@@ -5,7 +5,7 @@
 
 export type AppTab = "board" | "ai";
 export type BoardMobilePane = "calendar" | "home";
-export type AiSubView = "chat" | "wiki" | "tools";
+export type AiSubView = "chat" | "wiki" | "schedules";
 export type MobileNavDestination = "calendar" | "home" | "todos" | "ai" | "wiki";
 
 /** Phone bottom-bar order — AI first so chat is the default thumb target. */
@@ -55,7 +55,9 @@ export function parseBoardMobilePane(
 }
 
 export function parseAiSubView(raw: string | null | undefined): AiSubView | null {
-  if (raw === "chat" || raw === "wiki" || raw === "tools") return raw;
+  if (raw === "chat" || raw === "wiki" || raw === "schedules") return raw;
+  // Legacy AI → Tools deep link / localStorage.
+  if (raw === "tools") return "schedules";
   return null;
 }
 
@@ -202,5 +204,5 @@ export function mobileTopBarTitle(dest: MobileNavDestination, aiView: AiSubView)
   if (dest === "home") return "Home";
   if (dest === "todos") return "Todos";
   if (dest === "wiki") return "Wiki";
-  return aiView === "tools" ? "Tools" : "Assistant";
+  return aiView === "schedules" ? "Schedules" : "Assistant";
 }

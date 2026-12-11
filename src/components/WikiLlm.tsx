@@ -14,10 +14,13 @@ import {
   type ChatComposerHandle,
 } from "@/components/ChatComposer";
 import { ChatMarkdown } from "@/components/ChatMarkdown";
-import { PwaInstallCard } from "@/components/PwaManager";
 import { WikiBrowser } from "@/components/WikiBrowser";
 import { shouldSteerInFlightChat } from "@/lib/chat-steer";
-import { parseInitialAppDeepLink, type AiSubView } from "@/lib/mobile-nav";
+import {
+  parseAiSubView,
+  parseInitialAppDeepLink,
+  type AiSubView,
+} from "@/lib/mobile-nav";
 import type {
   ApprovalResolved,
   ChatSessionMeta,
@@ -215,21 +218,6 @@ type GmailMessage = {
   processed: boolean;
 };
 
-type SlackSnapshot = {
-  configured?: boolean;
-  team?: string;
-  botName?: string;
-  bot?: {
-    running: boolean;
-    connected: boolean;
-    connectedAt: string | null;
-    lastEventAt: string | null;
-    lastError: string | null;
-    handled: number;
-  };
-  error?: string;
-};
-
 /** Only real, safe actions — never fake family names / appointments. */
 type QuickPrompt = { label: string; prompt: string; when?: (s: Status) => boolean };
 
@@ -240,18 +228,10 @@ const QUICK_PROMPTS: QuickPrompt[] = [
     prompt: "What's on the calendar this week?",
     when: (s) => Boolean(s.googleLinked),
   },
-  {
-    label: "Scan the inbox",
-    prompt: "Check the inbox",
-    when: (s) => Boolean(s.gmailReady),
-  },
 ];
-
-type AiView = "chat" | "wiki" | "tools";
 
 const VIEW_STORAGE_KEY = "familyboard-ai-view";
 const SESSION_STORAGE_KEY = "familyboard-chat-session";
-const STRAVA_MEMBER_KEY = "familyboard-strava-member";
 const WIKI_WRITE_TOOLS = new Set([
   "create_wiki_page",
   "edit_wiki_section",
@@ -459,13 +439,13 @@ function ApprovalCard({
   );
 }
 
-function parseView(raw: string | null | undefined): AiView | null {
-  return raw === "chat" || raw === "wiki" || raw === "tools" ? raw : null;
+function parseView(raw: string | null | undefined): AiSubView | null {
+  return parseAiSubView(raw);
 }
 
 // Same rule as AppShell: query wins, else localStorage. AppShell owns History
 // API updates for tabs / mobile destinations (pushState — not router.replace).
-function readInitialView(): AiView {
+function readInitialView(): AiSubView {
   try {
     const deep = parseInitialAppDeepLink(window.location.search);
     if (deep.aiView) return deep.aiView;
@@ -486,14 +466,6 @@ async function parseJsonSafe<T>(res: Response): Promise<T> {
   throw new Error(
     `Non-JSON response (${res.status}). ${text.slice(0, 180).replace(/\s+/g, " ")}`,
   );
-}
-
-function timeAgo(iso: string | null | undefined): string {
-  if (!iso) return "never";
-  const sec = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
-  if (sec < 60) return `${sec}s ago`;
-  if (sec < 3600) return `${Math.round(sec / 60)}m ago`;
-  return `${Math.round(sec / 3600)}h ago`;
 }
 
 /** Safari/WebKit often surfaces fetch failures as the opaque "Load failed". */
@@ -539,7 +511,7 @@ export const WikiLlm = memo(function WikiLlm({
   onViewStateChange?: (state: { view: AiSubView; wikiShowingTodos: boolean }) => void;
   /** Bubbles todo counts up to AppShell's mobile bottom bar badge. */
   onTodoCountsChange?: (counts: { open: number; overdue: number }) => void;
-  /** Desktop AI sub-tabs: let AppShell pushState so Back restores Chat/Todos/Wiki/Tools. */
+  /** Desktop AI sub-tabs: let AppShell pushState so Back restores Chat/Todos/Wiki/Schedules. */
   onAiHistoryNavigate?: (loc: {
     view: AiSubView;
     wikiFocus: string | null;
@@ -548,16 +520,8 @@ export const WikiLlm = memo(function WikiLlm({
   const isOverlay = variant === "overlay";
   const [status, setStatus] = useState<Status | null>(null);
   const [messages, setMessages] = useState<GmailMessage[]>([]);
-  const [slack, setSlack] = useState<SlackSnapshot | null>(null);
   const [chat, setChat] = useState<ChatTurn[]>([]);
   const [sessionId, setSessionId] = useState<string | null>(null);
-  const [stravaMember, setStravaMember] = useState(() => {
-    try {
-      return localStorage.getItem(STRAVA_MEMBER_KEY) ?? "";
-    } catch {
-      return "";
-    }
-  });
   const [pending, setPending] = useState<ChatAttachment[]>([]);
   const [skills, setSkills] = useState<SkillMeta[]>([]);
   const [skillForm, setSkillForm] = useState<string | null>(null);
@@ -581,8 +545,8 @@ export const WikiLlm = memo(function WikiLlm({
   const [wikiShowingTodos, setWikiShowingTodos] = useState(false);
   /** After first Wiki/Todos open, keep WikiBrowser mounted (CSS-hide) for fast return. */
   const [wikiKeepAlive, setWikiKeepAlive] = useState(false);
-  const storedView = useSyncExternalStore(subscribeNoop, readInitialView, () => "chat" as AiView);
-  const [pickedView, setPickedView] = useState<AiView | null>(null);
+  const storedView = useSyncExternalStore(subscribeNoop, readInitialView, () => "chat" as AiSubView);
+  const [pickedView, setPickedView] = useState<AiSubView | null>(null);
   const view = isOverlay ? "chat" : (pickedView ?? storedView);
   const lastIntentNonceRef = useRef<number | null>(null);
   const lastClipNonceRef = useRef<number | null>(null);
@@ -611,7 +575,7 @@ export const WikiLlm = memo(function WikiLlm({
   }, [unresolvedPendingId]);
   const [wikiRefreshKey, setWikiRefreshKey] = useState(0);
 
-  const selectView = useCallback((next: AiView) => {
+  const selectView = useCallback((next: AiSubView) => {
     setPickedView(next);
     try {
       localStorage.setItem(VIEW_STORAGE_KEY, next);
@@ -886,19 +850,13 @@ export const WikiLlm = memo(function WikiLlm({
         setSkills([]);
       }
 
-      if (statusJson.slackConfigured) {
-        const slackRes = await fetch("/api/slack", { signal: signalArg });
-        setSlack(await parseJsonSafe<SlackSnapshot>(slackRes));
-        if (!slackDefaultedRef.current) {
-          slackDefaultedRef.current = true;
-          setMonitorForm((f) => {
-            if (f.deliverSlack || f.prompt.trim() || f.title.trim()) return f;
-            if (f.schedule !== DEFAULT_MONITOR_FORM.schedule) return f;
-            return { ...f, deliverSlack: true };
-          });
-        }
-      } else {
-        setSlack(null);
+      if (statusJson.slackConfigured && !slackDefaultedRef.current) {
+        slackDefaultedRef.current = true;
+        setMonitorForm((f) => {
+          if (f.deliverSlack || f.prompt.trim() || f.title.trim()) return f;
+          if (f.schedule !== DEFAULT_MONITOR_FORM.schedule) return f;
+          return { ...f, deliverSlack: true };
+        });
       }
 
       await refreshMonitors(signalArg);
@@ -1089,9 +1047,16 @@ export const WikiLlm = memo(function WikiLlm({
       setChatStatus("Still working (Gemini may be retrying) — hit Stop anytime.");
     }, 4000);
     try {
-      // Signed-in Google email is the Strava/tool actor — never send the legacy
-      // Tools “Who am I?” board: member picker on top of Sign-In.
-      const member = status?.signedInGoogle ? "" : stravaMember.trim();
+      // Signed-in Google email is the tool actor. Unlocked boards may still use
+      // Settings → Integrations “Who am I?” (localStorage) as board:<slug>.
+      let member = "";
+      if (!status?.signedInGoogle) {
+        try {
+          member = (localStorage.getItem("familyboard-strava-member") ?? "").trim();
+        } catch {
+          member = "";
+        }
+      }
       const res = await fetch("/api/agent/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1432,7 +1397,6 @@ export const WikiLlm = memo(function WikiLlm({
                 { id: "chat" as const, label: "Chat" },
                 { id: "todos" as const, label: "Todos" },
                 { id: "wiki" as const, label: "Wiki" },
-                { id: "tools" as const, label: "Tools" },
               ] as const
             ).map(({ id, label }) => {
               const selected =
@@ -1480,11 +1444,6 @@ export const WikiLlm = memo(function WikiLlm({
                   }}
                 >
                   {label}
-                  {id === "tools" && unprocessed > 0 ? (
-                    <span className="ml-1.5 inline-flex min-w-[1.25rem] justify-center rounded-md bg-sky-600 px-1.5 text-sm text-white">
-                      {unprocessed}
-                    </span>
-                  ) : null}
                 </button>
               );
             })}
@@ -1504,24 +1463,39 @@ export const WikiLlm = memo(function WikiLlm({
               Save skill
             </button>
           ) : null}
-          {!isOverlay ? (
+          {view === "chat" && status?.gmailReady && !isOverlay ? (
             <button
               type="button"
-              className={`relative rounded-md px-3 py-1.5 text-sm font-medium md:hidden ${
-                view === "tools"
-                  ? "bg-slate-800 text-white"
-                  : "text-slate-400 hover:bg-slate-900 hover:text-slate-200"
-              }`}
-              onClick={() => selectView(view === "tools" ? "chat" : "tools")}
-              aria-pressed={view === "tools"}
-              aria-controls="ai-tools-panel"
+              className="relative rounded-md px-3 py-1.5 text-sm font-medium text-slate-400 hover:bg-slate-900 hover:text-slate-200 disabled:opacity-50"
+              disabled={Boolean(busy)}
+              onClick={() => void scanInbox()}
+              title="Scan the Gmail drop-box"
             >
-              Tools
+              {busy === "scan" ? "Scanning…" : "Scan inbox"}
               {unprocessed > 0 ? (
                 <span className="ml-1.5 inline-flex min-w-[1.25rem] justify-center rounded-md bg-sky-600 px-1.5 text-xs text-white">
                   {unprocessed}
                 </span>
               ) : null}
+            </button>
+          ) : null}
+          {!isOverlay ? (
+            <button
+              type="button"
+              className={`relative rounded-md px-3 py-1.5 text-sm font-medium ${
+                view === "schedules"
+                  ? "bg-slate-800 text-white"
+                  : "text-slate-400 hover:bg-slate-900 hover:text-slate-200"
+              }`}
+              onClick={() => {
+                const next = view === "schedules" ? "chat" : "schedules";
+                selectView(next);
+                onAiHistoryNavigate?.({ view: next, wikiFocus: null });
+              }}
+              aria-pressed={view === "schedules"}
+              aria-controls="ai-schedules-panel"
+            >
+              Schedules
             </button>
           ) : null}
           <button
@@ -1561,7 +1535,7 @@ export const WikiLlm = memo(function WikiLlm({
         <section
           className="relative flex min-h-0 min-w-0 flex-1 flex-col"
           aria-label={
-            view === "wiki" ? "Family wiki" : view === "tools" ? "Tools" : "Chat"
+            view === "wiki" ? "Family wiki" : view === "schedules" ? "Schedules" : "Chat"
           }
           onDragOver={(e) => {
             if (view !== "chat" || !status?.geminiConfigured || !e.dataTransfer.types.includes("Files"))
@@ -1626,462 +1600,34 @@ export const WikiLlm = memo(function WikiLlm({
               />
             </div>
           ) : null}
-          {view === "wiki" ? null : view === "tools" && !isOverlay ? (
+          {view === "wiki" ? null : view === "schedules" && !isOverlay ? (
             <div
-              id="ai-tools-panel"
+              id="ai-schedules-panel"
               className="board-scrollbar min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-5"
-              aria-label="Tools"
+              aria-label="Schedules"
             >
               <div className="mx-auto flex w-full max-w-4xl flex-col gap-5">
                 <div className="flex flex-wrap items-end justify-between gap-3">
                   <div className="min-w-0">
-                    <h2 className="text-2xl font-semibold tracking-tight text-white">Tools</h2>
+                    <h2 className="text-2xl font-semibold tracking-tight text-white">Schedules</h2>
                     <p className="mt-1 text-sm text-slate-400">
-                      Scheduled checks, inbox, Strava, and Slack — full width, not a side drawer.
+                      Morning brief and saved prompt checks. Strava and Slack live in Settings.
                     </p>
                   </div>
                   <button
                     type="button"
                     className="rounded-md px-3 py-1.5 text-sm text-slate-400 hover:bg-slate-900 hover:text-slate-200"
-                    onClick={() => selectView("chat")}
+                    onClick={() => {
+                      selectView("chat");
+                      onAiHistoryNavigate?.({ view: "chat", wikiFocus: null });
+                    }}
                   >
                     Back to chat
                   </button>
                 </div>
-                <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
-                  <PwaInstallCard />
-
-                  {status?.stravaConfigured ? (
-                    <section className="rounded-md border border-slate-800 bg-slate-900/40 p-3">
-                      <h3 className="text-base font-semibold text-white">Strava</h3>
-                      <p className="mt-1 text-sm leading-relaxed text-slate-400">
-                        {status.signedInGoogle
-                          ? "Signed-in accounts use your Google email as the Strava key. Existing Slack or board links are aliased so you do not need to re-authorize."
-                          : "Each person links their own account. Pick who you are on this display, then connect."}
-                      </p>
-                      {status.stravaCallbackDomain ? (
-                        <p className="mt-2 text-xs leading-relaxed text-slate-500">
-                          If Link opens Strava with <span className="text-rose-300">Bad Request</span>, set
-                          Strava → My API Application →{" "}
-                          <span className="text-slate-300">Authorization Callback Domain</span> to{" "}
-                          <code className="rounded bg-slate-950 px-1 text-sky-200">
-                            {status.stravaCallbackDomain}
-                          </code>{" "}
-                          (host only — no https://, no path). Full redirect used:{" "}
-                          <code className="break-all rounded bg-slate-950 px-1 text-slate-400">
-                            {status.stravaRedirectUri}
-                          </code>
-                          {!status.publicAppUrl ? (
-                            <>
-                              {" "}
-                              Tip: set <code className="text-slate-300">PUBLIC_APP_URL</code> to your board’s
-                              public URL so the redirect host stays stable.
-                            </>
-                          ) : null}
-                        </p>
-                      ) : null}
-                      {status.signedInGoogle ? (
-                        <>
-                          <p className="mt-3 text-sm text-slate-300">
-                            Your key:{" "}
-                            <code className="rounded bg-slate-950 px-1 text-sky-200">
-                              {status.stravaActor?.accountKey ??
-                                `email:${status.signedInGoogle.email.toLowerCase()}`}
-                            </code>
-                            {status.stravaActor?.linked ? (
-                              <span className="ml-2 text-emerald-400">linked</span>
-                            ) : (
-                              <span className="ml-2 text-slate-500">not linked</span>
-                            )}
-                          </p>
-                          {(status.stravaActor?.migratedFrom?.length ?? 0) > 0 ? (
-                            <p className="mt-1 text-xs text-slate-500">
-                              Aliased from{" "}
-                              {status.stravaActor!.migratedFrom.map((k) => (
-                                <code key={k} className="mr-1 rounded bg-slate-950 px-1">
-                                  {k}
-                                </code>
-                              ))}
-                            </p>
-                          ) : null}
-                          {!status.stravaActor?.linked &&
-                          status.personalContextLink &&
-                          !status.personalContextLink.linked ? (
-                            <p className="mt-2 text-xs leading-relaxed text-amber-200/90">
-                              {status.personalContextLink.hint}
-                            </p>
-                          ) : null}
-                          {!status.stravaActor?.linked &&
-                          status.stravaActor?.slackUserId &&
-                          !(status.stravaAccounts ?? []).some((a) =>
-                            a.accountKey.startsWith("email:"),
-                          ) &&
-                          !(status.stravaAccounts ?? []).some(
-                            (a) => a.accountKey === `slack:${status.stravaActor!.slackUserId}`,
-                          ) &&
-                          !status.stravaAliases?.[
-                            `slack:${status.stravaActor.slackUserId}`
-                          ] ? (
-                            <p className="mt-2 text-xs leading-relaxed text-slate-500">
-                              People page maps to{" "}
-                              <code className="text-slate-400">
-                                slack:{status.stravaActor.slackUserId}
-                              </code>
-                              {status.stravaActor.peoplePath
-                                ? ` via ${status.stravaActor.peoplePath}`
-                                : ""}
-                              , but no Strava tokens are stored for that key yet — link once
-                              below (or say <span className="text-slate-300">link strava</span> in
-                              Slack).
-                            </p>
-                          ) : null}
-                          <div className="mt-3 flex flex-wrap gap-2">
-                            <a
-                              className={`${sideBtn} inline-flex no-underline`}
-                              href={`/api/auth/strava?email=${encodeURIComponent(status.signedInGoogle.email)}&name=${encodeURIComponent(status.signedInGoogle.name || status.signedInGoogle.email)}&return=${encodeURIComponent("/?tab=ai")}`}
-                            >
-                              {status.stravaActor?.linked ? "Re-link Strava" : "Link Strava"}
-                            </a>
-                            {status.stravaActor?.linked ? (
-                              <button
-                                type="button"
-                                className={sideBtn}
-                                onClick={() => {
-                                  const account =
-                                    status.stravaActor?.accountKey ??
-                                    `email:${status.signedInGoogle!.email.toLowerCase()}`;
-                                  void (async () => {
-                                    await fetch("/api/auth/strava/logout", {
-                                      method: "POST",
-                                      headers: { "Content-Type": "application/json" },
-                                      body: JSON.stringify({ account }),
-                                    });
-                                    void refresh();
-                                  })();
-                                }}
-                              >
-                                Unlink
-                              </button>
-                            ) : null}
-                          </div>
-                        </>
-                      ) : (
-                        <>
-                          <label className="mt-3 block text-sm text-slate-300">
-                            Who am I?
-                            <input
-                              className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-base text-white outline-none focus:border-slate-400"
-                              placeholder="e.g. maya"
-                              value={stravaMember}
-                              onChange={(e) => {
-                                const v = e.target.value;
-                                setStravaMember(v);
-                                try {
-                                  if (v.trim()) localStorage.setItem(STRAVA_MEMBER_KEY, v.trim());
-                                  else localStorage.removeItem(STRAVA_MEMBER_KEY);
-                                } catch {
-                                  /* ignore */
-                                }
-                              }}
-                              list="strava-member-suggestions"
-                            />
-                          </label>
-                          <datalist id="strava-member-suggestions">
-                            {(status.stravaAccounts ?? [])
-                              .filter((a) => a.accountKey.startsWith("board:"))
-                              .map((a) => (
-                                <option key={a.accountKey} value={a.accountKey.slice(6)} />
-                              ))}
-                          </datalist>
-                          <div className="mt-3 flex flex-wrap gap-2">
-                            <a
-                              className={`${sideBtn} inline-flex no-underline`}
-                              href={
-                                stravaMember.trim()
-                                  ? `/api/auth/strava?member=${encodeURIComponent(stravaMember.trim())}&name=${encodeURIComponent(stravaMember.trim())}&return=${encodeURIComponent("/?tab=ai")}`
-                                  : undefined
-                              }
-                              aria-disabled={!stravaMember.trim()}
-                              onClick={(e) => {
-                                if (!stravaMember.trim()) e.preventDefault();
-                              }}
-                            >
-                              Link Strava
-                            </a>
-                            {stravaMember.trim() &&
-                            ((status.stravaAccounts ?? []).some(
-                              (a) =>
-                                a.accountKey ===
-                                `board:${stravaMember
-                                  .trim()
-                                  .toLowerCase()
-                                  .replace(/[^a-z0-9]+/g, "-")
-                                  .replace(/^-+|-+$/g, "")}`,
-                            ) ||
-                              Boolean(
-                                status.stravaAliases?.[
-                                  `board:${stravaMember
-                                    .trim()
-                                    .toLowerCase()
-                                    .replace(/[^a-z0-9]+/g, "-")
-                                    .replace(/^-+|-+$/g, "")}`
-                                ],
-                              )) ? (
-                              <button
-                                type="button"
-                                className={sideBtn}
-                                onClick={() => {
-                                  const id = stravaMember
-                                    .trim()
-                                    .toLowerCase()
-                                    .replace(/[^a-z0-9]+/g, "-")
-                                    .replace(/^-+|-+$/g, "");
-                                  void (async () => {
-                                    await fetch("/api/auth/strava/logout", {
-                                      method: "POST",
-                                      headers: { "Content-Type": "application/json" },
-                                      body: JSON.stringify({ account: `board:${id}` }),
-                                    });
-                                    void refresh();
-                                  })();
-                                }}
-                              >
-                                Unlink
-                              </button>
-                            ) : null}
-                          </div>
-                        </>
-                      )}
-                      {status.wikilmGithubConfigured ? (
-                        <div className="mt-3 rounded-md border border-slate-800 bg-slate-950/50 px-3 py-2 text-sm text-slate-400">
-                          {status.stravaTrainingSkillInWiki ? (
-                            <p>
-                              Training skill is in the wiki as{" "}
-                              <button
-                                type="button"
-                                className="text-sky-300 underline-offset-2 hover:underline"
-                                onClick={() => {
-                                  setWikiFocus({ path: "skills/strava-training.md", nonce: Date.now() });
-                                  setPickedView("wiki");
-                                  selectView("chat");
-                                }}
-                              >
-                                skills/strava-training.md
-                              </button>
-                              .
-                            </p>
-                          ) : (
-                            <div className="flex flex-wrap items-center gap-2">
-                              <p className="flex-1">
-                                Add the 30-day training analysis skill to the wiki (one click — no copy/paste).
-                              </p>
-                              <button
-                                type="button"
-                                className={sideBtn}
-                                disabled={busy === "strava-skill"}
-                                onClick={() => {
-                                  void (async () => {
-                                    setBusy("strava-skill");
-                                    setError(null);
-                                    try {
-                                      const res = await fetch("/api/wiki/control", {
-                                        method: "POST",
-                                        headers: { "Content-Type": "application/json" },
-                                        body: JSON.stringify({ action: "ensure_strava_training_skill" }),
-                                      });
-                                      const json = (await res.json()) as {
-                                        status?: string;
-                                        path?: string;
-                                        error?: string;
-                                      };
-                                      if (!res.ok) throw new Error(json.error || `Failed (${res.status})`);
-                                      setNote(
-                                        json.status === "created"
-                                          ? `Added ${json.path ?? "skills/strava-training.md"} to the wiki`
-                                          : `Wiki already has ${json.path ?? "skills/strava-training.md"}`,
-                                      );
-                                      setWikiRefreshKey((k) => k + 1);
-                                      void refresh();
-                                    } catch (e) {
-                                      setError(e instanceof Error ? e.message : "Could not add skill");
-                                    } finally {
-                                      setBusy(null);
-                                    }
-                                  })();
-                                }}
-                              >
-                                {busy === "strava-skill" ? "Adding…" : "Add skill to wiki"}
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      ) : (
-                        <p className="mt-3 text-xs text-slate-500">
-                          Link the family wiki to auto-install the training skill under{" "}
-                          <code className="text-slate-400">skills/</code>.
-                        </p>
-                      )}
-                      {(status.stravaAccounts ?? []).length > 0 ? (
-                        <ul className="mt-3 space-y-1 text-sm text-slate-400">
-                          {(status.stravaAccounts ?? []).map((a) => (
-                            <li key={a.accountKey}>
-                              {a.displayName}
-                              {a.athleteName ? ` · ${a.athleteName}` : ""}{" "}
-                              <span className="text-slate-600">({a.accountKey})</span>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : null}
-                    </section>
-                  ) : null}
-
-                  <section>
-                    <div className="mb-2 flex items-center justify-between gap-2">
-                      <h3 className="text-base font-semibold text-white">
-                        Inbox
-                        {unprocessed ? (
-                          <span className="ml-2 text-sm font-normal text-slate-400">{unprocessed} new</span>
-                        ) : null}
-                      </h3>
-                      <button
-                        type="button"
-                        className={sideBtn}
-                        disabled={Boolean(busy) || !status?.gmailReady || !status?.geminiConfigured}
-                        onClick={() => void scanInbox()}
-                      >
-                        {busy === "scan" ? "Scanning…" : "Scan"}
-                      </button>
-                    </div>
-                    {!status?.googleConfigured ? (
-                      <p className="text-base leading-relaxed text-slate-400">
-                        Configure Google OAuth, then Link Google.
-                      </p>
-                    ) : !status?.gmailReady ? (
-                      <p className="text-base leading-relaxed text-slate-400">
-                        <a className="text-sky-300 underline" href="/api/auth/google">
-                          Link Google
-                        </a>{" "}
-                        for the inbox drop-box.
-                      </p>
-                    ) : (
-                      <ul className="space-y-2 text-base">
-                        {messages.length === 0 ? (
-                          <li className="text-slate-500">No mail yet.</li>
-                        ) : (
-                          messages.slice(0, 8).map((m) => (
-                            <li key={m.id} className="rounded-lg bg-slate-900/80 px-3 py-2.5">
-                              <div className="truncate font-medium text-slate-50">{m.subject}</div>
-                              <div className="truncate text-slate-400">{m.from}</div>
-                            </li>
-                          ))
-                        )}
-                      </ul>
-                    )}
-                  </section>
-
-                  <section className="rounded-lg border border-slate-800 bg-slate-900/50 px-3 py-3 text-base leading-relaxed text-slate-300">
-                    <h3 className="mb-1.5 font-semibold text-white">Todos</h3>
-                    <p>
-                      Open{" "}
-                      <button
-                        type="button"
-                        className="text-sky-300 underline underline-offset-2 hover:text-sky-200"
-                        onClick={() => {
-                          setWikiFocus((prev) => ({
-                            path: "todos/list.md",
-                            nonce: (prev?.nonce ?? 0) + 1,
-                          }));
-                          selectView("wiki");
-                        }}
-                      >
-                        Todos
-                      </button>{" "}
-                      in the Wiki tab to check items off, set owner and due date, or delete them.
-                      Todos are only added when you ask — never auto-added from casual chat or
-                      inbox scans.
-                      {status?.wikilmGithubConfigured ? (
-                        <>
-                          {" "}
-                          Backed by <code className="text-slate-200">todos/list.md</code>.
-                        </>
-                      ) : null}
-                    </p>
-                    {status?.wikilmGithubConfigured ? (
-                      <div className="mt-3 rounded-md border border-slate-800 bg-slate-950/50 px-3 py-2 text-sm text-slate-400">
-                        {status.shoppingListsSkillInWiki ? (
-                          <p>
-                            Shopping skill is in the wiki as{" "}
-                            <button
-                              type="button"
-                              className="text-sky-300 underline-offset-2 hover:underline"
-                              onClick={() => {
-                                setWikiFocus((prev) => ({
-                                  path: "skills/shopping-lists.md",
-                                  nonce: (prev?.nonce ?? 0) + 1,
-                                }));
-                                selectView("wiki");
-                              }}
-                            >
-                              skills/shopping-lists.md
-                            </button>
-                            .
-                          </p>
-                        ) : (
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="flex-1">
-                              Add the shopping / Black Friday + Santa Monica local-retail skill to the wiki.
-                            </p>
-                            <button
-                              type="button"
-                              className={sideBtn}
-                              disabled={busy === "shopping-skill"}
-                              onClick={() => {
-                                void (async () => {
-                                  setBusy("shopping-skill");
-                                  setError(null);
-                                  try {
-                                    const res = await fetch("/api/wiki/control", {
-                                      method: "POST",
-                                      headers: { "Content-Type": "application/json" },
-                                      body: JSON.stringify({ action: "ensure_shopping_lists_skill" }),
-                                    });
-                                    const json = (await res.json()) as {
-                                      status?: string;
-                                      path?: string;
-                                      error?: string;
-                                    };
-                                    if (!res.ok) throw new Error(json.error || `Failed (${res.status})`);
-                                    setNote(
-                                      json.status === "created"
-                                        ? `Added ${json.path ?? "skills/shopping-lists.md"} to the wiki`
-                                        : `Wiki already has ${json.path ?? "skills/shopping-lists.md"}`,
-                                    );
-                                    setWikiRefreshKey((k) => k + 1);
-                                    void refresh();
-                                  } catch (e) {
-                                    setError(e instanceof Error ? e.message : "Could not add skill");
-                                  } finally {
-                                    setBusy(null);
-                                  }
-                                })();
-                              }}
-                            >
-                              {busy === "shopping-skill" ? "Adding…" : "Add skill to wiki"}
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    ) : (
-                      <p className="mt-3 text-xs text-slate-500">
-                        Link the family wiki to auto-install the shopping skill under{" "}
-                        <code className="text-slate-400">skills/</code>.
-                      </p>
-                    )}
-                  </section>
-
-                  <section
+                <section
                     aria-label="Scheduled checks"
-                    className="rounded-lg border border-slate-800 bg-slate-900/50 px-3 py-3 text-base leading-relaxed text-slate-300 lg:col-span-2"
+                    className="rounded-lg border border-slate-800 bg-slate-900/50 px-3 py-3 text-base leading-relaxed text-slate-300"
                   >
                     <div className="mb-2 flex items-center justify-between gap-2">
                       <h3 className="font-semibold text-white">Scheduled checks</h3>
@@ -2573,34 +2119,6 @@ export const WikiLlm = memo(function WikiLlm({
                       </ul>
                     )}
                   </section>
-
-                  <section aria-label="Slack">
-                    <h3 className="mb-2 text-base font-semibold text-white">Slack</h3>
-                    {!status?.slackConfigured ? (
-                      <p className="text-base text-slate-400">
-                        Set <code className="text-slate-200">SLACK_BOT_TOKEN</code> +{" "}
-                        <code className="text-slate-200">SLACK_APP_TOKEN</code>.
-                      </p>
-                    ) : !slack ? (
-                      <p className="text-base text-slate-500">Loading…</p>
-                    ) : (
-                      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-base">
-                        <dt className="text-slate-500">Workspace</dt>
-                        <dd className="text-slate-100">{slack.team || "—"}</dd>
-                        <dt className="text-slate-500">Bot</dt>
-                        <dd className="text-slate-100">{slack.botName ? `@${slack.botName}` : "—"}</dd>
-                        <dt className="text-slate-500">Connected</dt>
-                        <dd className={slack.bot?.connected ? "text-slate-100" : "text-amber-200"}>
-                          {slack.bot?.connected
-                            ? `yes · ${timeAgo(slack.bot.connectedAt)}`
-                            : slack.bot?.running
-                              ? "reconnecting…"
-                              : "no"}
-                        </dd>
-                      </dl>
-                    )}
-                  </section>
-                </div>
               </div>
             </div>
           ) : !status?.geminiConfigured ? (
@@ -2629,6 +2147,20 @@ export const WikiLlm = memo(function WikiLlm({
                           </button>
                         ),
                       )}
+                      {status?.gmailReady ? (
+                        <button
+                          type="button"
+                          className={chipBtn}
+                          disabled={Boolean(busy)}
+                          onClick={() => void scanInbox()}
+                        >
+                          {busy === "scan"
+                            ? "Scanning…"
+                            : unprocessed > 0
+                              ? `Scan inbox (${unprocessed})`
+                              : "Scan inbox"}
+                        </button>
+                      ) : null}
                       {skills.map((sk) => (
                         <button
                           key={sk.path}

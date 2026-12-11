@@ -95,7 +95,7 @@ Feature: WikiLLM AI tab
     And the scan note reports suggested task(s) (not auto-added) and calendar event(s)
 
   Scenario: Interactive Todos in the Wiki tab
-    When I open the AI tab and switch to "Todos" (desktop Chat/Todos/Wiki/Tools tabs) or tap Todos in the phone bottom bar
+    When I open the AI tab and switch to "Todos" (desktop Chat/Todos/Wiki tabs) or tap Todos in the phone bottom bar
     Then I see the interactive checklist immediately (not only the wiki folder list)
     And I can add a todo or a named checklist list (shopping / packing) with line items, optional links, owner(s), and due date
     And list line items check off in one tap (no Complete confirm); chores and whole lists still confirm before Complete
