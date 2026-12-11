@@ -84,6 +84,11 @@ export type BoardSettings = {
   nightEndRule: NightEndRule;
   /** Personal (or wall defaults): local HH:mm. Used by clock and earlier. */
   nightEndTime: string;
+  /**
+   * Personal (or wall defaults): when Who’s home reports nobody present, cover
+   * the board with a multi-cat screensaver. Type 0000 to unlock if detection is wrong.
+   */
+  privacyAwayScreensaver: boolean;
   /** Personal (or wall defaults): colour theme. */
   theme: BoardThemeId;
 };
@@ -98,6 +103,7 @@ export const PERSONAL_BOARD_SETTING_KEYS = [
   "nightStartTime",
   "nightEndRule",
   "nightEndTime",
+  "privacyAwayScreensaver",
   "theme",
 ] as const;
 
@@ -108,6 +114,7 @@ export const DEFAULT_BOARD_SETTINGS: BoardSettings = {
   nightStartTime: "22:00",
   nightEndRule: "earlier",
   nightEndTime: "07:00",
+  privacyAwayScreensaver: false,
   theme: DEFAULT_BOARD_THEME,
 };
 
@@ -164,6 +171,9 @@ export function mergeBoardSettings(
     next.nightEndRule = p.nightEndRule;
   }
   if ("nightEndTime" in p) next.nightEndTime = parseNightTime(p.nightEndTime, next.nightEndTime);
+  if (typeof p.privacyAwayScreensaver === "boolean") {
+    next.privacyAwayScreensaver = p.privacyAwayScreensaver;
+  }
   if (isBoardThemeId(p.theme)) next.theme = p.theme;
   return next;
 }

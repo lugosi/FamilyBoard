@@ -139,6 +139,7 @@ export async function updateBoardSettings(
     nightStartTime: personalNext.nightStartTime,
     nightEndRule: personalNext.nightEndRule,
     nightEndTime: personalNext.nightEndTime,
+    privacyAwayScreensaver: personalNext.privacyAwayScreensaver,
     theme: personalNext.theme,
     // Mirror shared Gemini so older readers of the personal file stay coherent.
     geminiModel: nextShared.geminiModel,

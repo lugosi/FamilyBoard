@@ -24,11 +24,21 @@ Feature: Right-column widgets
     Then the top nav has a Settings gear control
     And opening Settings shows a full Settings pane (not a board widget)
     And Settings shows separate "Your settings" / "Wall display settings" and "Household settings" sections
-    And GET "/api/settings" returns settings, geminiModels, themes, and settingsScope
+    And Your/Wall settings show Night mode (toggle + start/end hours) and Privacy (away screensaver toggle)
+    And GET "/api/settings" returns settings (including nightMode fields and privacyAwayScreensaver), geminiModels, themes, and settingsScope
     And GET "/api/presence/devices" returns people from people/members.md with IP or null
     And choosing a theme sets html[data-theme] and persists across reload (personal or wall scope)
     And Gemini model and Who's-home IP maps stay household-shared
     And turning Night mode off removes the greyscale filter at night
+
+  Scenario: Privacy away screensaver when nobody is home
+    Given Privacy is enabled in Settings (privacyAwayScreensaver true)
+    And Who's home is configured with mapped phones
+    And GET "/api/presence" returns homeCount 0
+    Then a full-screen multi-cat screensaver covers the board
+    And typing "0000" unlocks until someone is home again
+    When homeCount becomes greater than 0
+    Then the screensaver dismisses (and a prior manual unlock clears)
 
   Scenario: Settings Sign out clears unlock session
     Given Google Sign-In unlock is configured
