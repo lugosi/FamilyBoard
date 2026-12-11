@@ -46,5 +46,5 @@ Someone asks to add items to a shopping, Black Friday, gift, wishlist, **packing
 
 - Home area for local checks: **Santa Monica, CA** (and nearby West LA).
 - Checklist lists and item URLs live on `todos/list.md` (`kind=list` + nested `- [ ]` lines with `url=` in the HTML meta comment).
-- The board seeds this file automatically when the wiki is configured (or via **Add skill to wiki** in AI Tools). Do not hand-copy unless you are editing offline.
+- The board seeds this file automatically when the wiki is configured. Do not hand-copy unless you are editing offline.
 - Prefer this wiki page when present; the board also injects a built-in copy of this skill.

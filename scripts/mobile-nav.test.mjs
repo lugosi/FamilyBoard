@@ -88,7 +88,8 @@ test("parseBoardMobilePane and parseAiSubView reject invalid values", () => {
 
   assert.equal(parseAiSubView("chat"), "chat");
   assert.equal(parseAiSubView("wiki"), "wiki");
-  assert.equal(parseAiSubView("tools"), "tools");
+  assert.equal(parseAiSubView("schedules"), "schedules");
+  assert.equal(parseAiSubView("tools"), "schedules"); // legacy alias
   assert.equal(parseAiSubView("invalid"), null);
 });
 
@@ -139,7 +140,7 @@ test("activeMobileNavDestination and mobileTopBarTitle stay consistent", () => {
     activeMobileNavDestination({
       tab: "ai",
       mobilePane: "calendar",
-      aiView: "tools",
+      aiView: "schedules",
       wikiShowingTodos: false,
     }),
     "ai",
@@ -150,7 +151,7 @@ test("activeMobileNavDestination and mobileTopBarTitle stay consistent", () => {
   assert.equal(mobileTopBarTitle("todos", "wiki"), "Todos");
   assert.equal(mobileTopBarTitle("wiki", "wiki"), "Wiki");
   assert.equal(mobileTopBarTitle("ai", "chat"), "Assistant");
-  assert.equal(mobileTopBarTitle("ai", "tools"), "Tools");
+  assert.equal(mobileTopBarTitle("ai", "schedules"), "Schedules");
 });
 
 test("buildAppSearch and appHistory helpers keep Back-friendly query strings", () => {

@@ -58,7 +58,7 @@ async function notLinkedResponse(ctx: AgentToolContext, accountKey: StravaAccoun
         hint:
           ctx.channel === "slack"
             ? "I couldn't tell who is asking in Slack."
-            : "Sign in with Google so Strava uses your email key (AI → Tools still has a Who am I? picker only when unlocked without Sign-In).",
+            : "Sign in with Google so Strava uses your email key (Settings → Integrations still has a Who am I? picker only when unlocked without Sign-In).",
       },
       label: "Strava needs a person",
     };

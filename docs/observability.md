@@ -35,7 +35,7 @@ Still never log chat/prompt text, calendar titles, names, or tokens. Free-form `
 |--------|------|------------------------|
 | `shell.tab` | Desktop Board ↔ AI | `from`, `to` |
 | `shell.mobile` | Phone bottom nav | `to` (`ai` / `calendar` / `home` / `todos` / `wiki`) |
-| `shell.ai_view` | AI Chat / Todos / Wiki / Tools | `to`, `todos` (bool) |
+| `shell.ai_view` | AI Chat / Todos / Wiki / Schedules | `to`, `todos` (bool) |
 | `shell.settings` | Gear open/close | `open` |
 | `shell.ask` | Board Ask overlay | `open` |
 | `shell.visibility` | Tab/screen hidden | `visible` |

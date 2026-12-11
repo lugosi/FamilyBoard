@@ -12,7 +12,7 @@ Someone asks how training is going, for mileage/load, form/freshness, a weekly o
 
 ## Inputs
 
-- Linked Strava for the current speaker (Board: signed-in Google email, or pick a member in AI → Tools when unlocked; Slack: that Slack user).
+- Linked Strava for the current speaker (Board: signed-in Google email, or pick a member in Settings → Integrations when unlocked; Slack: that Slack user).
 - Optional: preferred units (km vs miles). Default **km** unless they ask for miles.
 - Optional: goal (race date/distance, "base building", "recovery week") — ask once if missing and it matters.
 
@@ -44,4 +44,4 @@ Data comes from FamilyBoard's local cache (`strava_training_summary`), not Strav
 - Form / PMC reference (when we someday have longer history + deterministic load): [HenrikBrehm/triathlon-coach-skill](https://github.com/HenrikBrehm/triathlon-coach-skill).
 - Cache file: `DATA_DIR/strava-activity-cache.json`. Unlinking Strava clears that person's cache.
 - Prefer this wiki page when present; the board also injects a built-in copy of this skill when Strava is configured.
-- The board seeds this file automatically when Strava + wiki are configured (or via **Add skill to wiki** in AI Tools). Do not hand-copy unless you are editing offline.
+- The board seeds this file automatically when Strava + wiki are configured (or via **Add skill to wiki** in Settings → Integrations). Do not hand-copy unless you are editing offline.
