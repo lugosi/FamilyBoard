@@ -1045,7 +1045,7 @@ export const WikiLlm = memo(function WikiLlm({
     const statusTimer = window.setTimeout(() => {
       if (myGen !== chatRequestGenRef.current) return;
       setChatStatus("Still working (Gemini may be retrying) — hit Stop anytime.");
-    }, 4000);
+    }, 5000);
     try {
       // Signed-in Google email is the tool actor. Unlocked boards may still use
       // Settings → Integrations “Who am I?” (localStorage) as board:<slug>.
