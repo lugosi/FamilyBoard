@@ -1,80 +1,106 @@
 import { NextResponse } from "next/server";
 import { getGoogleRedirectUri } from "@/lib/app-url";
+import { buildEventRecurrence, type RecurrenceInput } from "@/lib/calendar-recurrence";
+import {
+  calendarEventsCacheKey,
+  getCachedCalendarEvents,
+  invalidateCalendarEventsCache,
+  setCachedCalendarEvents,
+} from "@/lib/calendar-events-cache";
 import {
   getCalendarClient,
   getDefaultCalendarId,
   getDefaultTimeZone,
   getOAuth2WithRefresh,
 } from "@/lib/google";
+import { withRouteObs } from "@/lib/obs";
 
 const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
 
-export async function GET(request: Request) {
-  const url = new URL(request.url);
-  const from = url.searchParams.get("from");
-  const to = url.searchParams.get("to");
-  const calendarId = url.searchParams.get("calendarId")?.trim() || getDefaultCalendarId();
-  if (!from || !to) {
-    return NextResponse.json(
-      { error: "Missing from or to (ISO timestamps)" },
-      { status: 400 },
-    );
-  }
+/** Trim Google payload — board only needs schedule + detail fields. */
+const EVENT_LIST_FIELDS =
+  "items(id,status,summary,description,location,start,end,hangoutLink,conferenceData,htmlLink,recurringEventId,colorId),nextPageToken";
 
-  try {
-    const auth = await getOAuth2WithRefresh(getGoogleRedirectUri(request));
-    const calendar = getCalendarClient(auth);
-    if (calendarId === "__all__") {
-      const listRes = await calendar.calendarList.list({ maxResults: 250 });
-      const sources = (listRes.data.items ?? []).filter((c) => c.id);
-      const batches = await Promise.all(
-        sources.map(async (src) => {
-          const evRes = await calendar.events.list({
-            calendarId: src.id!,
-            timeMin: from,
-            timeMax: to,
-            singleEvents: true,
-            orderBy: "startTime",
-            maxResults: 250,
-          });
-          return (evRes.data.items ?? []).map((ev) => ({
-            ...ev,
-            sourceCalendarId: src.id,
-            sourceCalendarSummary: src.summary ?? src.id,
-            sourceCalendarColor: src.backgroundColor ?? null,
-          }));
-        }),
+export async function GET(request: Request) {
+  return withRouteObs("calendar.events", async () => {
+    const url = new URL(request.url);
+    const from = url.searchParams.get("from");
+    const to = url.searchParams.get("to");
+    const calendarId = url.searchParams.get("calendarId")?.trim() || getDefaultCalendarId();
+    if (!from || !to) {
+      return NextResponse.json(
+        { error: "Missing from or to (ISO timestamps)" },
+        { status: 400 },
       );
-      const events = batches
-        .flat()
-        .sort(
-          (a, b) =>
-            new Date(a.start?.dateTime ?? a.start?.date ?? 0).getTime() -
-            new Date(b.start?.dateTime ?? b.start?.date ?? 0).getTime(),
-        );
-      return NextResponse.json({ events });
     }
 
-    const res = await calendar.events.list({
-      calendarId,
-      timeMin: from,
-      timeMax: to,
-      singleEvents: true,
-      orderBy: "startTime",
-      maxResults: 500,
-    });
-    const events = (res.data.items ?? []).map((ev) => ({
-      ...ev,
-      sourceCalendarId: calendarId,
-      sourceCalendarSummary: calendarId,
-      sourceCalendarColor: null,
-    }));
-    return NextResponse.json({ events });
-  } catch (e) {
-    const message = e instanceof Error ? e.message : "calendar_error";
-    const status = message.includes("not linked") ? 401 : 500;
-    return NextResponse.json({ error: message }, { status });
-  }
+    const cacheKey = calendarEventsCacheKey(calendarId, from, to);
+    const cached = getCachedCalendarEvents(cacheKey);
+    if (cached) {
+      return NextResponse.json(cached);
+    }
+
+    try {
+      const auth = await getOAuth2WithRefresh(getGoogleRedirectUri(request));
+      const calendar = getCalendarClient(auth);
+      if (calendarId === "__all__") {
+        const listRes = await calendar.calendarList.list({ maxResults: 250 });
+        const sources = (listRes.data.items ?? []).filter((c) => c.id);
+        const batches = await Promise.all(
+          sources.map(async (src) => {
+            const evRes = await calendar.events.list({
+              calendarId: src.id!,
+              timeMin: from,
+              timeMax: to,
+              singleEvents: true,
+              orderBy: "startTime",
+              maxResults: 250,
+              fields: EVENT_LIST_FIELDS,
+            });
+            return (evRes.data.items ?? []).map((ev) => ({
+              ...ev,
+              sourceCalendarId: src.id,
+              sourceCalendarSummary: src.summary ?? src.id,
+              sourceCalendarColor: src.backgroundColor ?? null,
+            }));
+          }),
+        );
+        const events = batches
+          .flat()
+          .sort(
+            (a, b) =>
+              new Date(a.start?.dateTime ?? a.start?.date ?? 0).getTime() -
+              new Date(b.start?.dateTime ?? b.start?.date ?? 0).getTime(),
+          );
+        const payload = { events };
+        setCachedCalendarEvents(cacheKey, payload);
+        return NextResponse.json(payload);
+      }
+
+      const res = await calendar.events.list({
+        calendarId,
+        timeMin: from,
+        timeMax: to,
+        singleEvents: true,
+        orderBy: "startTime",
+        maxResults: 500,
+        fields: EVENT_LIST_FIELDS,
+      });
+      const events = (res.data.items ?? []).map((ev) => ({
+        ...ev,
+        sourceCalendarId: calendarId,
+        sourceCalendarSummary: calendarId,
+        sourceCalendarColor: null,
+      }));
+      const payload = { events };
+      setCachedCalendarEvents(cacheKey, payload);
+      return NextResponse.json(payload);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : "calendar_error";
+      const status = message.includes("not linked") ? 401 : 500;
+      return NextResponse.json({ error: message }, { status });
+    }
+  });
 }
 
 type NewEventBody = {
@@ -87,6 +113,7 @@ type NewEventBody = {
   startDate?: string;
   endDate?: string;
   calendarId?: string;
+  recurrence?: RecurrenceInput;
 };
 
 export async function POST(request: Request) {
@@ -132,7 +159,9 @@ export async function POST(request: Request) {
       summary: string;
       start: { dateTime: string; timeZone: string } | { date: string };
       end: { dateTime: string; timeZone: string } | { date: string };
+      recurrence?: string[];
     };
+    let recurrenceDescription: string | undefined;
 
     if (hasAllDay) {
       if (!DATE_KEY.test(body.startDate!) || !DATE_KEY.test(body.endDate!)) {
@@ -160,14 +189,32 @@ export async function POST(request: Request) {
       };
     }
 
+    const recurrence = buildEventRecurrence(body.recurrence, {
+      start: hasAllDay ? body.startDate! : body.start!,
+      allDay: hasAllDay,
+      timeZone: tz,
+    });
+    if (recurrence) {
+      requestBody.recurrence = recurrence.rules;
+      recurrenceDescription = recurrence.description;
+    }
+
     const created = await calendar.events.insert({
       calendarId,
       requestBody,
     });
-    return NextResponse.json({ event: created.data });
+    invalidateCalendarEventsCache();
+    return NextResponse.json({
+      event: created.data,
+      recurrence: recurrenceDescription,
+    });
   } catch (e) {
     const message = e instanceof Error ? e.message : "calendar_error";
-    const status = message.includes("not linked") ? 401 : 500;
+    const status = message.includes("not linked")
+      ? 401
+      : /repeat|interval|until|count|byDay|day "|start date|Event start/.test(message)
+        ? 400
+        : 500;
     return NextResponse.json({ error: message }, { status });
   }
 }

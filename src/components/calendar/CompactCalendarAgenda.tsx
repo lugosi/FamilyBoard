@@ -29,6 +29,10 @@ type Props = {
   dailyForecastByDate?: Record<string, DailyForecast>;
   showCalendarSource?: boolean;
   comfortable?: boolean;
+  /** IANA zone for timed labels (browser or Pacific). */
+  timeZone?: string;
+  /** Local YYYY-MM-DD for "today" in the display zone. */
+  todayKey?: string;
   onSelectEvent: (ev: GEvent) => void;
   onDoubleClickDay?: (day: Date) => void;
 };
@@ -40,10 +44,12 @@ export function CompactCalendarAgenda({
   dailyForecastByDate,
   showCalendarSource = false,
   comfortable = false,
+  timeZone,
+  todayKey: todayKeyProp,
   onSelectEvent,
   onDoubleClickDay,
 }: Props) {
-  const todayKey = dateKeyLocal(new Date());
+  const todayKey = todayKeyProp ?? dateKeyLocal(new Date());
   const days: Array<{
     day: Date;
     key: string;
@@ -57,8 +63,8 @@ export function CompactCalendarAgenda({
     d.getTime() <= last;
     d = addDays(d, 1)
   ) {
-    const allDay = allDayEventsForCompactDay(events, d);
-    const timed = timedEventsForCompactDay(events, d);
+    const allDay = allDayEventsForCompactDay(events, d, timeZone);
+    const timed = timedEventsForCompactDay(events, d, timeZone);
     const key = dateKeyLocal(d);
     // Skip empty days, but always keep today so "nothing on" is visible.
     if (allDay.length === 0 && timed.length === 0 && key !== todayKey) continue;
@@ -154,7 +160,7 @@ export function CompactCalendarAgenda({
                   </button>
                 ))}
                 {timed.map((ev) => {
-                  const start = displayInstantForTimedOnDay(ev, day);
+                  const start = displayInstantForTimedOnDay(ev, day, timeZone);
                   const bounds = getEventBounds(ev);
                   const end =
                     bounds && bounds.kind === "timed" ? bounds.end : null;
@@ -178,8 +184,8 @@ export function CompactCalendarAgenda({
                         }
                       />
                       <span className="w-24 shrink-0 tabular-nums text-slate-400">
-                        {formatCompactTime(start)}
-                        {end ? `–${formatCompactTime(end)}` : ""}
+                        {formatCompactTime(start, timeZone)}
+                        {end ? `–${formatCompactTime(end, timeZone)}` : ""}
                       </span>
                       <span className="min-w-0 truncate text-slate-100">
                         {showCalendarSource ? (

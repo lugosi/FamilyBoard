@@ -26,12 +26,14 @@ function formatTick(value: number, unit: string): string {
 
 function toPoints(
   history: ClimateHistorySample[],
-  pick: (s: ClimateHistorySample) => number | null,
+  pick: (s: ClimateHistorySample) => number | null | undefined,
 ): ChartPoint[] {
   return history
     .map((s) => {
       const value = pick(s);
-      return Number.isFinite(value) ? { t: s.t, value: value! } : null;
+      return typeof value === "number" && Number.isFinite(value)
+        ? { t: s.t, value }
+        : null;
     })
     .filter((p): p is ChartPoint => p !== null);
 }
@@ -74,17 +76,20 @@ function ClimateChart({
   unit,
   color,
   points,
+  secondary,
 }: {
   label: string;
   unit: string;
   color: string;
   points: ChartPoint[];
+  secondary?: { label: string; color: string; points: ChartPoint[] };
 }) {
   // Avoid impure render calls (react-hooks/purity): derive time window from data.
-  const tMax = points.length ? points[points.length - 1].t : 0;
+  const allPoints = secondary ? [...points, ...secondary.points] : points;
+  const tMax = allPoints.length ? Math.max(...allPoints.map((p) => p.t)) : 0;
   const tMin = tMax - 12 * 60 * 60 * 1000;
 
-  const values = points.map((p) => p.value);
+  const values = allPoints.map((p) => p.value);
   const dataMin = values.length ? Math.min(...values) : 0;
   const dataMax = values.length ? Math.max(...values) : 100;
   const pad = Math.max((dataMax - dataMin) * 0.06, unit === "%" ? 2 : 0.5);
@@ -94,7 +99,11 @@ function ClimateChart({
   const scaleMin = ticks[0] ?? yMin;
   const scaleMax = ticks[ticks.length - 1] ?? yMax;
   const path = linePath(points, scaleMin, scaleMax, tMin, tMax);
+  const secondaryPath = secondary
+    ? linePath(secondary.points, scaleMin, scaleMax, tMin, tMax)
+    : "";
   const latest = points[points.length - 1];
+  const latestSet = secondary?.points[secondary.points.length - 1];
 
   return (
     <div className="min-w-0 flex-1 rounded-lg border border-slate-800 bg-slate-950/50 px-2 py-2">
@@ -102,12 +111,20 @@ function ClimateChart({
         <span className="text-xs font-medium uppercase tracking-wide text-slate-500">
           {label}
         </span>
-        {latest !== undefined ? (
-          <span className="tabular-nums text-sm font-semibold" style={{ color }}>
-            {formatTick(latest.value, unit)}
-            {unit}
-          </span>
-        ) : null}
+        <div className="flex items-baseline gap-2 tabular-nums text-sm font-semibold">
+          {latest !== undefined ? (
+            <span style={{ color }}>
+              {formatTick(latest.value, unit)}
+              {unit}
+            </span>
+          ) : null}
+          {latestSet !== undefined ? (
+            <span className="text-xs font-medium" style={{ color: secondary?.color }}>
+              set {formatTick(latestSet.value, unit)}
+              {unit}
+            </span>
+          ) : null}
+        </div>
       </div>
       <svg
         viewBox={`0 0 ${TOTAL_W} ${PLOT_H}`}
@@ -149,6 +166,18 @@ function ClimateChart({
           strokeOpacity={0.2}
           className="text-slate-500"
         />
+        {secondaryPath ? (
+          <path
+            d={secondaryPath}
+            fill="none"
+            stroke={secondary!.color}
+            strokeWidth={1.75}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeDasharray="4 3"
+            opacity={0.95}
+          />
+        ) : null}
         {path ? (
           <path
             d={path}
@@ -165,7 +194,30 @@ function ClimateChart({
         style={{ marginTop: 2 }}
       >
         <span>{formatHourLabel(tMin)}</span>
-        <span className="text-slate-600">12h</span>
+        <span className="text-slate-600">
+          {secondary && secondary.points.length > 0 ? (
+            <span className="inline-flex items-center gap-2">
+              <span className="inline-flex items-center gap-1">
+                <span
+                  className="inline-block h-0.5 w-2.5 rounded"
+                  style={{ background: color }}
+                  aria-hidden
+                />
+                ambient
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span
+                  className="inline-block h-0.5 w-2.5 rounded"
+                  style={{ background: secondary.color }}
+                  aria-hidden
+                />
+                {secondary.label}
+              </span>
+            </span>
+          ) : (
+            "12h"
+          )}
+        </span>
         <span>{formatHourLabel(tMax)}</span>
       </div>
     </div>
@@ -174,9 +226,10 @@ function ClimateChart({
 
 export function IndoorClimateCharts({ history }: Props) {
   const tempPoints = toPoints(history, (s) => s.temperatureF);
+  const heatPoints = toPoints(history, (s) => s.heatSetpointF ?? null);
   const humPoints = toPoints(history, (s) => s.humidity);
 
-  if (tempPoints.length < 2 && humPoints.length < 2) {
+  if (tempPoints.length < 2 && humPoints.length < 2 && heatPoints.length < 2) {
     return (
       <p className="text-xs text-slate-500 sm:text-sm">
         12-hour charts fill in as readings are collected (about once per minute).
@@ -186,7 +239,17 @@ export function IndoorClimateCharts({ history }: Props) {
 
   return (
     <div className="flex gap-2">
-      <ClimateChart label="Temperature" unit="°F" color="#f97316" points={tempPoints} />
+      <ClimateChart
+        label="Temperature"
+        unit="°F"
+        color="#f97316"
+        points={tempPoints}
+        secondary={
+          heatPoints.length >= 2
+            ? { label: "heat set", color: "#fbbf24", points: heatPoints }
+            : undefined
+        }
+      />
       <ClimateChart label="Humidity" unit="%" color="#38bdf8" points={humPoints} />
     </div>
   );

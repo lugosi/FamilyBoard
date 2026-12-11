@@ -2,7 +2,7 @@
 /**
  * FamilyBoard API smoke checks.
  * Expects a running server at BASE_URL (default http://127.0.0.1:3000).
- * Leave BOARD_ACCESS_* unset so the gate does not return 401 Locked.
+ * Leave BOARD_GOOGLE_ALLOWLIST unset so Sign-In unlock stays off (no 401 Locked).
  */
 
 const BASE_URL = (process.env.BASE_URL || "http://127.0.0.1:3000").replace(
@@ -78,7 +78,7 @@ async function check(name, path, allowed, opts = {}) {
   try {
     const { status, body, locked } = await getJson(path);
     if (locked && !opts.allowLocked) {
-      record(name, status, false, "gate locked (unset BOARD_ACCESS_* or unlock)");
+      record(name, status, false, "gate locked (unset BOARD_GOOGLE_ALLOWLIST or Sign in)");
       return;
     }
     const ok = allowed.has(status);
@@ -109,7 +109,7 @@ async function main() {
         "GET /api/auth/status",
         status,
         false,
-        "gate locked (unset BOARD_ACCESS_* or unlock)",
+        "gate locked (unset BOARD_GOOGLE_ALLOWLIST or Sign in)",
       );
       printAndExit();
       return;
@@ -159,6 +159,11 @@ async function main() {
     : new Set([501]);
   await check("GET /api/catlink", "/api/catlink", catlinkOk);
 
+  const petlibroOk = statusBody.petlibroLinked
+    ? new Set([200])
+    : new Set([501]);
+  await check("GET /api/petlibro", "/api/petlibro", petlibroOk);
+
   /** @type {Set<number>} */
   let nestAllowed;
   if (statusBody.googleLinked && statusBody.nestConfigured) {
@@ -188,6 +193,8 @@ async function main() {
   await check("GET /api/wiki/pages", "/api/wiki/pages", wikiPagesOk);
 
   await check("GET /api/todos", "/api/todos", new Set([200]));
+  await check("GET /api/board/widgets", "/api/board/widgets", new Set([200]));
+  await check("GET /api/settings", "/api/settings", new Set([200]));
 
   /** @type {Set<number>} */
   let gmailAllowed;
@@ -197,6 +204,12 @@ async function main() {
     gmailAllowed = new Set([401]);
   }
   await check("GET /api/gmail", "/api/gmail", gmailAllowed);
+
+  // 502 = SLACK_* set but Slack rejected the bot token (or is unreachable).
+  const slackOk = statusBody.slackConfigured
+    ? new Set([200, 502])
+    : new Set([501]);
+  await check("GET /api/slack", "/api/slack", slackOk);
 
   printAndExit();
 }

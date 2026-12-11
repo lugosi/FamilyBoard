@@ -21,10 +21,259 @@
   }
 }
 
+html {
+  background: var(--color-slate-950, #020617);
+  -webkit-tap-highlight-color: transparent;
+}
+
 body {
-  background: var(--background);
+  background: var(--color-slate-950, #020617);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif, var(--font-emoji);
+  font-family: var(--font-sans), Arial, Helvetica, sans-serif;
+  overscroll-behavior-y: none;
+}
+
+/**
+ * Installed mobile PWA logo splash (first paint).
+ * Boot script sets html[data-fb-splash="pending"] only for standalone + phone width.
+ * Controller flips to "leaving" then removes the attribute.
+ */
+#fb-pwa-splash {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  align-items: center;
+  justify-content: center;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  background:
+    radial-gradient(
+      ellipse 120% 80% at 10% -20%,
+      rgba(70, 110, 150, 0.28),
+      transparent 55%
+    ),
+    radial-gradient(
+      ellipse 90% 70% at 100% 0%,
+      rgba(40, 70, 50, 0.22),
+      transparent 50%
+    ),
+    var(--color-slate-950, #020617);
+  color: #e8eef4;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity 280ms ease;
+}
+
+html[data-fb-splash="pending"] #fb-pwa-splash,
+html[data-fb-splash="leaving"] #fb-pwa-splash {
+  display: flex;
+}
+
+html[data-fb-splash="leaving"] #fb-pwa-splash {
+  opacity: 0;
+}
+
+.fb-pwa-splash-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.85rem;
+  transform: translateY(0);
+  transition: transform 280ms ease, opacity 280ms ease;
+}
+
+html[data-fb-splash="leaving"] .fb-pwa-splash-inner {
+  transform: translateY(-6px);
+  opacity: 0.92;
+}
+
+.fb-pwa-splash-logo {
+  display: block;
+  width: 96px;
+  height: 96px;
+  border-radius: 14px;
+  background: #10161c;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+}
+
+.fb-pwa-splash-name {
+  margin: 0;
+  font-family: var(--font-geist-sans), "Segoe UI", system-ui, sans-serif;
+  font-size: 0.95rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #e8eef4;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #fb-pwa-splash,
+  .fb-pwa-splash-inner {
+    transition: none;
+  }
+
+  html[data-fb-splash="leaving"] .fb-pwa-splash-inner {
+    transform: none;
+  }
+}
+
+button,
+a,
+[role="button"],
+[role="tab"],
+input,
+select,
+textarea {
+  touch-action: manipulation;
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.px-safe {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Board color themes: remap the slate surface scale and the sky accent scale. */
+html[data-theme="midnight"] {
+  --color-slate-50: oklch(98.4% 0.003 278);
+  --color-slate-100: oklch(96.8% 0.008 278);
+  --color-slate-200: oklch(92.9% 0.015 278);
+  --color-slate-300: oklch(86.9% 0.025 278);
+  --color-slate-400: oklch(70.4% 0.046 278);
+  --color-slate-500: oklch(55.4% 0.053 278);
+  --color-slate-600: oklch(44.6% 0.049 278);
+  --color-slate-700: oklch(37.2% 0.051 278);
+  --color-slate-800: oklch(27.9% 0.047 278);
+  --color-slate-900: oklch(20.8% 0.048 278);
+  --color-slate-950: oklch(12.9% 0.048 278);
+  --color-sky-50: oklch(97.7% 0.013 285);
+  --color-sky-100: oklch(95.1% 0.026 285);
+  --color-sky-200: oklch(90.1% 0.058 285);
+  --color-sky-300: oklch(82.8% 0.111 285);
+  --color-sky-400: oklch(74.6% 0.16 285);
+  --color-sky-500: oklch(68.5% 0.169 285);
+  --color-sky-600: oklch(58.8% 0.158 285);
+  --color-sky-700: oklch(50% 0.134 285);
+  --color-sky-800: oklch(44.3% 0.11 285);
+  --color-sky-900: oklch(39.1% 0.09 285);
+  --color-sky-950: oklch(29.3% 0.066 285);
+}
+
+html[data-theme="forest"] {
+  --color-slate-50: oklch(98.4% 0.003 160);
+  --color-slate-100: oklch(96.8% 0.006 160);
+  --color-slate-200: oklch(92.9% 0.011 160);
+  --color-slate-300: oklch(86.9% 0.019 160);
+  --color-slate-400: oklch(70.4% 0.034 160);
+  --color-slate-500: oklch(55.4% 0.039 160);
+  --color-slate-600: oklch(44.6% 0.037 160);
+  --color-slate-700: oklch(37.2% 0.037 160);
+  --color-slate-800: oklch(27.9% 0.035 160);
+  --color-slate-900: oklch(20.8% 0.036 160);
+  --color-slate-950: oklch(12.9% 0.036 160);
+  --color-sky-50: oklch(97.7% 0.013 158);
+  --color-sky-100: oklch(95.1% 0.026 158);
+  --color-sky-200: oklch(90.1% 0.058 158);
+  --color-sky-300: oklch(82.8% 0.111 158);
+  --color-sky-400: oklch(74.6% 0.16 158);
+  --color-sky-500: oklch(68.5% 0.169 158);
+  --color-sky-600: oklch(58.8% 0.158 158);
+  --color-sky-700: oklch(50% 0.134 158);
+  --color-sky-800: oklch(44.3% 0.11 158);
+  --color-sky-900: oklch(39.1% 0.09 158);
+  --color-sky-950: oklch(29.3% 0.066 158);
+}
+
+html[data-theme="ember"] {
+  --color-slate-50: oklch(98.4% 0.002 55);
+  --color-slate-100: oklch(96.8% 0.006 55);
+  --color-slate-200: oklch(92.9% 0.01 55);
+  --color-slate-300: oklch(86.9% 0.018 55);
+  --color-slate-400: oklch(70.4% 0.032 55);
+  --color-slate-500: oklch(55.4% 0.037 55);
+  --color-slate-600: oklch(44.6% 0.034 55);
+  --color-slate-700: oklch(37.2% 0.035 55);
+  --color-slate-800: oklch(27.9% 0.033 55);
+  --color-slate-900: oklch(20.8% 0.034 55);
+  --color-slate-950: oklch(12.9% 0.034 55);
+  --color-sky-50: oklch(97.7% 0.013 60);
+  --color-sky-100: oklch(95.1% 0.026 60);
+  --color-sky-200: oklch(90.1% 0.058 60);
+  --color-sky-300: oklch(82.8% 0.111 60);
+  --color-sky-400: oklch(74.6% 0.16 60);
+  --color-sky-500: oklch(68.5% 0.169 60);
+  --color-sky-600: oklch(58.8% 0.158 60);
+  --color-sky-700: oklch(50% 0.134 60);
+  --color-sky-800: oklch(44.3% 0.11 60);
+  --color-sky-900: oklch(39.1% 0.09 60);
+  --color-sky-950: oklch(29.3% 0.066 60);
+}
+
+html[data-theme="plum"] {
+  --color-slate-50: oklch(98.4% 0.003 325);
+  --color-slate-100: oklch(96.8% 0.007 325);
+  --color-slate-200: oklch(92.9% 0.013 325);
+  --color-slate-300: oklch(86.9% 0.022 325);
+  --color-slate-400: oklch(70.4% 0.04 325);
+  --color-slate-500: oklch(55.4% 0.046 325);
+  --color-slate-600: oklch(44.6% 0.043 325);
+  --color-slate-700: oklch(37.2% 0.044 325);
+  --color-slate-800: oklch(27.9% 0.041 325);
+  --color-slate-900: oklch(20.8% 0.042 325);
+  --color-slate-950: oklch(12.9% 0.042 325);
+  --color-sky-50: oklch(97.7% 0.013 345);
+  --color-sky-100: oklch(95.1% 0.026 345);
+  --color-sky-200: oklch(90.1% 0.058 345);
+  --color-sky-300: oklch(82.8% 0.111 345);
+  --color-sky-400: oklch(74.6% 0.16 345);
+  --color-sky-500: oklch(68.5% 0.169 345);
+  --color-sky-600: oklch(58.8% 0.158 345);
+  --color-sky-700: oklch(50% 0.134 345);
+  --color-sky-800: oklch(44.3% 0.11 345);
+  --color-sky-900: oklch(39.1% 0.09 345);
+  --color-sky-950: oklch(29.3% 0.066 345);
+}
+
+/* GitHub dark (Primer) palette. */
+html[data-theme="github"] {
+  --color-slate-50: oklch(97.0% 0.010 248); /* #f0f6fc */
+  --color-slate-100: oklch(94.3% 0.011 244); /* #e6edf3 */
+  --color-slate-200: oklch(85.7% 0.014 248); /* #c9d1d9 */
+  --color-slate-300: oklch(78.5% 0.017 251); /* #b1bac4 */
+  --color-slate-400: oklch(66.2% 0.018 251); /* #8b949e */
+  --color-slate-500: oklch(56.3% 0.020 256); /* #6e7681 */
+  --color-slate-600: oklch(42.5% 0.017 255); /* #484f58 */
+  --color-slate-700: oklch(38.4% 0.018 255); /* #3d444d */
+  --color-slate-800: oklch(33.0% 0.015 252); /* #30363d */
+  --color-slate-900: oklch(22.0% 0.016 257); /* #161b22 */
+  --color-slate-950: oklch(17.6% 0.014 258); /* #0d1117 */
+  --color-sky-50: oklch(95.4% 0.028 228); /* #ddf4ff */
+  --color-sky-100: oklch(91.6% 0.045 241); /* #cae8ff */
+  --color-sky-200: oklch(85.6% 0.077 244); /* #a5d6ff */
+  --color-sky-300: oklch(78.6% 0.115 247); /* #79c0ff */
+  --color-sky-400: oklch(71.5% 0.152 253); /* #58a6ff */
+  --color-sky-500: oklch(64.6% 0.188 257); /* #388bfd */
+  --color-sky-600: oklch(56.9% 0.202 260); /* #1f6feb */
+  --color-sky-700: oklch(49.0% 0.186 260); /* #1158c7 */
+  --color-sky-800: oklch(40.5% 0.159 261); /* #0d419d */
+  --color-sky-900: oklch(31.6% 0.115 262); /* #0c2d6b */
+  --color-sky-950: oklch(24.8% 0.094 262); /* #051d4d */
 }
 
 /**
@@ -34,6 +283,31 @@ body {
 .board-scrollbar {
   scrollbar-width: thin;
   scrollbar-color: rgb(100 116 139 / 0.85) transparent;
+  /* Prefer vertical pan over activating dense widget buttons mid-gesture. */
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+
+/**
+ * Compact calendar paint containment — keep day-cell layout/style work local
+ * so a dense 3-week grid + weather icons does less whole-board invalidation
+ * on Pi / wall Chromium.
+ */
+.fb-cal-grid {
+  contain: layout;
+}
+.fb-cal-day {
+  contain: layout style;
+}
+
+/**
+ * Night greyscale: isolate the filtered layer so the CSS filter does not force
+ * the browser to repaint Oneko / nav chrome outside the board surface.
+ */
+.fb-board-night-greyscale {
+  isolation: isolate;
+  filter: grayscale(1);
+  contain: paint;
 }
 
 .board-scrollbar::-webkit-scrollbar {
@@ -60,5 +334,150 @@ body {
 
 .board-scrollbar::-webkit-scrollbar-corner {
   background: transparent;
+}
+
+/**
+ * Oneko board loading cue — soft ring + gentle sprite nod.
+ * Kept separate from OnekoCat's park/idle RAF so wall idle stays cheap.
+ */
+@keyframes fb-oneko-loading-ring {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes fb-oneko-loading-nod {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(1px);
+  }
+}
+
+.fb-oneko-loading-ring {
+  position: relative;
+  border-radius: 9999px;
+}
+
+.fb-oneko-loading-ring::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 1.5px solid rgb(148 163 184 / 0.35);
+  border-top-color: rgb(125 211 252 / 0.85);
+  border-right-color: rgb(125 211 252 / 0.45);
+  pointer-events: none;
+}
+
+.fb-oneko-loading-sprite {
+  position: relative;
+  z-index: 1;
+}
+
+.fb-oneko-loading-sprite--spin {
+  animation: fb-oneko-loading-nod 0.48s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .fb-oneko-loading-ring::before {
+    animation: fb-oneko-loading-ring 1.35s linear infinite;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fb-oneko-loading-ring::before,
+  .fb-oneko-loading-sprite--spin {
+    animation: none;
+  }
+}
+
+/** CatLink waste-bin full: attention beacon until Change bag / Reset clears it. */
+@keyframes catlink-alert-blink {
+  0%,
+  100% {
+    opacity: 1;
+    box-shadow: 0 0 0 0 rgb(239 68 68 / 0.85);
+  }
+  50% {
+    opacity: 0.35;
+    box-shadow: 0 0 0 10px rgb(239 68 68 / 0);
+  }
+}
+
+@keyframes catlink-alert-ring {
+  0%,
+  100% {
+    border-color: rgb(248 113 113 / 0.95);
+    box-shadow: 0 0 0 0 rgb(239 68 68 / 0.45);
+  }
+  50% {
+    border-color: rgb(185 28 28 / 0.7);
+    box-shadow: 0 0 18px 2px rgb(239 68 68 / 0.35);
+  }
+}
+
+/* Slightly slower blinks — continuous shadow/opacity animation is expensive on Pi4 GPUs. */
+.catlink-alert-light {
+  animation: catlink-alert-blink 1.8s ease-in-out infinite;
+}
+
+.catlink-alert-ring {
+  animation: catlink-alert-ring 2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .catlink-alert-light,
+  .catlink-alert-ring {
+    animation: none;
+  }
+}
+
+/**
+ * Shared control chrome — soft square corners (not pills) so CTAs, chips,
+ * and modal actions match across Board + AI.
+ */
+@layer components {
+  .fb-btn {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-md border border-transparent px-3.5 py-2 text-base font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .fb-btn-sm {
+    @apply px-2.5 py-1.5 text-sm;
+  }
+  .fb-btn-lg {
+    @apply px-4 py-2.5 text-base sm:px-5 sm:text-lg;
+  }
+  .fb-btn-xs {
+    @apply px-2.5 py-1 text-xs font-semibold sm:text-sm;
+  }
+  .fb-btn-primary {
+    @apply bg-sky-600 text-white hover:bg-sky-500;
+  }
+  .fb-btn-secondary {
+    @apply border-slate-600 bg-slate-800 text-slate-100 hover:border-slate-500 hover:bg-slate-700;
+  }
+  .fb-btn-ghost {
+    @apply border-transparent bg-transparent p-2 text-slate-400 hover:bg-slate-800 hover:text-white;
+  }
+  .fb-btn-danger {
+    @apply border-rose-800/70 bg-transparent text-rose-200 hover:border-rose-600 hover:bg-rose-950/40;
+  }
+  .fb-btn-accent {
+    @apply bg-white text-slate-900 hover:bg-slate-100;
+  }
+  .fb-btn-success {
+    @apply bg-emerald-600 text-white hover:bg-emerald-500;
+  }
+  .fb-btn-chip {
+    @apply rounded-md border border-slate-600/80 bg-slate-900/80 px-3.5 py-2 text-base leading-snug text-slate-50 hover:border-slate-400 hover:bg-slate-800 disabled:opacity-50;
+  }
+  .fb-btn-icon {
+    @apply inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-slate-600 p-0 text-slate-100 hover:border-slate-400 disabled:opacity-50;
+  }
 }
 

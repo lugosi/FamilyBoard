@@ -47,6 +47,12 @@ the scopes used by this project (`streaming`, `user-read-email`, `user-read-priv
 `user-read-playback-state`, `user-read-currently-playing`, `user-modify-playback-state`).
 If you linked Spotify before these scopes were added, disconnect and link again.
 
+### AI tab and Slack
+
+The **AI** tab is one prompt backed by Gemini function calling (`src/lib/agent.ts`). It can find, add, move, and delete Google Calendar events, manage todos, scan the Gmail drop-box (forwarded mail becomes todos *and* calendar events), and keep a private GitHub-backed family wiki (people, house, school, health, recipes…) that it searches, reads, and updates section by section. The **Wiki** view on the AI tab browses and edits the same pages; see [docs/WIKI.md](docs/WIKI.md). Needs `GEMINI_API_KEY`; calendar and inbox need Link Google.
+
+The same assistant is reachable from Slack (DM the bot or @mention it in a channel). It uses Socket Mode, so nothing needs to be exposed publicly. Set `SLACK_BOT_TOKEN` + `SLACK_APP_TOKEN`; see [docs/SLACK_SETUP.md](docs/SLACK_SETUP.md).
+
 ### TrueNAS port configuration
 
 You can change the app listen port at runtime with `APP_PORT` (default `3000`).
@@ -61,22 +67,17 @@ Public HTTPS for `app.lutin.org` (Nginx Proxy Manager + manual Let’s Encrypt D
 
 ### Internet-facing access gate
 
-If you expose this app to the public internet, enable the built-in unlock gate:
+If you expose this app to the public internet, enable Google Sign-In unlock (allowlisted emails only). There is **no** shared passphrase unlock.
 
-1. Set both env vars:
-   - `BOARD_ACCESS_CODE` (a long random passphrase users type in `/unlock`)
-   - `BOARD_ACCESS_SECRET` (a separate long random secret used for session-cookie signing)
-2. Restart the app.
-3. Unauthenticated requests are redirected to `/unlock`.
-4. API requests return `401` until unlocked.
+- Same `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` as Link Google
+- `BOARD_GOOGLE_ALLOWLIST` (alias `GOOGLE_SIGNIN_ALLOWLIST`) — comma-separated Google emails. **Empty / unset disables Sign-In** and leaves the board unlocked (local/dev). Set real emails in the host env, not in git.
+- Register redirect URI `${PUBLIC_APP_URL}/api/auth/google/signin/callback` on the OAuth Web client
+- Sessions use cookie `fb_user` and `DATA_DIR/google-signin-sessions.json` — they do **not** write household `google-tokens.json`
+- Wall/kiosk: sign in with the shared allowlisted Google account (e.g. `teslaziggy@gmail.com`)
 
-Brute-force protection is built in (`/api/unlock` rate-limits repeated failed attempts per client IP).
+When the allowlist is set, unauthenticated pages go to `/unlock` (or `/familyboard` for `/`); APIs return `401`. Proxy accepts a valid `fb_user` only. **Settings → Sign out** (`POST /api/auth/signout`) clears this device’s Sign-In cookie (and any leftover legacy `fb_gate`) and returns to `/unlock` without unlinking household Google.
 
-Generate strong values, for example:
-
-```bash
-openssl rand -base64 32
-```
+Slack stays fully enabled; Web Push is not part of this unlock path. Unset any old `BOARD_ACCESS_CODE` / `BOARD_ACCESS_SECRET` on the host — they are ignored.
 
 ## Publish with GitHub (recommended for TrueNAS)
 

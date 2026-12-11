@@ -1,11 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 
 /**
  * Classic Neko-style cat that follows the pointer (same spirit as Windows 3.x / X11 xneko).
  * Sprite + behavior adapted from oneko.js (MIT): https://github.com/adryd325/oneko.js
  * Asset: /public/oneko.gif
+ *
+ * Wall / Pi note: RAF only runs while the cat is moving or animating. Fully idle /
+ * sleeping parks the frame loop until pointer motion. Wander is disabled until a
+ * real pointer move this session, so a kiosk board never walks the sprite forever.
  */
 
 const SPRITE = 32;
@@ -13,6 +17,8 @@ const NEKO_SPEED = 10;
 /** No pointer movement for this long → treat as "not using mouse" for wander. */
 const POINTER_QUIET_MS = 5_000;
 const WANDER_INTERVAL_MS = 30_000;
+/** While sleeping/idle with nothing to animate, wake the loop this often. */
+const IDLE_PARK_MS = 1_000;
 
 const spriteSets = {
   idle: [[-3, -3]],
@@ -97,23 +103,47 @@ function setSprite(
   el.style.backgroundPosition = `${sprite[0] * SPRITE}px ${sprite[1] * SPRITE}px`;
 }
 
+const DESKTOP_MOTION_QUERY =
+  "(prefers-reduced-motion: reduce), (max-width: 767px), (pointer: coarse)";
+
+function subscribeDesktopMotion(onChange: () => void) {
+  const mq = window.matchMedia(DESKTOP_MOTION_QUERY);
+  mq.addEventListener("change", onChange);
+  return () => mq.removeEventListener("change", onChange);
+}
+
+function subscribeDocumentVisible(onChange: () => void) {
+  document.addEventListener("visibilitychange", onChange);
+  return () => document.removeEventListener("visibilitychange", onChange);
+}
+
 export function OnekoCat({ enabled }: { enabled: boolean }) {
   const elRef = useRef<HTMLDivElement>(null);
   const rafRef = useRef<number>(0);
-  const [allowMotion] = useState(() => {
-    if (typeof window === "undefined") return false;
-    return !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  });
+  const parkTimerRef = useRef<number>(0);
+  // false during SSR, reduced-motion, or touch/mobile screens so server and client markup match.
+  const allowMotion = useSyncExternalStore(
+    subscribeDesktopMotion,
+    () => !window.matchMedia(DESKTOP_MOTION_QUERY).matches,
+    () => false,
+  );
+  const documentVisible = useSyncExternalStore(
+    subscribeDocumentVisible,
+    () => document.visibilityState === "visible",
+    () => true,
+  );
 
   useEffect(() => {
-    if (!enabled || !allowMotion) return;
+    if (!enabled || !allowMotion || !documentVisible) return;
 
     const node = elRef.current;
     if (!node) return;
     const nekoEl: HTMLDivElement = node;
 
-    let nekoPosX = 32;
-    let nekoPosY = 32;
+    // Stay below the Board|AI tab strip so the sprite never covers chrome.
+    const topMargin = 56;
+    let nekoPosX = 48;
+    let nekoPosY = topMargin + 24;
     let mousePosX = 0;
     let mousePosY = 0;
     let frameCount = 0;
@@ -122,18 +152,54 @@ export function OnekoCat({ enabled }: { enabled: boolean }) {
     let idleAnimationFrame = 0;
     let lastFrameTimestamp: number | undefined;
     let lastPointerMs = Date.now();
+    /** Wall kiosks never get a pointer — do not wander forever every 30s. */
+    let sawPointer = false;
+    let running = false;
+
+    function clearPark() {
+      if (parkTimerRef.current) {
+        window.clearTimeout(parkTimerRef.current);
+        parkTimerRef.current = 0;
+      }
+    }
+
+    function stopLoop() {
+      running = false;
+      if (rafRef.current) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = 0;
+      }
+      clearPark();
+    }
+
+    function startLoop() {
+      if (running) return;
+      running = true;
+      clearPark();
+      lastFrameTimestamp = undefined;
+      rafRef.current = window.requestAnimationFrame(onAnimationFrame);
+    }
+
+    function parkUntilWake(ms: number) {
+      stopLoop();
+      parkTimerRef.current = window.setTimeout(() => {
+        parkTimerRef.current = 0;
+        startLoop();
+      }, ms);
+    }
 
     function randomWanderTarget() {
       const m = 48;
       const iw = window.innerWidth;
       const ih = window.innerHeight;
-      if (iw <= 2 * m || ih <= 2 * m) {
+      const minY = topMargin + m;
+      if (iw <= 2 * m || ih <= minY + m) {
         mousePosX = iw / 2;
-        mousePosY = ih / 2;
+        mousePosY = Math.max(minY, ih / 2);
         return;
       }
       mousePosX = m + Math.random() * (iw - 2 * m);
-      mousePosY = m + Math.random() * (ih - 2 * m);
+      mousePosY = minY + Math.random() * (ih - minY - m);
     }
 
     function resetIdleAnimation() {
@@ -141,7 +207,8 @@ export function OnekoCat({ enabled }: { enabled: boolean }) {
       idleAnimationFrame = 0;
     }
 
-    function idle() {
+    /** @returns true when the cat can park the RAF loop until the next wake. */
+    function idle(): boolean {
       idleTime += 1;
 
       if (
@@ -177,9 +244,14 @@ export function OnekoCat({ enabled }: { enabled: boolean }) {
           break;
         default:
           setSprite(nekoEl, "idle", 0);
-          return;
+          return true;
       }
       idleAnimationFrame += 1;
+      // Sleeping sprite only flips every few ticks — park between flips.
+      if (idleAnimation === "sleeping" && idleAnimationFrame % 4 !== 0) {
+        return true;
+      }
+      return false;
     }
 
     function tick() {
@@ -189,7 +261,9 @@ export function OnekoCat({ enabled }: { enabled: boolean }) {
       const distance = Math.sqrt(diffX ** 2 + diffY ** 2);
 
       if (distance < NEKO_SPEED || distance < 48) {
-        idle();
+        if (idle()) {
+          parkUntilWake(IDLE_PARK_MS);
+        }
         return;
       }
 
@@ -215,26 +289,30 @@ export function OnekoCat({ enabled }: { enabled: boolean }) {
       nekoPosY -= (diffY / distance) * NEKO_SPEED;
 
       nekoPosX = Math.min(Math.max(16, nekoPosX), window.innerWidth - 16);
-      nekoPosY = Math.min(Math.max(16, nekoPosY), window.innerHeight - 16);
+      nekoPosY = Math.min(Math.max(topMargin + 16, nekoPosY), window.innerHeight - 16);
 
       nekoEl.style.left = `${nekoPosX - 16}px`;
       nekoEl.style.top = `${nekoPosY - 16}px`;
     }
 
     function onAnimationFrame(timestamp: number) {
-      if (!nekoEl.isConnected) return;
+      if (!nekoEl.isConnected || !running) return;
       if (lastFrameTimestamp === undefined) lastFrameTimestamp = timestamp;
       if (timestamp - lastFrameTimestamp > 100) {
         lastFrameTimestamp = timestamp;
         tick();
       }
-      rafRef.current = window.requestAnimationFrame(onAnimationFrame);
+      if (running) {
+        rafRef.current = window.requestAnimationFrame(onAnimationFrame);
+      }
     }
 
     function onPointerMove(e: PointerEvent) {
+      sawPointer = true;
       lastPointerMs = Date.now();
       mousePosX = e.clientX;
       mousePosY = e.clientY;
+      startLoop();
     }
 
     nekoEl.style.left = `${nekoPosX - 16}px`;
@@ -242,19 +320,26 @@ export function OnekoCat({ enabled }: { enabled: boolean }) {
     setSprite(nekoEl, "idle", 0);
 
     const wanderTimer = window.setInterval(() => {
+      // No wander until someone actually moved a pointer this session (skip
+      // wall / Pi kiosk displays that would otherwise walk forever).
+      if (!sawPointer) return;
       if (Date.now() - lastPointerMs < POINTER_QUIET_MS) return;
       randomWanderTarget();
+      idleTime = 0;
+      resetIdleAnimation();
+      startLoop();
     }, WANDER_INTERVAL_MS);
 
     document.addEventListener("pointermove", onPointerMove);
-    rafRef.current = window.requestAnimationFrame(onAnimationFrame);
+    // Start parked; first wander or pointer wakes the loop.
+    parkUntilWake(IDLE_PARK_MS);
 
     return () => {
       window.clearInterval(wanderTimer);
       document.removeEventListener("pointermove", onPointerMove);
-      window.cancelAnimationFrame(rafRef.current);
+      stopLoop();
     };
-  }, [enabled, allowMotion]);
+  }, [enabled, allowMotion, documentVisible]);
 
   if (!enabled || !allowMotion) return null;
 
@@ -269,6 +354,8 @@ export function OnekoCat({ enabled }: { enabled: boolean }) {
         imageRendering: "pixelated",
         backgroundImage: "url(/oneko.gif)",
         backgroundRepeat: "no-repeat",
+        // Avoid painting when the tab is hidden (effect also tears down).
+        visibility: documentVisible ? "visible" : "hidden",
       }}
       aria-hidden
     />

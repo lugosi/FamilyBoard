@@ -1,4 +1,10 @@
 import type { calendar_v3 } from "googleapis";
+import {
+  dateKeyInTimeZone,
+  formatTimeInZone,
+  zonedDateTime,
+  zonedMidnight,
+} from "./display-timezone";
 
 export type GEvent = calendar_v3.Schema$Event;
 
@@ -72,11 +78,40 @@ export function enumerateWeekStarts(rangeFrom: Date, rangeTo: Date): Date[] {
 
 export type CalendarRangeKeys = { fromKey: string; toInclusiveKey: string };
 
+/** True when `dateKey` (YYYY-MM-DD) falls inside the inclusive range keys. */
+export function rangeCoversDateKey(
+  keys: CalendarRangeKeys,
+  dateKey: string,
+): boolean {
+  return dateKey >= keys.fromKey && dateKey <= keys.toInclusiveKey;
+}
+
+/**
+ * Events that overlap a local calendar day (display timezone when given).
+ * Used to derive the Today strip from the already-fetched range without a
+ * second Google Calendar round-trip.
+ */
+export function eventsOverlappingLocalDay<T extends GEvent>(
+  events: T[],
+  day: Date,
+  timeZone?: string,
+): T[] {
+  return events.filter(
+    (ev) =>
+      ev.status !== "cancelled" && eventOverlapsLocalDay(ev, day, timeZone),
+  );
+}
+
 /** Default span for “this week” home view: N full weeks starting Monday of the current week. */
 export const DEFAULT_HOME_CALENDAR_WEEKS = 3;
 
-export function defaultCalendarRangeKeys(weeksAhead = 4): CalendarRangeKeys {
-  const ws = startOfWeekMonday(new Date());
+export function defaultCalendarRangeKeys(
+  weeksAhead = 4,
+  timeZone?: string,
+): CalendarRangeKeys {
+  const now = new Date();
+  const todayKey = timeZone ? dateKeyInTimeZone(now, timeZone) : dateKeyLocal(now);
+  const ws = startOfWeekMonday(parseLocalDateKey(todayKey));
   ws.setHours(0, 0, 0, 0);
   return {
     fromKey: dateKeyLocal(ws),
@@ -139,25 +174,102 @@ export function rangeFromPicker(fromYmd: string, toYmd: string): { from: string;
   return { from: a.toISOString(), to: addDays(b, 1).toISOString() };
 }
 
-export function eventOverlapsLocalDay(ev: GEvent, day: Date): boolean {
+export function eventOverlapsLocalDay(
+  ev: GEvent,
+  day: Date,
+  timeZone?: string,
+): boolean {
   const b = getEventBounds(ev);
   if (!b) return false;
-  const day0 = startOfDay(day);
-  const day1 = addDays(day0, 1);
+  const key = timeZone ? dateKeyInTimeZone(day, timeZone) : dateKeyLocal(day);
   if (b.kind === "allday") {
-    const key = dateKeyLocal(day0);
     return b.startKey <= key && key < b.endExclusiveKey;
   }
+  if (timeZone) {
+    const day0 = zonedMidnight(key, timeZone);
+    const nextKey = dateKeyLocal(addDays(parseLocalDateKey(key), 1));
+    const day1 = zonedMidnight(nextKey, timeZone);
+    return b.start < day1 && b.end > day0;
+  }
+  const day0 = startOfDay(day);
+  const day1 = addDays(day0, 1);
   return b.start < day1 && b.end > day0;
 }
 
+/** Inclusive local YYYY-MM-DD keys the event occupies (for per-day weather). */
+export function eventInclusiveDateKeys(ev: GEvent): string[] {
+  const b = getEventBounds(ev);
+  if (!b) return [];
+  if (b.kind === "allday") {
+    const out: string[] = [];
+    let d = startOfDay(parseLocalDateKey(b.startKey));
+    const end = startOfDay(parseLocalDateKey(b.endExclusiveKey));
+    while (d.getTime() < end.getTime()) {
+      out.push(dateKeyLocal(d));
+      d = addDays(d, 1);
+      if (out.length > 62) break;
+    }
+    return out;
+  }
+  const out: string[] = [];
+  let d = startOfDay(b.start);
+  const endProbe = addDays(startOfDay(b.end), 1);
+  while (d.getTime() < endProbe.getTime()) {
+    if (eventOverlapsLocalDay(ev, d)) out.push(dateKeyLocal(d));
+    d = addDays(d, 1);
+    if (out.length > 62) break;
+  }
+  return out;
+}
+
+/**
+ * Local window for the Today strip on the calendar.
+ * Starts at 8:00am. Runs through the 8pm hour (anything that starts before 9:00pm),
+ * so an 8:00pm or 8:15pm class is kept. A 9:00pm event is not.
+ */
+export const TODAY_SNAPSHOT_START_HOUR = 8;
+export const TODAY_SNAPSHOT_END_HOUR = 21;
+
+/**
+ * Timed event for the Today strip, or null when it misses the window.
+ * Returned instants are the event's real start and end (not clipped to 8:00pm),
+ * so an 8:00–9:00pm class keeps both times.
+ */
+export function todaySnapshotTimedBounds(
+  ev: GEvent,
+  day: Date,
+  timeZone?: string,
+): { start: Date; end: Date } | null {
+  const b = getEventBounds(ev);
+  if (!b || b.kind !== "timed") return null;
+  let windowStart: Date;
+  let windowEnd: Date;
+  if (timeZone) {
+    const key = dateKeyInTimeZone(day, timeZone);
+    windowStart = zonedDateTime(key, timeZone, TODAY_SNAPSHOT_START_HOUR, 0, 0);
+    windowEnd = zonedDateTime(key, timeZone, TODAY_SNAPSHOT_END_HOUR, 0, 0);
+  } else {
+    windowStart = startOfDay(day);
+    windowStart.setHours(TODAY_SNAPSHOT_START_HOUR, 0, 0, 0);
+    windowEnd = startOfDay(day);
+    windowEnd.setHours(TODAY_SNAPSHOT_END_HOUR, 0, 0, 0);
+  }
+  if (b.end <= windowStart || b.start >= windowEnd) return null;
+  return { start: b.start, end: b.end };
+}
+
 /** Timed events on this calendar day, sorted by start time. */
-export function timedEventsForCompactDay(events: GEvent[], day: Date): GEvent[] {
+export function timedEventsForCompactDay(
+  events: GEvent[],
+  day: Date,
+  timeZone?: string,
+): GEvent[] {
   const out: GEvent[] = [];
   for (const ev of events) {
+    if (ev.status === "cancelled") continue;
     const b = getEventBounds(ev);
     if (!b || b.kind !== "timed") continue;
-    if (eventOverlapsLocalDay(ev, day)) out.push(ev);
+    if (eventOverlapsLocalDay(ev, day, timeZone)) out.push(ev);
   }
   out.sort(
     (a, b) =>
@@ -168,12 +280,17 @@ export function timedEventsForCompactDay(events: GEvent[], day: Date): GEvent[] 
 }
 
 /** All-day events on this calendar day, sorted by start date then title. */
-export function allDayEventsForCompactDay(events: GEvent[], day: Date): GEvent[] {
+export function allDayEventsForCompactDay(
+  events: GEvent[],
+  day: Date,
+  timeZone?: string,
+): GEvent[] {
   const out: Array<{ ev: GEvent; startKey: string; summary: string }> = [];
   for (const ev of events) {
+    if (ev.status === "cancelled") continue;
     const b = getEventBounds(ev);
     if (!b || b.kind !== "allday") continue;
-    if (!eventOverlapsLocalDay(ev, day)) continue;
+    if (!eventOverlapsLocalDay(ev, day, timeZone)) continue;
     out.push({
       ev,
       startKey: b.startKey,
@@ -185,6 +302,96 @@ export function allDayEventsForCompactDay(events: GEvent[], day: Date): GEvent[]
     return a.summary.localeCompare(b.summary);
   });
   return out.map((x) => x.ev);
+}
+
+export type CompactDayBucket = {
+  allDay: GEvent[];
+  timed: GEvent[];
+};
+
+/**
+ * Bucket events into local day keys for a compact multi-week grid.
+ * Single pass over events (plus short multi-day spans) instead of
+ * filtering the full list once per day cell (O(days × N)).
+ */
+export function bucketCompactEventsByDayKeys(
+  events: GEvent[],
+  dayKeys: string[],
+  timeZone?: string,
+): Map<string, CompactDayBucket> {
+  const daySet = new Set(dayKeys);
+  const map = new Map<string, CompactDayBucket>();
+  for (const key of dayKeys) {
+    map.set(key, { allDay: [], timed: [] });
+  }
+  if (!dayKeys.length || !events.length) return map;
+
+  const firstKey = dayKeys[0]!;
+  const lastKey = dayKeys[dayKeys.length - 1]!;
+
+  for (const ev of events) {
+    if (ev.status === "cancelled") continue;
+    const b = getEventBounds(ev);
+    if (!b) continue;
+
+    if (b.kind === "allday") {
+      if (b.endExclusiveKey <= firstKey || b.startKey > lastKey) continue;
+      let cur = startOfDay(parseLocalDateKey(b.startKey));
+      const end = startOfDay(parseLocalDateKey(b.endExclusiveKey));
+      let guard = 0;
+      while (cur.getTime() < end.getTime() && guard++ < 62) {
+        const key = dateKeyLocal(cur);
+        if (daySet.has(key)) {
+          map.get(key)!.allDay.push(ev);
+        }
+        cur = addDays(cur, 1);
+      }
+      continue;
+    }
+
+    // Timed: walk local days the event overlaps within the visible range.
+    const startKey = timeZone
+      ? dateKeyInTimeZone(b.start, timeZone)
+      : dateKeyLocal(b.start);
+    const endProbe = new Date(b.end.getTime() - 1);
+    const endKey = timeZone
+      ? dateKeyInTimeZone(endProbe, timeZone)
+      : dateKeyLocal(endProbe);
+    if (endKey < firstKey || startKey > lastKey) continue;
+
+    let cur = startOfDay(parseLocalDateKey(startKey));
+    const last = startOfDay(parseLocalDateKey(endKey));
+    let guard = 0;
+    while (cur.getTime() <= last.getTime() && guard++ < 62) {
+      const key = dateKeyLocal(cur);
+      if (daySet.has(key) && eventOverlapsLocalDay(ev, cur, timeZone)) {
+        map.get(key)!.timed.push(ev);
+      }
+      cur = addDays(cur, 1);
+    }
+  }
+
+  for (const bucket of map.values()) {
+    if (bucket.allDay.length > 1) {
+      bucket.allDay.sort((a, c) => {
+        const ak = a.start?.date ?? "";
+        const ck = c.start?.date ?? "";
+        if (ak !== ck) return ak.localeCompare(ck);
+        return (a.summary ?? "")
+          .toLowerCase()
+          .localeCompare((c.summary ?? "").toLowerCase());
+      });
+    }
+    if (bucket.timed.length > 1) {
+      bucket.timed.sort(
+        (a, c) =>
+          new Date(a.start?.dateTime ?? 0).getTime() -
+          new Date(c.start?.dateTime ?? 0).getTime(),
+      );
+    }
+  }
+
+  return map;
 }
 
 export type AllDayBarInWeek = {
@@ -268,14 +475,51 @@ export function layoutAllDayBarsForWeek(
   return assignBarLanes(raw);
 }
 
-export function displayInstantForTimedOnDay(ev: GEvent, day: Date): Date {
+export function displayInstantForTimedOnDay(
+  ev: GEvent,
+  day: Date,
+  timeZone?: string,
+): Date {
   const b = getEventBounds(ev);
   if (!b || b.kind !== "timed") return startOfDay(day);
+  if (timeZone) {
+    const key = dateKeyInTimeZone(day, timeZone);
+    const day0 = zonedMidnight(key, timeZone);
+    return new Date(Math.max(b.start.getTime(), day0.getTime()));
+  }
   const day0 = startOfDay(day);
   return new Date(Math.max(b.start.getTime(), day0.getTime()));
 }
 
-export function formatCompactTime(d: Date): string {
+/** Reuse Intl formatters — constructing one per timed chip on a dense grid is costly. */
+const compactTimeFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function compactTimeFormatter(timeZone: string): Intl.DateTimeFormat {
+  let fmt = compactTimeFormatters.get(timeZone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+    });
+    compactTimeFormatters.set(timeZone, fmt);
+  }
+  return fmt;
+}
+
+export function formatCompactTime(d: Date, timeZone?: string): string {
+  if (timeZone) {
+    const parts = compactTimeFormatter(timeZone).formatToParts(d);
+    const hour = parts.find((p) => p.type === "hour")?.value ?? "";
+    const minute = parts.find((p) => p.type === "minute")?.value ?? "00";
+    const dayPeriod = (
+      parts.find((p) => p.type === "dayPeriod")?.value ?? ""
+    ).toLowerCase();
+    if (!hour) return formatTimeInZone(d, timeZone);
+    if (minute === "00") return `${hour}${dayPeriod}`;
+    return `${hour}:${minute}${dayPeriod}`;
+  }
   const mins = d.getHours() * 60 + d.getMinutes();
   const h24 = Math.floor(mins / 60);
   const m = mins % 60;

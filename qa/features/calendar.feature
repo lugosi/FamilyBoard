@@ -19,3 +19,11 @@ Feature: Calendar column
   Scenario: Unlinked Google shows setup
     Given auth status has googleLinked false
     Then I see setup or "Link Google" copy
+
+  Scenario: Event detail can clip into chat
+    Given auth status has googleLinked true
+    And the calendar shows at least one event
+    When I open that event's detail
+    Then I see an "Add to chat" action
+    And choosing it attaches an Event chip in the AI composer (desktop Ask overlay or phone AI tab)
+    And the clip includes title, when, calendar, and eventId/calendarId for edit/reschedule/cancel

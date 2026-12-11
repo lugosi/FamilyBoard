@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>FamilyBoard Privacy Policy</title>
+  <meta name="description" content="Privacy policy for FamilyBoard at app.lutin.org: what data we collect (Google Calendar, Nest, Gmail, local DATA_DIR, Slack, Gemini), how we use it, and how to delete it." />
+  <link rel="stylesheet" href="/familyboard/styles.css" />
+  <link rel="icon" href="/familyboard/logo-128.png" type="image/png" />
+</head>
+<body>
+  <main>
+    <nav>
+      <a href="/familyboard">FamilyBoard</a>
+      <span class="sep">·</span>
+      <a href="https://www.lutin.org/">lutin.org</a>
+      <span class="sep">·</span>
+      <a href="/familyboard/terms">Terms</a>
+    </nav>
+
+    <header class="brand brand-compact">
+      <img
+        class="brand-logo brand-logo-sm"
+        src="/familyboard/logo.png"
+        width="64"
+        height="64"
+        alt="FamilyBoard logo — white cat with climbing and water-polo gear"
+      />
+    </header>
+
+    <h1>FamilyBoard Privacy Policy</h1>
+    <p class="lede">
+      Plain-language description of how our family’s home dashboard collects, stores, and uses data.
+      FamilyBoard is a private household project on hardware we control. We do not sell data, show ads,
+      or offer public accounts.
+    </p>
+    <p class="meta">Last updated: December 4, 2026 · Applies to <a href="https://app.lutin.org/">https://app.lutin.org</a> and public pages under <a href="/familyboard">/familyboard</a></p>
+
+    <h2>1. What FamilyBoard is</h2>
+    <p>
+      FamilyBoard is a private web app we run on our own home server for <strong>one household</strong>.
+      It shows a shared calendar, weather, home devices (lights, thermostat, pets, music),
+      a family wiki, and an optional AI assistant (on the board and optionally in Slack).
+      Access is limited to people we invite (family Google accounts on an allowlist, a shared wall/kiosk
+      account, and optionally a household unlock code). It is not open to the public and is not a
+      multi-tenant cloud product.
+    </p>
+
+    <h2>2. Who this covers</h2>
+    <p>
+      Only household members we invite. If you reached this page from Google’s OAuth consent screen,
+      that screen is for connecting Google accounts <em>we already use</em> (calendar, Nest, Gmail
+      drop-box, or board sign-in) to our own board — not for signing up strangers.
+    </p>
+
+    <h2>3. What we collect and where it lives</h2>
+
+    <h3>3.1 On our home server (<code>DATA_DIR</code>)</h3>
+    <p>
+      Almost all FamilyBoard state stays on disk we control on the host (the
+      <code>DATA_DIR</code> directory — for example Docker <code>/data</code> or a local
+      <code>./data</code> folder). Typical files include:
+    </p>
+    <ul>
+      <li>OAuth tokens for linked services (Google, Spotify, Strava, Nest Device Access, and similar)</li>
+      <li>Board unlock / Google Sign-In session records (hashed cookies; rotating secrets invalidates them)</li>
+      <li>Board settings, widget layout, and night-mode preferences</li>
+      <li>Web AI chat session transcripts (not stored in the wiki)</li>
+      <li>Scheduled checks / morning-brief configuration and run state</li>
+      <li>Device credentials we configure (for example Hue bridge, CatLink, Petlibro)</li>
+      <li>Short-lived text “readings” of photos sent to the assistant (image bytes are not kept)</li>
+      <li>Optional local to-do fallback if the wiki is not configured</li>
+    </ul>
+    <p>
+      We do not run FamilyBoard as a shared SaaS that stores many customers’ data in one cloud account.
+      Operators of a self-hosted copy control their own <code>DATA_DIR</code>.
+    </p>
+
+    <h3>3.2 Google data (household “Link Google”)</h3>
+    <p>
+      When a household admin links Google for calendar / Nest / Gmail / Sheets, FamilyBoard requests
+      these OAuth scopes and uses the data only to run the board for this household:
+    </p>
+    <ul>
+      <li><strong>Calendar</strong> (<code>calendar.events</code>, <code>calendar.calendarlist.readonly</code>) — list calendars; show events on the board; create / update / delete events when a person asks (assistant writes are staged for Approve).</li>
+      <li><strong>Nest / Smart Device Management</strong> (<code>sdm.service</code>) — read thermostat temperature and humidity; change setpoints from the board when configured.</li>
+      <li><strong>Gmail drop-box</strong> (<code>gmail.readonly</code>, <code>gmail.modify</code>) — read messages forwarded to a linked inbox to extract calendar events and suggested tasks; apply a “Processed” label. We do not use Gmail as a general-purpose email client or for advertising.</li>
+      <li><strong>Sheets</strong> (<code>spreadsheets.readonly</code>) — read spreadsheets a person opens or asks the assistant to read (for example shared schedules).</li>
+    </ul>
+    <p>
+      Refresh and access tokens are stored under <code>DATA_DIR</code> on the home server so the board
+      can keep working without re-consent every hour. Tokens are not published to the wiki.
+    </p>
+
+    <h3>3.3 Google Sign-In (board unlock)</h3>
+    <p>
+      When Sign-In unlock is enabled, FamilyBoard uses a <em>separate</em> OAuth path with only
+      <code>openid</code>, <code>email</code>, and <code>profile</code>. We read the account email
+      (and basic profile) to check a household allowlist, then set a session cookie. This path does
+      <strong>not</strong> grant Calendar, Gmail, or Nest access and does not write household Google tokens.
+    </p>
+
+    <h3>3.4 Family wiki (GitHub)</h3>
+    <p>
+      Notes, skills, people pages, and (when configured) to-dos live in a <strong>private</strong>
+      GitHub repository we own, accessed with a server-side token. The AI assistant may search, read,
+      or propose edits when someone asks. Wiki content is shared among household members who can
+      open the wiki — treat it as a family shared drive, not a personal vault.
+      Optional Slack “personal context” folders under <code>.context/</code> are still in that same
+      private repo (visible to anyone with wiki access).
+    </p>
+
+    <h3>3.5 Slack (optional)</h3>
+    <p>
+      If Slack is configured, the same assistant answers DMs and @mentions in our family workspace.
+      Slack receives bot messages we send; Slack’s own policies apply to message storage on Slack’s side.
+      The board may store Slack user ids for morning-brief recipients and short chat memory on the server.
+      Durable personal notes from Slack may be written under that person’s <code>.context/</code> wiki folder.
+    </p>
+
+    <h3>3.6 AI assistant (Gemini)</h3>
+    <p>
+      When someone uses chat (board or Slack), prompts, tool results, and attached file text may be
+      sent to Google’s Gemini API so the model can answer. Treat that like any cloud LLM: do not put
+      passwords, payment card numbers, or secrets you cannot rotate into chat. Photo uploads are
+      vision-read once; image bytes are dropped afterward and only a short text reading is cached temporarily.
+    </p>
+
+    <h3>3.7 Weather and other integrations</h3>
+    <ul>
+      <li><strong>Weather</strong> — approximate home coordinates (<code>WEATHER_LAT</code> / <code>WEATHER_LON</code>) go to Open-Meteo (no weather API key / no account).</li>
+      <li><strong>Spotify, Hue, CatLink, Petlibro, Strava, Nest, GitHub</strong> — used only when we configure them; tokens/credentials stay in <code>DATA_DIR</code> or the device itself (Hue on the LAN).</li>
+    </ul>
+
+    <h2>4. How we use data</h2>
+    <ul>
+      <li>Operate the household dashboard and assistant for invited family members.</li>
+      <li>Authenticate unlock sessions and keep linked APIs working (token refresh).</li>
+      <li>Show calendar, climate, pets, music, and presence on the wall display and phones.</li>
+      <li>Extract events/tasks from the Gmail drop-box when someone scans inbox.</li>
+      <li>Answer questions and run tools the family asks for (with Approve for calendar/wiki writes).</li>
+    </ul>
+    <p>
+      We do <strong>not</strong> use Google user data for advertising, credit scoring, or selling data.
+      We do not transfer Google user data to unrelated third parties for their own purposes.
+    </p>
+
+    <h2>5. Google API Services User Data Policy (Limited Use)</h2>
+    <p>
+      FamilyBoard’s use of information received from Google APIs adheres to the
+      <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>,
+      including the Limited Use requirements. In particular:
+    </p>
+    <ul>
+      <li>Google user data is used only to provide and improve user-facing features of this household board (calendar, Nest, Gmail drop-box, Sheets read, and Sign-In allowlist).</li>
+      <li>We do not use that data for serving advertisements.</li>
+      <li>We do not allow humans to read Google user data except (a) with the household’s permission / for security investigation, (b) when aggregated/anonymized and not reconstructible, or (c) as required for legal compliance — and in normal operation only the family’s own operators administer the server.</li>
+      <li>We do not transfer Google user data to others except as needed to run the features above (for example sending a calendar summary the user requested into our family Slack), for security/legal reasons, or in a merger/sale of the project that continues to honor these restrictions (this is a private family app; we are not selling a SaaS).</li>
+    </ul>
+
+    <h2>6. What we do not do</h2>
+    <ul>
+      <li>We do not sell personal data.</li>
+      <li>We do not serve ads.</li>
+      <li>We do not use FamilyBoard as a public social product or marketplace.</li>
+      <li>We do not intentionally share household data with third parties beyond the services we connect (Google, Spotify, Hue, Nest/Device Access, GitHub for the wiki, Gemini, Slack, CatLink, Petlibro, Strava, and similar integrations we configure).</li>
+    </ul>
+
+    <h2>7. Cookies and sessions</h2>
+    <p>
+      The board may set a session cookie so a phone, tablet, or wall display stays unlocked after
+      Google Sign-In (allowlisted emails only). Session records live under
+      <code>DATA_DIR</code> on our server and expire; clearing session files or signing out
+      invalidates them. Public policy pages under <code>/familyboard</code> do not require those cookies.
+    </p>
+
+    <h2>8. Kids</h2>
+    <p>
+      FamilyBoard is a household tool that may show a family calendar and notes that include
+      children’s school and activity information. It is not directed at children as a public app,
+      and we do not create public profiles for kids.
+    </p>
+
+    <h2>9. Retention and deletion</h2>
+    <ul>
+      <li><strong>While we run the board</strong> — data stays on our server and in linked services as needed for features.</li>
+      <li><strong>Unlink Google</strong> — remove or rotate token files under <code>DATA_DIR</code> (and revoke access in the Google Account security page) to stop new Google API access.</li>
+      <li><strong>Sign-In sessions</strong> — use Settings → Sign out on a device, or clear session files / rotate secrets on the server.</li>
+      <li><strong>Wiki</strong> — history follows GitHub; delete or edit pages there (or revoke the GitHub token).</li>
+      <li><strong>Chat</strong> — web transcripts can be deleted from server session storage; Slack history follows Slack retention.</li>
+      <li><strong>Photos</strong> — image bytes are not retained after the reading step; cached text readings expire (about 24 hours) or can be cleared on the server.</li>
+    </ul>
+    <p>
+      Household members who want something removed should ask the person who administers the home server
+      (see Contact). There is no public self-serve account deletion flow because there are no public accounts.
+    </p>
+
+    <h2>10. Security</h2>
+    <p>
+      The live board is HTTPS at <a href="https://app.lutin.org/">app.lutin.org</a>.
+      Access is gated (Google allowlist and/or household unlock). Tokens and device passwords
+      are stored on the home server, not in the public website. No system is perfect; this is a
+      family project, not a bank.
+    </p>
+
+    <h2>11. Changes</h2>
+    <p>
+      If how we handle data changes in a meaningful way, we will update this page and the date above.
+    </p>
+
+    <h2>12. Contact</h2>
+    <p>
+      Questions about this policy: the household that runs FamilyBoard at
+      <a href="https://app.lutin.org/">app.lutin.org</a>
+      (domain <a href="https://www.lutin.org/">lutin.org</a>).
+    </p>
+
+    <hr />
+    <footer>
+      Related: <a href="/familyboard/terms">Terms of Service</a> ·
+      <a href="/familyboard">About FamilyBoard</a>
+    </footer>
+  </main>
+</body>
+</html>

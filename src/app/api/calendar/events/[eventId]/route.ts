@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getGoogleRedirectUri } from "@/lib/app-url";
+import { invalidateCalendarEventsCache } from "@/lib/calendar-events-cache";
 import {
   getCalendarClient,
   getDefaultCalendarId,
@@ -73,6 +74,7 @@ export async function PATCH(
       eventId,
       requestBody: patch,
     });
+    invalidateCalendarEventsCache();
     return NextResponse.json({ event: updated.data });
   } catch (e) {
     const message = e instanceof Error ? e.message : "calendar_error";
@@ -93,6 +95,7 @@ export async function DELETE(
     const auth = await getOAuth2WithRefresh(getGoogleRedirectUri(request));
     const calendar = getCalendarClient(auth);
     await calendar.events.delete({ calendarId, eventId });
+    invalidateCalendarEventsCache();
     return NextResponse.json({ ok: true });
   } catch (e) {
     const message = e instanceof Error ? e.message : "calendar_error";
