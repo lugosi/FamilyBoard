@@ -8,6 +8,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentProps,
   type ReactNode,
   type Ref,
@@ -218,6 +219,59 @@ function shouldApplySpotifyPlayback(
   const prevMs = Number(prev?.progress_ms ?? 0);
   const nextMs = Number(next?.progress_ms ?? 0);
   return Math.abs(nextMs - prevMs) >= 15_000;
+}
+
+const AUTH_STATUS_CACHE_KEY = "familyboard_auth_status_v1";
+const authStatusCacheListeners = new Set<() => void>();
+
+function isAuthStatusShape(value: unknown): value is Status {
+  if (!value || typeof value !== "object") return false;
+  const s = value as Record<string, unknown>;
+  // Core flags that drive setup KEY copy — optional fields may be absent on older caches.
+  return (
+    typeof s.googleLinked === "boolean" &&
+    typeof s.googleConfigured === "boolean" &&
+    typeof s.spotifyLinked === "boolean" &&
+    typeof s.spotifyConfigured === "boolean" &&
+    typeof s.hueReady === "boolean" &&
+    typeof s.huePaired === "boolean" &&
+    typeof s.weatherConfigured === "boolean"
+  );
+}
+
+/** Soft-cache last auth/config status so remounts skip the XXXX_KEY flash. */
+function readCachedAuthStatus(): Status | null {
+  try {
+    if (typeof window === "undefined") return null;
+    const raw = sessionStorage.getItem(AUTH_STATUS_CACHE_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    return isAuthStatusShape(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedAuthStatus(s: Status) {
+  try {
+    if (typeof window === "undefined") return;
+    if (statusBoardKey(readCachedAuthStatus()) === statusBoardKey(s)) return;
+    sessionStorage.setItem(AUTH_STATUS_CACHE_KEY, JSON.stringify(s));
+    authStatusCacheListeners.forEach((listener) => listener());
+  } catch {
+    /* private mode / quota — ignore */
+  }
+}
+
+function subscribeAuthStatusCache(onStoreChange: () => void) {
+  authStatusCacheListeners.add(onStoreChange);
+  return () => {
+    authStatusCacheListeners.delete(onStoreChange);
+  };
+}
+
+function getAuthStatusCacheServerSnapshot(): Status | null {
+  return null;
 }
 
 /** Stable key for Status — poll JSON always allocates a new object. */
@@ -697,6 +751,7 @@ function WeatherWidget({
   collapsed,
   onToggleCollapse,
   onRefresh,
+  statusReady,
   configured,
   current,
   todayForecast,
@@ -706,6 +761,8 @@ function WeatherWidget({
   collapsed: boolean;
   onToggleCollapse: () => void;
   onRefresh: () => void;
+  /** False while /api/auth/status has not resolved (and no session cache). */
+  statusReady: boolean;
   configured: boolean;
   current:
     | {
@@ -816,7 +873,7 @@ function WeatherWidget({
           </button>
         </div>
       </div>
-      {collapsed ? null : !configured ? (
+      {collapsed || !statusReady ? null : !configured ? (
         <p className="mt-3 text-base text-slate-400 sm:text-lg">
           Set{" "}
           <code className="rounded bg-slate-800 px-1 py-0.5 text-slate-200">
@@ -1312,9 +1369,17 @@ export const Board = memo(function Board({
   const [mobileCalendarView, setMobileCalendarView] = useState<"agenda" | "grid">(
     "agenda",
   );
-  const [status, setStatus] = useState<Status | null>(null);
+  // Live poll status; sessionStorage soft-cache fills the gap on remount
+  // (useSyncExternalStore is SSR-safe — server snapshot stays null).
+  const [liveStatus, setLiveStatus] = useState<Status | null>(null);
+  const cachedStatus = useSyncExternalStore(
+    subscribeAuthStatusCache,
+    readCachedAuthStatus,
+    getAuthStatusCacheServerSnapshot,
+  );
+  const status = liveStatus ?? cachedStatus;
   /** True while a Board poll is in flight (drives Oneko loading cue). */
-  const [boardPollBusy, setBoardPollBusy] = useState(false);
+  const [boardPollBusy, setBoardPollBusy] = useState(true);
   const boardPollGenRef = useRef(0);
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [todayEvents, setTodayEvents] = useState<CalendarEvent[]>([]);
@@ -1715,15 +1780,17 @@ export const Board = memo(function Board({
   }, [alertText, dismissedAlertSignature]);
 
   const markSpotifyUnlinked = useCallback((notice?: string) => {
-    setStatus((prev) =>
-      prev
-        ? {
-            ...prev,
-            spotifyLinked: false,
-            spotifyHasStreamingScope: null,
-          }
-        : prev,
-    );
+    setLiveStatus((prev) => {
+      const base = prev ?? readCachedAuthStatus();
+      if (!base) return prev;
+      const next = {
+        ...base,
+        spotifyLinked: false,
+        spotifyHasStreamingScope: null,
+      };
+      writeCachedAuthStatus(next);
+      return next;
+    });
     setSpotifyPlayback(null);
     setSpotifyDevices([]);
     setSpotifySdkReady(false);
@@ -1795,7 +1862,8 @@ export const Board = memo(function Board({
       if (!sRes.ok) return;
       const s = (await sRes.json()) as Status;
       if (signal?.aborted) return;
-      setStatus((prev) =>
+      writeCachedAuthStatus(s);
+      setLiveStatus((prev) =>
         statusBoardKey(prev) === statusBoardKey(s) ? prev : s,
       );
       setUxActor({
@@ -3898,7 +3966,7 @@ export const Board = memo(function Board({
                 )}
               </div>
             </div>
-            {!status?.googleConfigured ? (
+            {status === null ? null : !status.googleConfigured ? (
               <p className="mt-4 text-base text-slate-400 sm:text-lg">
                 Set{" "}
                 <code className="rounded bg-slate-800 px-1 py-0.5 text-slate-200">
@@ -3911,7 +3979,7 @@ export const Board = memo(function Board({
                 on the server, then restart the app.
               </p>
             ) : null}
-            {status?.googleConfigured && !status.googleLinked ? (
+            {status !== null && status.googleConfigured && !status.googleLinked ? (
               <div className="mt-3">
                 <a
                   className="inline-flex rounded-md bg-white px-5 py-2.5 text-base font-medium text-slate-900 hover:bg-slate-100 sm:text-lg"
@@ -4191,6 +4259,7 @@ export const Board = memo(function Board({
                   collapsed={collapsedWidgets.weather}
                   onToggleCollapse={() => toggleWidgetCollapse("weather")}
                   onRefresh={() => void fetchBoard()}
+                  statusReady={status !== null}
                   configured={Boolean(status?.weatherConfigured)}
                   current={current}
                   todayForecast={todayForecast}
@@ -4314,7 +4383,7 @@ export const Board = memo(function Board({
                       </button>
                     </div>
                   </div>
-                  {collapsedWidgets.catlink ? null : !status?.catlinkConfigured ? (
+                  {collapsedWidgets.catlink || status === null ? null : !status.catlinkConfigured ? (
                     <div className="mt-3 space-y-3">
                       <p className="text-base text-slate-300 sm:text-lg">
                         FamilyBoard uses CatLink&apos;s password API (same as Home Assistant). SMS
@@ -4550,7 +4619,7 @@ export const Board = memo(function Board({
                       </button>
                     </div>
                   </div>
-                  {collapsedWidgets.petlibro ? null : !status?.petlibroConfigured ? (
+                  {collapsedWidgets.petlibro || status === null ? null : !status.petlibroConfigured ? (
                     <div className="mt-3 space-y-3">
                       <p className="text-base text-slate-300 sm:text-lg">
                         Link Petlibro to show today&apos;s food and water for cat diet advice.
@@ -4767,7 +4836,7 @@ export const Board = memo(function Board({
                       </button>
                     </div>
                   </div>
-                  {collapsedWidgets.spotify ? null : !status?.spotifyConfigured ? (
+                  {collapsedWidgets.spotify || status === null ? null : !status.spotifyConfigured ? (
                     <p className="mt-3 text-base text-slate-400 sm:text-lg">
                       Set{" "}
                       <code className="rounded bg-slate-800 px-1 py-0.5 text-slate-200">
@@ -5080,10 +5149,10 @@ export const Board = memo(function Board({
                       </button>
                     </div>
                   </div>
-                  {collapsedWidgets.hue ? null : !status?.huePaired ? (
+                  {collapsedWidgets.hue || status === null ? null : !status.huePaired ? (
                     <div className="mt-3 space-y-3 text-base text-slate-300 sm:text-lg">
                       <p>
-                        {status?.hueBridgeIp
+                        {status.hueBridgeIp
                           ? `Bridge address on file: ${status.hueBridgeIp}. `
                           : "No bridge address yet — Find bridge looks it up on the LAN (or set HUE_BRIDGE_IP). "}
                         Press the{" "}
@@ -5352,7 +5421,7 @@ export const Board = memo(function Board({
                       </button>
                     </div>
                   </div>
-                  {collapsedWidgets.nest ? null : !status?.googleConfigured ? (
+                  {collapsedWidgets.nest || status === null ? null : !status.googleConfigured ? (
                     <p className="mt-3 text-base text-slate-400 sm:text-lg">
                       Set{" "}
                       <code className="rounded bg-slate-800 px-1 py-0.5 text-slate-200">
