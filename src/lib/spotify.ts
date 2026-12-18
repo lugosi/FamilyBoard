@@ -2,6 +2,10 @@ import fs from "fs/promises";
 import path from "path";
 import { getDataDir } from "./data-dir";
 import { isPermanentSpotifyRefreshFailure } from "./spotify-auth-format";
+import {
+  isSpotifyNetworkFailure,
+  SPOTIFY_UNREACHABLE_NOTICE,
+} from "./spotify-error-format";
 
 const TOKEN_FILE = "spotify-tokens.json";
 const SPOTIFY_API_BASE = "https://api.spotify.com/v1";
@@ -14,6 +18,19 @@ export {
   spotifyHttpStatusForError,
   spotifyTokenHasScope,
 } from "./spotify-auth-format";
+export {
+  isSpotifyNetworkFailure,
+  SPOTIFY_NOW_PLAYING_FRESH_MS,
+  SPOTIFY_UNREACHABLE_NOTICE,
+  spotifyUserFacingError,
+} from "./spotify-error-format";
+
+function throwIfSpotifyNetworkFailure(err: unknown): never {
+  if (isSpotifyNetworkFailure(err)) {
+    throw new Error(SPOTIFY_UNREACHABLE_NOTICE);
+  }
+  throw err;
+}
 
 export const SPOTIFY_SCOPES = [
   "user-read-playback-state",
@@ -97,16 +114,21 @@ export async function refreshSpotifyAccessToken(): Promise<StoredSpotifyTokens> 
       refresh_token: refreshToken,
     });
 
-    const res = await fetch(`${SPOTIFY_ACCOUNTS_BASE}/api/token`, {
-      method: "POST",
-      headers: {
-        Authorization: `Basic ${basic}`,
-        "Content-Type": "application/x-www-form-urlencoded",
-      },
-      body,
-      cache: "no-store",
-      signal: AbortSignal.timeout(SPOTIFY_REQUEST_MS),
-    });
+    let res: Response;
+    try {
+      res = await fetch(`${SPOTIFY_ACCOUNTS_BASE}/api/token`, {
+        method: "POST",
+        headers: {
+          Authorization: `Basic ${basic}`,
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        body,
+        cache: "no-store",
+        signal: AbortSignal.timeout(SPOTIFY_REQUEST_MS),
+      });
+    } catch (e) {
+      throwIfSpotifyNetworkFailure(e);
+    }
 
     if (!res.ok) {
       const text = await res.text().catch(() => "");
@@ -161,16 +183,21 @@ export async function spotifyApiFetch<T = unknown>(
   init?: RequestInit,
 ): Promise<{ status: number; data: T | null }> {
   const exec = async (token: string) => {
-    const res = await fetch(`${SPOTIFY_API_BASE}${endpoint}`, {
-      ...init,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-        ...(init?.headers ?? {}),
-      },
-      cache: "no-store",
-      signal: init?.signal ?? AbortSignal.timeout(SPOTIFY_REQUEST_MS),
-    });
+    let res: Response;
+    try {
+      res = await fetch(`${SPOTIFY_API_BASE}${endpoint}`, {
+        ...init,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          ...(init?.headers ?? {}),
+        },
+        cache: "no-store",
+        signal: init?.signal ?? AbortSignal.timeout(SPOTIFY_REQUEST_MS),
+      });
+    } catch (e) {
+      throwIfSpotifyNetworkFailure(e);
+    }
 
     if (res.status === 204) return { status: 204, data: null as T | null };
     const text = await res.text().catch(() => "");
