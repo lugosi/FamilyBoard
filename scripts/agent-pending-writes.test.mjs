@@ -101,6 +101,58 @@ test("wiki section labels are human add/update copy, not Replace jargon", () => 
   assert.doesNotMatch(longReplace, /Replace|Append to/);
 });
 
+test("wiki section removal labels as a removal, not an add of leftover placeholder", () => {
+  const placeholderReplace = previewWriteLabel(
+    "edit_wiki_section",
+    {
+      path: "people/hugo.md",
+      section: "Hugo's Wishlist",
+      mode: "replace",
+      text: "(No items currently)",
+    },
+    "America/Los_Angeles",
+  );
+  assert.equal(placeholderReplace, "Remove item from “Hugo's Wishlist”");
+  assert.doesNotMatch(placeholderReplace, /Add |No items currently/i);
+
+  const emptyReplace = previewWriteLabel(
+    "edit_wiki_section",
+    {
+      path: "people/hugo.md",
+      section: "Hugo's Wishlist",
+      mode: "replace",
+      text: "",
+    },
+    "America/Los_Angeles",
+  );
+  assert.equal(emptyReplace, "Remove item from “Hugo's Wishlist”");
+  assert.doesNotMatch(emptyReplace, /^Add |^Update /);
+
+  const bulletPlaceholder = previewWriteLabel(
+    "edit_wiki_section",
+    {
+      path: "people/hugo.md",
+      section: "Hugo's Wishlist",
+      mode: "append",
+      text: "- (No items currently)",
+    },
+    "America/Los_Angeles",
+  );
+  assert.equal(bulletPlaceholder, "Remove item from “Hugo's Wishlist”");
+
+  const stillAdd = previewWriteLabel(
+    "edit_wiki_section",
+    {
+      path: "people/rose.md",
+      section: "Rose's Wishlist",
+      mode: "append",
+      text: "- vinyl turntable",
+    },
+    "America/Los_Angeles",
+  );
+  assert.match(stillAdd, /Add .*vinyl turntable.*Rose's Wishlist/);
+});
+
 test("formatPendingSummary can compact long bullet lists for Slack", () => {
   const items = Array.from({ length: 40 }, (_, i) => ({
     tool: "create_event",

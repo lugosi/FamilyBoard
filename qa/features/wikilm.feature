@@ -86,6 +86,11 @@ Feature: WikiLLM AI tab
     Then the Review before writing card lists a human label like Add “vinyl turntable” to “Rose's Wishlist” (not Replace-section jargon)
     And Approve / Deny are only on that in-chat card (no sticky bottom approval banner)
 
+  Scenario: Wiki section removal approval is labeled as a removal
+    Given auth status has wikilmGithubConfigured true and geminiConfigured true
+    When I send "Remove the last item from Hugo's wishlist"
+    Then the Review before writing card lists a human label like Remove item from “Hugo's Wishlist” (not Add “(No items currently)”)
+
   Scenario: Inbox drop-box and scan
     Given auth status has gmailReady true
     And auth status has geminiConfigured true

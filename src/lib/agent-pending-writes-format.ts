@@ -170,6 +170,11 @@ function previewEditWikiSectionLabel(args: Record<string, unknown>): string {
   const snippet = previewWikiTextSnippet(args.text);
   const mode = s(args.mode) === "replace" ? "replace" : "append";
 
+  // Empty leftovers like "(No items currently)" are removals, not adds of that line.
+  if (looksLikeWikiSectionRemoval(args.text)) {
+    return `Remove item from ${quoteIfNeeded(destination)}`;
+  }
+
   if (mode === "append" || looksLikeAdditiveWikiEdit(args.text)) {
     if (snippet) return `Add “${snippet}” to ${quoteIfNeeded(destination)}`;
     return `Add to ${quoteIfNeeded(destination)}`;
@@ -214,6 +219,40 @@ export function previewWikiTextSnippet(text: unknown, maxLen = 56): string {
     return `${line.slice(0, Math.max(1, maxLen - 1)).trimEnd()}…`;
   }
   return "";
+}
+
+/**
+ * Empty section text, or a leftover empty-list line such as "(No items currently)",
+ * means the staged write is clearing items rather than adding one.
+ */
+function looksLikeWikiSectionRemoval(text: unknown): boolean {
+  if (typeof text !== "string" || !text.trim()) return true;
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (!lines.length) return true;
+  return lines.every((line) => isEmptyWikiPlaceholderLine(line));
+}
+
+function isEmptyWikiPlaceholderLine(line: string): boolean {
+  const stripped = line
+    .replace(/^#{1,6}\s+/, "")
+    .replace(/^>\s+/, "")
+    .replace(/^[-*+]\s+(\[[ xX]\]\s+)?/, "")
+    .replace(/^\d+[.)]\s+/, "")
+    .replace(/[*_`]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!stripped) return true;
+  const inner = stripped
+    .replace(/^[([{“"']+/, "")
+    .replace(/[)\]}”"']+$/, "")
+    .trim()
+    .toLowerCase();
+  return /^(no items?( currently)?|nothing( currently)?|none( currently)?|empty|n\/a)$/.test(
+    inner,
+  );
 }
 
 /**
