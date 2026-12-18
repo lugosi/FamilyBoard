@@ -31,6 +31,8 @@ type Props = {
   timeZone?: string;
   /** Local YYYY-MM-DD for "today" in the display zone. */
   todayKey?: string;
+  /** When set, select this day (e.g. after tapping grid overflow). */
+  focusDayKey?: string | null;
   /** Optional scroll container ref (Board resets scroll on range change). */
   scrollRef?: RefObject<HTMLDivElement | null>;
   onSelectEvent: (ev: GEvent) => void;
@@ -55,6 +57,7 @@ export function CompactCalendarAgenda({
   comfortable = false,
   timeZone,
   todayKey: todayKeyProp,
+  focusDayKey,
   scrollRef,
   onSelectEvent,
   onDoubleClickDay,
@@ -92,21 +95,40 @@ export function CompactCalendarAgenda({
   }, [days, todayKey]);
 
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const focusedKey =
+    focusDayKey && days.some((d) => d.key === focusDayKey) ? focusDayKey : null;
   const activeKey =
     selectedKey && days.some((d) => d.key === selectedKey)
       ? selectedKey
-      : defaultSelectedKey;
+      : (focusedKey ?? defaultSelectedKey);
 
   const stripItemRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
-  const agendaSectionRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const stripScrollKey = focusedKey ?? defaultSelectedKey;
 
-  // Scroll today (or initial selected day) into view in the horizontal strip once range changes.
+  function scrollAgendaSection(key: string, behavior: ScrollBehavior) {
+    const section = agendaScrollRef.current?.querySelector(
+      `[data-agenda-day="${key}"]`,
+    );
+    section?.scrollIntoView({ behavior, block: "start" });
+  }
+
+  // Scroll today (or overflow-focused day) into view in the horizontal strip once range changes.
   useEffect(() => {
-    const btn = stripItemRefs.current.get(defaultSelectedKey);
+    const btn = stripItemRefs.current.get(stripScrollKey);
     if (btn) {
       btn.scrollIntoView({ inline: "center", block: "nearest", behavior: "auto" });
     }
-  }, [defaultSelectedKey]);
+  }, [stripScrollKey]);
+
+  useEffect(() => {
+    if (!focusedKey) return;
+    window.requestAnimationFrame(() => {
+      const section = agendaScrollRef.current?.querySelector(
+        `[data-agenda-day="${focusedKey}"]`,
+      );
+      section?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }, [focusedKey, agendaScrollRef]);
 
   // Match mobile: from the selected day onward, keep today + days with events.
   const visibleDays = useMemo(() => {
@@ -122,10 +144,7 @@ export function CompactCalendarAgenda({
   function handleSelectDay(key: string) {
     setSelectedKey(key);
     window.requestAnimationFrame(() => {
-      const section = agendaSectionRefs.current.get(key);
-      if (section) {
-        section.scrollIntoView({ behavior: "smooth", block: "start" });
-      }
+      scrollAgendaSection(key, "smooth");
     });
   }
 
@@ -216,10 +235,7 @@ export function CompactCalendarAgenda({
             return (
               <div
                 key={key}
-                ref={(el) => {
-                  if (el) agendaSectionRefs.current.set(key, el);
-                  else agendaSectionRefs.current.delete(key);
-                }}
+                data-agenda-day={key}
                 className={`flex min-w-0 gap-4 border-b border-slate-800 px-3 py-2.5 last:border-b-0 ${
                   today ? "bg-slate-900/50" : weekend ? "bg-slate-900/25" : ""
                 } ${onDoubleClickDay ? "cursor-cell" : ""}`}
