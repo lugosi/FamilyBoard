@@ -86,7 +86,8 @@ export type BoardSettings = {
   nightEndTime: string;
   /**
    * Personal (or wall defaults): when Who’s home reports nobody present, cover
-   * the board with a multi-cat screensaver. Type 0000 to unlock if detection is wrong.
+   * the desktop / wall board with a multi-cat screensaver. Phone viewports
+   * never show it. Type 0000 to unlock if detection is wrong.
    */
   privacyAwayScreensaver: boolean;
   /** Personal (or wall defaults): colour theme. */

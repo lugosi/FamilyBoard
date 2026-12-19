@@ -31,14 +31,24 @@ Feature: Right-column widgets
     And Gemini model and Who's-home IP maps stay household-shared
     And turning Night mode off removes the greyscale filter at night
 
-  Scenario: Privacy away screensaver when nobody is home
-    Given Privacy is enabled in Settings (privacyAwayScreensaver true)
+  Scenario: Privacy away screensaver when nobody is home (desktop)
+    Given the viewport is desktop width (min-width 768px)
+    And Privacy is enabled in Settings (privacyAwayScreensaver true)
     And Who's home is configured with mapped phones
     And GET "/api/presence" returns homeCount 0
     Then a full-screen multi-cat screensaver covers the board
     And typing "0000" unlocks until someone is home again
     When homeCount becomes greater than 0
     Then the screensaver dismisses (and a prior manual unlock clears)
+
+  Scenario: Privacy away screensaver stays off on a phone viewport
+    Given Privacy is enabled in Settings (privacyAwayScreensaver true)
+    And Who's home is configured with mapped phones
+    And GET "/api/presence" returns homeCount 0
+    And the viewport is phone width (max-width 767px), including a desktop window narrowed to phone width or an installed phone PWA
+    Then the multi-cat privacy screensaver does not cover the board
+    When the viewport is widened or rotated back to desktop width while still away
+    Then the screensaver may cover the board again
 
   Scenario: Settings Sign out clears unlock session
     Given Google Sign-In unlock is configured

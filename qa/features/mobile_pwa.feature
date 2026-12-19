@@ -27,6 +27,7 @@ Feature: Mobile web experience and installable PWA
     And the bottom nav sits flush to the screen bottom (shell uses fixed inset-0; bar background extends into the iOS home-indicator safe-area — no empty strip under the tabs)
     And the Assistant / AI tab is the default on first visit
     And there is no horizontal page overflow
+    And the Privacy away screensaver does not cover the board even if Privacy is on and Who's home reports nobody present
     When I tap "Home" in the mobile navigation bar
     Then I see the home widgets without scrolling past the calendar
     And the address bar reflects ?tab=board&mobile=home via history.pushState

@@ -1,14 +1,20 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useBoardSettings } from "@/components/useBoardSettings";
 import { useDocumentVisible } from "@/components/useDocumentVisible";
 
 /**
  * When privacyAwayScreensaver is on and Who’s home reports nobody present,
- * cover the board with a swarm of wandering Oneko cats. Type 0000 to unlock
- * manually if presence detection is wrong (clears once someone is home again).
+ * cover the desktop / wall board with a swarm of wandering Oneko cats. Type
+ * 0000 to unlock manually if presence detection is wrong (clears once someone
+ * is home again). Phone viewports (same max-width 767px split as AppShell)
+ * never show the cover, including a desktop window narrowed to phone width
+ * and an installed phone PWA.
  */
+
+/** Phone vs desktop split used by AppShell, Board, and the PWA splash. */
+const PHONE_VIEWPORT_MQ = "(max-width: 767px)";
 
 const SPRITE = 32;
 const CAT_COUNT = 12;
@@ -96,10 +102,30 @@ function randomHeading(): { vx: number; vy: number } {
   return { vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed };
 }
 
+function subscribePhoneViewport(onChange: () => void) {
+  const mq = window.matchMedia(PHONE_VIEWPORT_MQ);
+  mq.addEventListener("change", onChange);
+  return () => mq.removeEventListener("change", onChange);
+}
+
+function getPhoneViewport() {
+  return window.matchMedia(PHONE_VIEWPORT_MQ).matches;
+}
+
+/** True on the board’s phone layout. SSR assumes phone so the cover cannot flash. */
+function usePhoneViewport(): boolean {
+  return useSyncExternalStore(
+    subscribePhoneViewport,
+    getPhoneViewport,
+    () => true,
+  );
+}
+
 export function PrivacyAwayScreensaver() {
   const { snapshot } = useBoardSettings();
   const enabled = Boolean(snapshot?.settings.privacyAwayScreensaver);
   const documentVisible = useDocumentVisible();
+  const phoneViewport = usePhoneViewport();
   const [presence, setPresence] = useState<PresenceLite | null>(null);
   const [manualUnlock, setManualUnlock] = useState(false);
   const layerRef = useRef<HTMLDivElement>(null);
@@ -131,6 +157,7 @@ export function PrivacyAwayScreensaver() {
 
   const away =
     enabled &&
+    !phoneViewport &&
     Boolean(presence?.configured) &&
     (presence?.homeCount ?? 1) === 0 &&
     !manualUnlock;

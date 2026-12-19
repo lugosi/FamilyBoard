@@ -395,7 +395,8 @@ export function SettingsPane({ onClose }: { onClose: () => void }) {
                       </h3>
                       <p className="mt-0.5 text-xs text-slate-400 sm:text-sm">
                         When Who&apos;s home says nobody is present, cover the
-                        board with a cat screensaver. Type{" "}
+                        desktop and wall board with a cat screensaver. Phones
+                        stay uncovered. Type{" "}
                         <span className="font-mono text-slate-300">0000</span> to
                         unlock if detection is wrong. Needs phone maps under
                         Household → Who&apos;s home.
