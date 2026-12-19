@@ -468,6 +468,74 @@ async function parseJsonSafe<T>(res: Response): Promise<T> {
   );
 }
 
+function parseJsonText<T>(status: number, contentType: string, text: string): T {
+  if (contentType.toLowerCase().includes("application/json")) {
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      throw new Error(
+        `Non-JSON response (${status}). ${text.slice(0, 180).replace(/\s+/g, " ")}`,
+      );
+    }
+  }
+  throw new Error(
+    `Non-JSON response (${status}). ${text.slice(0, 180).replace(/\s+/g, " ")}`,
+  );
+}
+
+type AttachUploadProgress = {
+  names: string[];
+  loaded: number;
+  total: number | null;
+  phase: "uploading" | "reading";
+};
+
+function attachProgressPercent(progress: AttachUploadProgress): number | null {
+  if (progress.phase === "reading") return 100;
+  if (!progress.total || progress.total <= 0) return null;
+  return Math.min(100, Math.round((progress.loaded / progress.total) * 100));
+}
+
+function attachProgressLabel(progress: AttachUploadProgress): string {
+  const count = progress.names.length;
+  const subject = count === 1 ? progress.names[0] || "file" : `${count} files`;
+  return progress.phase === "reading" ? `Reading ${subject}…` : `Uploading ${subject}…`;
+}
+
+/** POST multipart files and report upload bytes; fetch() cannot observe upload progress. */
+function postAttachmentsWithProgress(
+  form: FormData,
+  onProgress: (loaded: number, total: number | null, phase: AttachUploadProgress["phase"]) => void,
+): Promise<{ ok: boolean; status: number; json: { attachments?: ChatAttachment[]; errors?: string[]; error?: string } }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/agent/attachments");
+    xhr.withCredentials = true;
+    xhr.upload.onprogress = (ev) => {
+      onProgress(ev.loaded, ev.lengthComputable ? ev.total : null, "uploading");
+    };
+    xhr.upload.onload = () => {
+      onProgress(1, 1, "reading");
+    };
+    xhr.onload = () => {
+      const ct = xhr.getResponseHeader("content-type") ?? "";
+      try {
+        const json = parseJsonText<{
+          attachments?: ChatAttachment[];
+          errors?: string[];
+          error?: string;
+        }>(xhr.status, ct, xhr.responseText);
+        resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, json });
+      } catch (e) {
+        reject(e);
+      }
+    };
+    xhr.onerror = () => reject(new Error("Couldn't upload the file. Try again."));
+    xhr.onabort = () => reject(new Error("Upload cancelled."));
+    xhr.send(form);
+  });
+}
+
 /** Safari/WebKit often surfaces fetch failures as the opaque "Load failed". */
 function friendlyChatError(e: unknown): string {
   if (!(e instanceof Error)) return "Something went wrong. Try again.";
@@ -532,6 +600,7 @@ export const WikiLlm = memo(function WikiLlm({
   const draftRef = useRef("");
   const approvalCardRef = useRef<HTMLDivElement | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [attachProgress, setAttachProgress] = useState<AttachUploadProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [chatStatus, setChatStatus] = useState<string | null>(null);
@@ -953,12 +1022,23 @@ export const WikiLlm = memo(function WikiLlm({
     }
     setBusy("attach");
     setError(null);
+    setAttachProgress({
+      names: list.map((f) => f.name),
+      loaded: 0,
+      total: null,
+      phase: "uploading",
+    });
     try {
       const form = new FormData();
       for (const f of list) form.append("file", f);
-      const res = await fetch("/api/agent/attachments", { method: "POST", body: form });
-      const json = await parseJsonSafe<{ attachments?: ChatAttachment[]; errors?: string[]; error?: string }>(res);
-      if (!res.ok) throw new Error(json.error || `Upload failed (${res.status})`);
+      const { ok, status, json } = await postAttachmentsWithProgress(form, (loaded, total, phase) => {
+        setAttachProgress((prev) =>
+          prev
+            ? { ...prev, loaded, total: total ?? prev.total, phase }
+            : { names: list.map((f) => f.name), loaded, total, phase },
+        );
+      });
+      if (!ok) throw new Error(json.error || `Upload failed (${status})`);
       setPending((prev) => [...prev, ...(json.attachments ?? [])]);
       if (json.errors?.length) setError(json.errors.join(" "));
       composerRef.current?.focus({ force: true });
@@ -966,6 +1046,7 @@ export const WikiLlm = memo(function WikiLlm({
       setError(e instanceof Error ? e.message : "upload_error");
     } finally {
       setBusy(null);
+      setAttachProgress(null);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
   }
@@ -2357,6 +2438,42 @@ export const WikiLlm = memo(function WikiLlm({
                     Cancel
                   </button>
                 </form>
+              ) : null}
+
+              {attachProgress ? (
+                <div
+                  className="shrink-0 border-t border-slate-800/80 bg-slate-950/80 px-4 py-2 sm:px-6"
+                  role="status"
+                  aria-live="polite"
+                >
+                  <div className="flex items-center justify-between gap-3 text-sm text-slate-200">
+                    <span className="min-w-0 truncate">{attachProgressLabel(attachProgress)}</span>
+                    {attachProgressPercent(attachProgress) != null ? (
+                      <span className="shrink-0 tabular-nums text-slate-400">
+                        {attachProgressPercent(attachProgress)}%
+                      </span>
+                    ) : null}
+                  </div>
+                  <div
+                    className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-800"
+                    role="progressbar"
+                    aria-label="File upload progress"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={attachProgressPercent(attachProgress) ?? undefined}
+                  >
+                    <div
+                      className={`h-full rounded-full bg-sky-400 transition-[width] duration-150 ${
+                        attachProgressPercent(attachProgress) == null ? "w-1/3 animate-pulse" : ""
+                      }`}
+                      style={
+                        attachProgressPercent(attachProgress) != null
+                          ? { width: `${attachProgressPercent(attachProgress)}%` }
+                          : undefined
+                      }
+                    />
+                  </div>
+                </div>
               ) : null}
 
               {pending.length ? (

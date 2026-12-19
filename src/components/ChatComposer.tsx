@@ -118,7 +118,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(
           disabled={Boolean(busy) || pendingCount >= 3}
           onClick={onAttachClick}
           aria-label="Attach a file"
-          title="Attach"
+          title={busy === "attach" ? "Uploading…" : "Attach"}
         >
           <svg
             aria-hidden
