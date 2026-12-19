@@ -1631,6 +1631,10 @@ export const Board = memo(function Board({
       return "grid";
     }
   });
+  /** Day to select in Agenda after tapping grid / Today overflow. */
+  const [agendaFocusDayKey, setAgendaFocusDayKey] = useState<string | null>(
+    null,
+  );
   function chooseCalendarView(v: "grid" | "agenda") {
     setCalendarView(v);
     try {
@@ -1641,6 +1645,24 @@ export const Board = memo(function Board({
     calendarScrollRef.current?.scrollTo({ top: 0 });
     calendarAgendaScrollRef.current?.scrollTo({ top: 0 });
   }
+  const openAgendaForDay = useCallback((dayKey: string) => {
+    setAgendaFocusDayKey(dayKey);
+    const phone =
+      typeof window !== "undefined" &&
+      window.matchMedia("(max-width: 767px)").matches;
+    if (phone) {
+      setMobileCalendarView("agenda");
+      return;
+    }
+    setCalendarView("agenda");
+    try {
+      localStorage.setItem(CALENDAR_VIEW_KEY, "agenda");
+    } catch {
+      /* ignore */
+    }
+    calendarScrollRef.current?.scrollTo({ top: 0 });
+    calendarAgendaScrollRef.current?.scrollTo({ top: 0 });
+  }, []);
 
   const [calendars, setCalendars] = useState<CalendarOption[]>([]);
   const [selectedCalendarId, setSelectedCalendarId] = useState("primary");
@@ -3983,7 +4005,10 @@ export const Board = memo(function Board({
                         type="button"
                         role="tab"
                         aria-selected={active}
-                        onClick={() => setMobileCalendarView(id)}
+                        onClick={() => {
+                          setAgendaFocusDayKey(null);
+                          setMobileCalendarView(id);
+                        }}
                         className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors ${
                           active
                             ? "bg-slate-800 text-white"
@@ -4084,9 +4109,14 @@ export const Board = memo(function Board({
                       );
                     })}
                     {todayHiddenCount > 0 ? (
-                      <span className="inline-flex items-center rounded-lg border border-slate-500 bg-slate-800 px-3 py-2 text-base font-medium text-slate-200 sm:text-lg">
+                      <button
+                        type="button"
+                        onClick={() => openAgendaForDay(todayDateKey)}
+                        className="inline-flex items-center rounded-lg border border-slate-500 bg-slate-800 px-3 py-2 text-base font-medium text-slate-200 hover:bg-slate-700 sm:text-lg"
+                        aria-label={`Show ${todayHiddenCount} more all-day events`}
+                      >
                         +{todayHiddenCount} more
-                      </span>
+                      </button>
                     ) : null}
                   </div>
                 )}
@@ -4141,6 +4171,7 @@ export const Board = memo(function Board({
                             timeZone={displayTz.displayTimeZone}
                             onSelectEvent={openEventDetail}
                             onCreateOnDay={openNewEventModal}
+                            focusDayKey={agendaFocusDayKey}
                           />
                         </div>
                       ) : null}
@@ -4171,6 +4202,7 @@ export const Board = memo(function Board({
                           todayKey={todayDateKey}
                           onSelectEvent={openEventDetail}
                           onDoubleClickDay={openNewEventModal}
+                          onOpenDayOverflow={openAgendaForDay}
                         />
                       </div>
                       {calendarView === "agenda" ? (
@@ -4190,6 +4222,7 @@ export const Board = memo(function Board({
                             scrollRef={calendarAgendaScrollRef}
                             onSelectEvent={openEventDetail}
                             onDoubleClickDay={openNewEventModal}
+                            focusDayKey={agendaFocusDayKey}
                           />
                         </div>
                       ) : null}
@@ -4242,7 +4275,10 @@ export const Board = memo(function Board({
                             ? "bg-slate-800 font-medium text-white"
                             : "text-slate-400 hover:bg-slate-800/80 hover:text-slate-100"
                         }`}
-                        onClick={() => chooseCalendarView(v)}
+                        onClick={() => {
+                          setAgendaFocusDayKey(null);
+                          chooseCalendarView(v);
+                        }}
                       >
                         {v}
                       </button>

@@ -27,3 +27,20 @@ Feature: Calendar column
     Then I see an "Add to chat" action
     And choosing it attaches an Event chip in the AI composer (desktop Ask overlay or phone AI tab)
     And the clip includes title, when, calendar, and eventId/calendarId for edit/reschedule/cancel
+
+  Scenario: Desktop grid overflow opens Agenda for that day
+    Given auth status has googleLinked true
+    And the viewport is desktop width
+    And the calendar Grid shows a day with more timed events than fit, or extra all-day events
+    When I tap that day's "N more" or "N more all-day" overflow label
+    Then the calendar switches to Agenda
+    And Agenda selects that day and lists its events
+    And the phone Agenda default (day strip + dense list) is unchanged
+
+  Scenario: Today strip overflow opens today's Agenda
+    Given auth status has googleLinked true
+    And the viewport is desktop width
+    And the Today strip shows "+N more" for extra all-day events
+    When I tap "+N more"
+    Then the calendar switches to Agenda for today
+    And today's events, including the hidden all-day items, are listed

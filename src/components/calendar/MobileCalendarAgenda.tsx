@@ -32,6 +32,8 @@ type Props = {
   canCreateEvent?: boolean;
   /** IANA zone for today + timed labels (browser or Pacific). */
   timeZone?: string;
+  /** When set, select this day (e.g. after tapping 3-week grid overflow). */
+  focusDayKey?: string | null;
   onSelectEvent: (ev: GEvent) => void;
   onCreateOnDay?: (day: Date) => void;
 };
@@ -74,6 +76,7 @@ export function MobileCalendarAgenda({
   showCalendarSource = false,
   canCreateEvent = false,
   timeZone,
+  focusDayKey,
   onSelectEvent,
   onCreateOnDay,
 }: Props) {
@@ -115,21 +118,34 @@ export function MobileCalendarAgenda({
   }, [days, todayKey]);
 
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const focusedKey =
+    focusDayKey && days.some((d) => d.key === focusDayKey) ? focusDayKey : null;
   const activeKey =
     selectedKey && days.some((d) => d.key === selectedKey)
       ? selectedKey
-      : defaultSelectedKey;
+      : (focusedKey ?? defaultSelectedKey);
 
   const stripItemRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const agendaSectionRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const stripScrollKey = focusedKey ?? defaultSelectedKey;
 
-  // Scroll today (or initial selected day) into view in the horizontal strip once range changes.
+  // Scroll today (or overflow-focused day) into view in the horizontal strip once range changes.
   useEffect(() => {
-    const btn = stripItemRefs.current.get(defaultSelectedKey);
+    const btn = stripItemRefs.current.get(stripScrollKey);
     if (btn) {
       btn.scrollIntoView({ inline: "center", block: "nearest", behavior: "auto" });
     }
-  }, [defaultSelectedKey]);
+  }, [stripScrollKey]);
+
+  useEffect(() => {
+    if (!focusedKey) return;
+    window.requestAnimationFrame(() => {
+      const section = agendaSectionRefs.current.get(focusedKey);
+      if (section) {
+        section.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    });
+  }, [focusedKey]);
 
   const visibleDays = useMemo(() => {
     const activeIdx = days.findIndex((d) => d.key === activeKey);

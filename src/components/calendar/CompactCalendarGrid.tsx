@@ -47,6 +47,8 @@ type Props = {
   todayKey?: string;
   onSelectEvent: (ev: GEvent) => void;
   onDoubleClickDay?: (day: Date) => void;
+  /** Open this day's full event list (Agenda) from grid overflow labels. */
+  onOpenDayOverflow?: (dayKey: string) => void;
 };
 
 type SourceEvent = GEvent & {
@@ -92,6 +94,7 @@ export const CompactCalendarGrid = memo(function CompactCalendarGrid({
   todayKey: todayKeyProp,
   onSelectEvent,
   onDoubleClickDay,
+  onOpenDayOverflow,
 }: Props) {
   const [visibleAllDayLimit, setVisibleAllDayLimit] = useState(2);
 
@@ -196,8 +199,8 @@ export const CompactCalendarGrid = memo(function CompactCalendarGrid({
       if (!onDoubleClickDay) return;
       const target = e.target as HTMLElement | null;
       if (!target) return;
-      // Ignore double-clicks that started on an event chip.
-      if (target.closest("[data-cal-event]")) return;
+      // Ignore double-clicks that started on an event chip or overflow label.
+      if (target.closest("[data-cal-event], [data-cal-overflow]")) return;
       const cell = target.closest("[data-day-key]") as HTMLElement | null;
       const key = cell?.dataset.dayKey;
       if (!key) return;
@@ -245,6 +248,7 @@ export const CompactCalendarGrid = memo(function CompactCalendarGrid({
                   showCalendarSource={showCalendarSource}
                   canCreate={Boolean(onDoubleClickDay)}
                   onSelectEvent={onSelectEvent}
+                  onOpenDayOverflow={onOpenDayOverflow}
                 />
               ))}
             </div>
@@ -261,12 +265,14 @@ const CompactDayCell = memo(function CompactDayCell({
   showCalendarSource,
   canCreate,
   onSelectEvent,
+  onOpenDayOverflow,
 }: {
   day: DayModel;
   comfortable: boolean;
   showCalendarSource: boolean;
   canCreate: boolean;
   onSelectEvent: (ev: GEvent) => void;
+  onOpenDayOverflow?: (dayKey: string) => void;
 }) {
   const dayMinH = comfortable
     ? "min-h-[4.5rem] sm:min-h-[4.75rem]"
@@ -275,7 +281,7 @@ const CompactDayCell = memo(function CompactDayCell({
   return (
     <div
       data-day-key={day.key}
-      className={`fb-cal-day flex h-full min-h-0 min-w-0 flex-col gap-px p-0.5 ${dayMinH} ${
+      className={`fb-cal-day flex h-full min-h-0 min-w-0 flex-col gap-px overflow-hidden p-0.5 ${dayMinH} ${
         day.today ? "bg-slate-900/40" : day.weekend ? "bg-slate-900/25" : ""
       } ${canCreate ? "cursor-cell" : ""}`}
     >
@@ -332,7 +338,7 @@ const CompactDayCell = memo(function CompactDayCell({
           </div>
         ) : null}
       </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-px">
+      <div className="flex min-h-0 flex-1 flex-col gap-px overflow-hidden">
         {day.allDay.map((chip) => (
           <button
             key={chip.ev.id ?? `${day.key}-all-${chip.ev.summary ?? "untitled"}`}
@@ -374,15 +380,6 @@ const CompactDayCell = memo(function CompactDayCell({
             ) : null}
           </button>
         ))}
-        {day.allDayMore > 0 ? (
-          <span
-            className={`pl-2 text-slate-500 ${
-              comfortable ? "text-[13px]" : "text-[12px]"
-            }`}
-          >
-            {day.allDayMore} more all-day
-          </span>
-        ) : null}
         {day.timed.map((chip) => (
           <button
             key={chip.ev.id ?? `${day.key}-${chip.ev.start?.dateTime}`}
@@ -428,19 +425,55 @@ const CompactDayCell = memo(function CompactDayCell({
             ) : null}
           </button>
         ))}
-        {day.timedMore > 0 ? (
-          <span
-            className={`pl-2 text-slate-500 ${
-              comfortable ? "text-[13px]" : "text-[12px]"
-            }`}
-          >
-            {day.timedMore} more
-          </span>
-        ) : null}
       </div>
+      {day.allDayMore > 0 || day.timedMore > 0 ? (
+        <div className="mt-auto shrink-0">
+          <DayOverflowLabel
+            count={day.allDayMore + day.timedMore}
+            suffix={day.timedMore === 0 ? " more all-day" : " more"}
+            dayKey={day.key}
+            comfortable={comfortable}
+            onOpenDayOverflow={onOpenDayOverflow}
+          />
+        </div>
+      ) : null}
     </div>
   );
 });
+
+function DayOverflowLabel({
+  count,
+  suffix,
+  dayKey,
+  comfortable,
+  onOpenDayOverflow,
+}: {
+  count: number;
+  suffix: string;
+  dayKey: string;
+  comfortable: boolean;
+  onOpenDayOverflow?: (dayKey: string) => void;
+}) {
+  const className = `shrink-0 pl-2 text-left text-slate-500 ${
+    comfortable ? "text-[13px]" : "text-[12px]"
+  } ${onOpenDayOverflow ? "cursor-pointer hover:text-slate-300" : ""}`;
+  const label = `${count}${suffix}`;
+  if (!onOpenDayOverflow) {
+    return <span className={className}>{label}</span>;
+  }
+  return (
+    <button
+      type="button"
+      data-cal-overflow=""
+      className={className}
+      aria-label={`Show ${count}${suffix} on ${dayKey}`}
+      onClick={() => onOpenDayOverflow(dayKey)}
+      onDoubleClick={(e) => e.stopPropagation()}
+    >
+      {label}
+    </button>
+  );
+}
 
 function shortCalendarLabel(ev: SourceEvent): string {
   const s = ev.sourceCalendarSummary?.trim();
