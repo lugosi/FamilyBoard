@@ -22,3 +22,15 @@ Feature: Spotify Connect, now-playing, and Web Player
     And SPOTIFY_CLIENT_SECRET is wrong (invalid_client)
     When token refresh fails
     Then spotify-tokens.json is kept so fixing the env can recover without re-OAuth
+
+  Scenario: Dropped Spotify player call shows a short unreachable notice
+    Given Spotify is linked
+    And GET "/api/spotify/now-playing" recently returned a now-playing snapshot
+    When the Spotify cloud call fails with a network error or timeout
+    Then the API returns 502 with error "Spotify unreachable"
+    And the Spotify widget amber notice says "Spotify unreachable"
+    And the widget does not paint raw text such as "fetch failed"
+    And the last now-playing stays visible while that snapshot is still fresh
+    And a later successful poll clears the unreachable notice
+    And a dead refresh token still shows Link Spotify
+    And a missing streaming scope still shows the amber re-link notice

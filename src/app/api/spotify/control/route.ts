@@ -4,6 +4,7 @@ import {
   requireSpotifyOAuthEnv,
   spotifyApiFetch,
   spotifyHttpStatusForError,
+  spotifyUserFacingError,
 } from "@/lib/spotify";
 
 function spotifyDetailMessage(detail: unknown): string | null {
@@ -252,7 +253,7 @@ export async function POST(request: Request) {
     }
     return NextResponse.json({ ok: true });
   } catch (e) {
-    const message = e instanceof Error ? e.message : "spotify_error";
+    const message = spotifyUserFacingError(e);
     return NextResponse.json(
       { error: message },
       { status: spotifyHttpStatusForError(message) },

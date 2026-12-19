@@ -42,7 +42,7 @@ export function spotifyTokenHasScope(
   return parts.includes(needed);
 }
 
-/** Map thrown Spotify auth errors onto Board HTTP status codes. */
+/** Map thrown Spotify auth / network errors onto Board HTTP status codes. */
 export function spotifyHttpStatusForError(message: string): number {
   const m = message.toLowerCase();
   if (
@@ -52,6 +52,14 @@ export function spotifyHttpStatusForError(message: string): number {
     m.includes("invalid_grant")
   ) {
     return 401;
+  }
+  if (
+    m === "spotify unreachable" ||
+    m.includes("fetch failed") ||
+    m.includes("failed to fetch") ||
+    m.includes("aborted due to timeout")
+  ) {
+    return 502;
   }
   return 500;
 }

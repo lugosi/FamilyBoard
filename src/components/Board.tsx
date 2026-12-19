@@ -94,6 +94,12 @@ import {
 } from "@/lib/board-widget-layout";
 import { reportBoardObs, timedFetch } from "@/lib/obs-client";
 import {
+  isSpotifyUnreachableNotice,
+  spotifyPlaybackAfterPollFailure,
+  spotifyUserFacingError,
+  SPOTIFY_UNREACHABLE_NOTICE,
+} from "@/lib/spotify-error-format";
+import {
   classifyObsOutcome,
   type ObsPart,
 } from "@/lib/obs-format";
@@ -219,6 +225,15 @@ function shouldApplySpotifyPlayback(
   const prevMs = Number(prev?.progress_ms ?? 0);
   const nextMs = Number(next?.progress_ms ?? 0);
   return Math.abs(nextMs - prevMs) >= 15_000;
+}
+
+function spotifyPollErrorNotice(error: string | undefined): string | null {
+  if (!error) return null;
+  return spotifyUserFacingError(error);
+}
+
+function clearSpotifyUnreachableNotice(prev: string | null): string | null {
+  return isSpotifyUnreachableNotice(prev) ? null : prev;
 }
 
 const AUTH_STATUS_CACHE_KEY = "familyboard_auth_status_v1";
@@ -1503,6 +1518,8 @@ export const Board = memo(function Board({
   const [spotifySelectedDeviceId, setSpotifySelectedDeviceId] = useState<string>("");
   const [spotifyNotice, setSpotifyNotice] = useState<string | null>(null);
   const spotifyPlayerRef = useRef<SpotifyWebPlaybackPlayer | null>(null);
+  /** Last successful `/me/player` poll; used to keep a fresh now-playing snapshot if Spotify drops. */
+  const spotifyPlaybackFetchedAtRef = useRef<number | null>(null);
   /** Last active Connect device id from `/me/player` polls; used to refresh device list when output moves. */
   const spotifyPollDeviceIdRef = useRef<string | null | undefined>(undefined);
   const [busy, setBusy] = useState<string | null>(null);
@@ -1854,6 +1871,7 @@ export const Board = memo(function Board({
     setSpotifySdkDeviceId(null);
     setSpotifySelectedDeviceId("");
     spotifyPollDeviceIdRef.current = undefined;
+    spotifyPlaybackFetchedAtRef.current = null;
     if (notice) setSpotifyNotice(notice);
   }, []);
 
@@ -1878,7 +1896,8 @@ export const Board = memo(function Board({
       }
       if (!dRes.ok) {
         const j = (await dRes.json().catch(() => ({}))) as { error?: string };
-        if (j.error) setSpotifyNotice(j.error);
+        const notice = spotifyPollErrorNotice(j.error);
+        if (notice) setSpotifyNotice(notice);
         return null;
       }
       const data = (await dRes.json()) as { devices?: SpotifyDevice[] };
@@ -2150,43 +2169,66 @@ export const Board = memo(function Board({
         }
         widgetTasks.push(
           runWidgetTask(async () => {
-            const { res: pRes, part } = await timedFetch(
-              "spotify.now-playing",
-              "/api/spotify/now-playing",
-              { signal },
-            );
-            parts.push(part);
-            if (signal?.aborted) return;
-            if (pRes.status === 401) {
-              const j = (await pRes.json().catch(() => ({}))) as {
-                error?: string;
-              };
-              markSpotifyUnlinked(
-                j.error ||
-                  "Spotify link expired. Re-link Spotify on the board.",
+            try {
+              const { res: pRes, part } = await timedFetch(
+                "spotify.now-playing",
+                "/api/spotify/now-playing",
+                { signal },
               );
-              return;
-            }
-            if (pRes.ok) {
-              const data = (await pRes.json()) as {
-                playback?: SpotifyPlayback | null;
-              };
-              const playback = data.playback ?? null;
+              parts.push(part);
+              if (signal?.aborted) return;
+              if (pRes.status === 401) {
+                const j = (await pRes.json().catch(() => ({}))) as {
+                  error?: string;
+                };
+                markSpotifyUnlinked(
+                  j.error ||
+                    "Spotify link expired. Re-link Spotify on the board.",
+                );
+                return;
+              }
+              if (pRes.ok) {
+                const data = (await pRes.json()) as {
+                  playback?: SpotifyPlayback | null;
+                };
+                const playback = data.playback ?? null;
+                spotifyPlaybackFetchedAtRef.current = Date.now();
+                setSpotifyPlayback((prev) =>
+                  shouldApplySpotifyPlayback(prev, playback) ? playback : prev,
+                );
+                setSpotifyNotice((prev) => clearSpotifyUnreachableNotice(prev));
+              } else {
+                const j = (await pRes.json().catch(() => ({}))) as {
+                  error?: string;
+                };
+                const notice = spotifyPollErrorNotice(j.error);
+                if (notice) setSpotifyNotice(notice);
+                setSpotifyPlayback((prev) =>
+                  spotifyPlaybackAfterPollFailure(
+                    prev,
+                    spotifyPlaybackFetchedAtRef.current,
+                    Date.now(),
+                  ),
+                );
+              }
+              await fetchSpotifyDevices(signal, parts);
+            } catch {
+              if (signal?.aborted) return;
+              setSpotifyNotice(SPOTIFY_UNREACHABLE_NOTICE);
               setSpotifyPlayback((prev) =>
-                shouldApplySpotifyPlayback(prev, playback) ? playback : prev,
+                spotifyPlaybackAfterPollFailure(
+                  prev,
+                  spotifyPlaybackFetchedAtRef.current,
+                  Date.now(),
+                ),
               );
-            } else {
-              const j = (await pRes.json().catch(() => ({}))) as {
-                error?: string;
-              };
-              if (j.error) setSpotifyNotice(j.error);
             }
-            await fetchSpotifyDevices(signal, parts);
           }),
         );
       } else {
         setSpotifyPlayback(null);
         setSpotifyDevices([]);
+        spotifyPlaybackFetchedAtRef.current = null;
         if (!(s.spotifyConfigured && s.spotifyLinked)) {
           setSpotifySdkReady(false);
           setSpotifySdkDeviceId(null);
@@ -2463,7 +2505,15 @@ export const Board = memo(function Board({
         }
         if (!pRes.ok) {
           const j = (await pRes.json().catch(() => ({}))) as { error?: string };
-          if (j.error) setSpotifyNotice(j.error);
+          const notice = spotifyPollErrorNotice(j.error);
+          if (notice) setSpotifyNotice(notice);
+          setSpotifyPlayback((prev) =>
+            spotifyPlaybackAfterPollFailure(
+              prev,
+              spotifyPlaybackFetchedAtRef.current,
+              Date.now(),
+            ),
+          );
           return;
         }
         const data = (await pRes.json()) as { playback?: SpotifyPlayback | null };
@@ -2478,12 +2528,22 @@ export const Board = memo(function Board({
           if (cancelled || scrollBusyRef.current) return;
         }
         if (!cancelled) {
+          spotifyPlaybackFetchedAtRef.current = Date.now();
           setSpotifyPlayback((prev) =>
             shouldApplySpotifyPlayback(prev, playback) ? playback : prev,
           );
+          setSpotifyNotice((prev) => clearSpotifyUnreachableNotice(prev));
         }
       } catch {
-        /* ignore transient network errors */
+        if (cancelled) return;
+        setSpotifyNotice(SPOTIFY_UNREACHABLE_NOTICE);
+        setSpotifyPlayback((prev) =>
+          spotifyPlaybackAfterPollFailure(
+            prev,
+            spotifyPlaybackFetchedAtRef.current,
+            Date.now(),
+          ),
+        );
       }
     }
 
@@ -3484,9 +3544,10 @@ export const Board = memo(function Board({
           : j.detail?.error?.reason || j.detail?.error?.message;
       setDismissedAlertSignature(null);
       const combined = [j.error, detail].filter(Boolean).join(" — ");
-      const msg = combined.includes("NO_ACTIVE_DEVICE")
+      const mapped = spotifyUserFacingError(combined || j.error || "Spotify action failed");
+      const msg = mapped.includes("NO_ACTIVE_DEVICE")
         ? "Spotify has no active device yet. Select a Spotify Connect device, then retry."
-        : combined || "Spotify action failed";
+        : mapped || "Spotify action failed";
       setMessage(msg);
       setSpotifyNotice(msg);
       return false;
@@ -3651,19 +3712,27 @@ export const Board = memo(function Board({
   async function refreshSpotifyDevices() {
     setBusy("spotify-refresh-devices");
     setSpotifyNotice(null);
-    const res = await fetch("/api/spotify/devices");
-    if (res.ok) {
-      const data = (await res.json()) as { devices?: SpotifyDevice[] };
-      const latest = data.devices ?? [];
-      setSpotifyDevices(latest);
-      setSpotifyKnownDevices((prev) => mergeSpotifyDevices(latest, prev));
-      if (latest.length === 0) {
-        setSpotifyNotice(
-          "No Spotify device yet. Open Spotify on your phone, choose a speaker/device there, then tap Refresh devices again.",
-        );
+    try {
+      const res = await fetch("/api/spotify/devices");
+      if (res.ok) {
+        const data = (await res.json()) as { devices?: SpotifyDevice[] };
+        const latest = data.devices ?? [];
+        setSpotifyDevices(latest);
+        setSpotifyKnownDevices((prev) => mergeSpotifyDevices(latest, prev));
+        if (latest.length === 0) {
+          setSpotifyNotice(
+            "No Spotify device yet. Open Spotify on your phone, choose a speaker/device there, then tap Refresh devices again.",
+          );
+        }
+      } else if (res.status === 401) {
+        await fetchBoard();
+      } else {
+        const j = (await res.json().catch(() => ({}))) as { error?: string };
+        const notice = spotifyPollErrorNotice(j.error);
+        setSpotifyNotice(notice || SPOTIFY_UNREACHABLE_NOTICE);
       }
-    } else {
-      await fetchBoard();
+    } catch {
+      setSpotifyNotice(SPOTIFY_UNREACHABLE_NOTICE);
     }
     setBusy(null);
   }
