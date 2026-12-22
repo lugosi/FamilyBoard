@@ -5,7 +5,7 @@ import { DEFAULT_GEMINI_MODEL, resolveGeminiModelId } from "./board-settings";
 const DEFAULT_MODEL = DEFAULT_GEMINI_MODEL;
 /**
  * Prefer cheap models that still offer Google Search grounding when the key allows them.
- * Gemini 4+ (Hydrogen) is expensive and Search grounding needs billing, so it is tried last;
+ * Gemini Helium is expensive and Search grounding needs billing, so it is tried last;
  * free keys fall back to DuckDuckGo (+ ESPN).
  */
 const DEFAULT_SEARCH_MODELS = [
@@ -13,13 +13,18 @@ const DEFAULT_SEARCH_MODELS = [
   "gemini-3.6-flash",
   "gemini-3.8-flash",
   "gemini-2.5-flash",
-  "gemini-4-hydrogen",
+  "gemini-helium",
 ];
 const DEFAULT_API_BASE = "https://generativelanguage.googleapis.com";
 const MAX_RETRY_DELAY_MS = 12_000;
 
 /** Thinking levels (GenerateContent uses UPPERCASE). */
 const THINKING_LEVELS = new Set(["LOW", "MEDIUM", "HIGH", "XHIGH"]);
+
+/** Gemini 4 ids plus Helium, which uses the same GenerateContent schema. */
+function isGemini4ClassModel(model: string): boolean {
+  return /^gemini-4/i.test(model) || /^gemini-helium$/i.test(model);
+}
 
 export function getGeminiApiKey(): string | null {
   return process.env.GEMINI_API_KEY?.trim() || null;
@@ -209,11 +214,12 @@ export async function generateGeminiContent(input: {
     }
   }
 
-  // Gemini 4 (Hydrogen) rejects temperature/topP/topK customization; use thinkingLevel instead.
-  // Chat history is often rebuilt from text-only turns (no thought signatures), so DROP
-  // prefix mismatches rather than 400 on multi-turn / compacted histories (Gemini 4 only).
+  // Gemini 4-class models (including Helium) reject temperature/topP/topK customization;
+  // use thinkingLevel instead. Chat history is often rebuilt from text-only turns
+  // (no thought signatures), so DROP prefix mismatches rather than 400 on multi-turn
+  // / compacted histories.
   const thinkingConfig: Record<string, unknown> = {};
-  if (/^gemini-4/i.test(model)) thinkingConfig.prefixMismatchBehavior = "DROP";
+  if (isGemini4ClassModel(model)) thinkingConfig.prefixMismatchBehavior = "DROP";
   const thinkingLevel =
     input.thinkingLevel?.trim().toUpperCase() || getGeminiThinkingLevel();
   if (

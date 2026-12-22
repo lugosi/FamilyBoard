@@ -11,14 +11,24 @@ export const GEMINI_MODEL_OPTIONS = [
   { id: "gemini-3.6-flash", label: "Gemini 3.6 Flash", note: "Balanced" },
   { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash", note: "Faster, smarter" },
   {
-    id: "gemini-4-hydrogen",
-    label: "Gemini 4 Hydrogen",
+    id: "gemini-helium",
+    label: "Gemini Helium",
     note: "Most capable — expensive",
   },
   { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash", note: "Legacy" },
 ] as const;
 
 export type GeminiModelId = (typeof GEMINI_MODEL_OPTIONS)[number]["id"];
+
+/** Older Settings / env ids that should resolve to a current option. */
+const LEGACY_GEMINI_MODEL_ALIASES: Record<string, GeminiModelId> = {
+  "gemini-4-hydrogen": "gemini-helium",
+};
+
+export function canonicalizeGeminiModelId(v: string): string {
+  const id = v.trim();
+  return LEGACY_GEMINI_MODEL_ALIASES[id] ?? id;
+}
 
 export const BOARD_THEMES = [
   {
@@ -161,7 +171,10 @@ export function mergeBoardSettings(
   const p = patch as Record<string, unknown>;
   if ("geminiModel" in p) {
     if (p.geminiModel === null || p.geminiModel === "") next.geminiModel = null;
-    else if (isGeminiModelId(p.geminiModel)) next.geminiModel = p.geminiModel;
+    else if (typeof p.geminiModel === "string") {
+      const id = canonicalizeGeminiModelId(p.geminiModel);
+      if (isGeminiModelId(id)) next.geminiModel = id;
+    }
   }
   if (typeof p.nightMode === "boolean") next.nightMode = p.nightMode;
   if (p.nightStartRule === "clock" || p.nightStartRule === "sun" || p.nightStartRule === "later") {
@@ -188,5 +201,7 @@ export function resolveGeminiModelId(
   settings: Pick<BoardSettings, "geminiModel">,
   envModel?: string | null,
 ): string {
-  return settings.geminiModel ?? (envModel?.trim() || DEFAULT_GEMINI_MODEL);
+  if (settings.geminiModel) return settings.geminiModel;
+  const env = envModel?.trim();
+  return env ? canonicalizeGeminiModelId(env) : DEFAULT_GEMINI_MODEL;
 }
