@@ -18,7 +18,7 @@ Feature: Calendar column
 
   Scenario: Unlinked Google shows setup
     Given auth status has googleLinked false
-    Then I see setup or "Link Google" copy
+    Then I see plain-language setup or "Link Google" copy (no env KEY names)
 
   Scenario: Event detail can clip into chat
     Given auth status has googleLinked true

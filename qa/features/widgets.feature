@@ -79,7 +79,7 @@ Feature: Right-column widgets
 
   Scenario Outline: Unconfigured widgets show setup
     Given auth status has <flag> false
-    Then the "<title>" widget shows setup or link/pair copy
+    Then the "<title>" widget shows plain-language setup or link/pair copy (no env KEY names)
 
     Examples:
       | title    | flag               |
@@ -114,7 +114,7 @@ Feature: Right-column widgets
 
   Scenario: Indoor when Nest is not ready
     Given auth status has nestConfigured false or googleLinked false
-    Then the "Indoor" widget shows Link Google or Nest setup copy
+    Then the "Indoor" widget shows Link Google or plain-language Nest setup copy (no env KEY names)
 
   Scenario: Hue brightness (manual, needs a paired bridge)
     Given Hue is paired
