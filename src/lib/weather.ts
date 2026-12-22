@@ -97,29 +97,111 @@ function sameLocalDate(a: Date, b: Date): boolean {
   );
 }
 
+function addCivilDays(dateKey: string, days: number): string {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+/** Wall clock in `timeZone` as a Date instant. */
+function zonedWallClock(
+  dateKey: string,
+  timeZone: string,
+  hour: number,
+  minute: number,
+  second = 0,
+): Date {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  const wanted = Date.UTC(y, m - 1, d, hour, minute, second);
+  let utc = wanted;
+  for (let i = 0; i < 3; i++) {
+    const p = zonedParts(new Date(utc), timeZone);
+    const asUtc = Date.UTC(
+      Number(p.year),
+      Number(p.month) - 1,
+      Number(p.day),
+      Number(p.hour),
+      Number(p.minute),
+      second,
+    );
+    utc += wanted - asUtc;
+  }
+  return new Date(utc);
+}
+
+/** Open-Meteo local timestamps have no offset; read them in the forecast zone. */
+function instantFromNaiveLocal(iso: string, timeZone: string): Date | null {
+  const trimmed = iso.trim();
+  if (!trimmed) return null;
+  if (/[zZ]|[+-]\d{2}:\d{2}$/.test(trimmed)) {
+    const d = new Date(trimmed);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  const m = trimmed.match(
+    /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/,
+  );
+  if (!m) {
+    const d = new Date(trimmed);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  return zonedWallClock(
+    m[1]!,
+    timeZone,
+    Number(m[2]),
+    Number(m[3]),
+    Number(m[4] ?? 0),
+  );
+}
+
+function parseSunInstant(iso: string, timeZone?: string): Date | null {
+  if (timeZone) return instantFromNaiveLocal(iso, timeZone);
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function sameSunCalendarDay(sun: Date, now: Date, timeZone?: string): boolean {
+  if (timeZone) return forecastDateKey(sun, timeZone) === forecastDateKey(now, timeZone);
+  return sameLocalDate(sun, now);
+}
+
 /**
  * Minutes from local midnight when `iso` is on `now`'s calendar day.
  * Sun times from another day are ignored — a UTC server used to hand the
  * board tomorrow's sunset in the evening, which pushed night start into the future.
+ * When `timeZone` is set, Open-Meteo naive stamps are read in the forecast zone
+ * and the returned minutes are still device-local so they match `now.getHours()`.
  */
-function sunMinutesOnDay(iso: string | undefined, now: Date): number | null {
+function sunMinutesOnDay(
+  iso: string | undefined,
+  now: Date,
+  timeZone?: string,
+): number | null {
   if (!iso) return null;
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime()) || !sameLocalDate(d, now)) return null;
+  const d = parseSunInstant(iso, timeZone);
+  if (!d || !sameSunCalendarDay(d, now, timeZone)) return null;
   return d.getHours() * 60 + d.getMinutes();
 }
 
-function nightStartMinutes(now: Date, sunset: string | undefined, window: NightWindow): number {
+function nightStartMinutes(
+  now: Date,
+  sunset: string | undefined,
+  window: NightWindow,
+  timeZone?: string,
+): number {
   const clock = clampMinutes(window.startMinutes);
-  const sun = sunMinutesOnDay(sunset, now);
+  const sun = sunMinutesOnDay(sunset, now, timeZone);
   if (window.startRule === "sun") return sun ?? clock;
   if (window.startRule === "later") return sun == null ? clock : Math.max(sun, clock);
   return clock;
 }
 
-function nightEndMinutes(now: Date, sunrise: string | undefined, window: NightWindow): number {
+function nightEndMinutes(
+  now: Date,
+  sunrise: string | undefined,
+  window: NightWindow,
+  timeZone?: string,
+): number {
   const clock = clampMinutes(window.endMinutes);
-  const sun = sunMinutesOnDay(sunrise, now);
+  const sun = sunMinutesOnDay(sunrise, now, timeZone);
   if (window.endRule === "sun") return sun ?? clock;
   if (window.endRule === "earlier") return sun == null ? clock : Math.min(sun, clock);
   return clock;
@@ -131,9 +213,10 @@ export function isNightAt(
   sunriseToday?: string,
   sunsetToday?: string,
   window: NightWindow = DEFAULT_NIGHT_WINDOW,
+  timeZone?: string,
 ): boolean {
-  const start = nightStartMinutes(now, sunsetToday, window);
-  const end = nightEndMinutes(now, sunriseToday, window);
+  const start = nightStartMinutes(now, sunsetToday, window, timeZone);
+  const end = nightEndMinutes(now, sunriseToday, window, timeZone);
   const nowMin = now.getHours() * 60 + now.getMinutes();
   if (start > end) return nowMin >= start || nowMin < end;
   return nowMin >= start && nowMin < end;
@@ -156,11 +239,12 @@ export function nightModeStatusText(
   sunsetToday: string | undefined,
   window: NightWindow,
   enabled: boolean,
+  timeZone?: string,
 ): string {
   if (!enabled) return "Off";
-  const end = nightEndMinutes(now, sunriseToday, window);
-  const start = nightStartMinutes(now, sunsetToday, window);
-  if (isNightAt(now, sunriseToday, sunsetToday, window)) {
+  const end = nightEndMinutes(now, sunriseToday, window, timeZone);
+  const start = nightStartMinutes(now, sunsetToday, window, timeZone);
+  if (isNightAt(now, sunriseToday, sunsetToday, window, timeZone)) {
     return `On now · until ${formatClockMinutes(end)}`;
   }
   return `Off until ${formatClockMinutes(start)}`;
@@ -209,12 +293,17 @@ export function forecastDateTimeKey(now: Date, timeZone: string): string {
 export function isNightForWeatherIcon(
   at: Date,
   sunByDate?: Record<string, SunTimes>,
+  timeZone?: string,
 ): boolean {
-  const dateKey = dateKeyLocal(at);
+  const dateKey = timeZone ? forecastDateKey(at, timeZone) : dateKeyLocal(at);
   const day = sunByDate?.[dateKey];
   if (day?.sunrise && day?.sunset) {
-    const t = at.getTime();
-    return t < new Date(day.sunrise).getTime() || t >= new Date(day.sunset).getTime();
+    const rise = parseSunInstant(day.sunrise, timeZone);
+    const set = parseSunInstant(day.sunset, timeZone);
+    if (rise && set) {
+      const t = at.getTime();
+      return t < rise.getTime() || t >= set.getTime();
+    }
   }
   const h = at.getHours();
   return h < 6 || h >= 20;
@@ -224,15 +313,28 @@ export function isNightForWeatherIcon(
 export function isNightForWeatherIconAt(
   timeIso: string,
   sunByDate?: Record<string, SunTimes>,
+  timeZone?: string,
 ): boolean {
   const dateKey = timeIso.slice(0, 10);
   const day = sunByDate?.[dateKey];
   if (day?.sunrise && day?.sunset) {
-    const t = new Date(timeIso).getTime();
-    return t < new Date(day.sunrise).getTime() || t >= new Date(day.sunset).getTime();
+    const hour = timeZone
+      ? instantFromNaiveLocal(timeIso, timeZone)
+      : new Date(timeIso);
+    const rise = parseSunInstant(day.sunrise, timeZone);
+    const set = parseSunInstant(day.sunset, timeZone);
+    if (hour && rise && set && !Number.isNaN(hour.getTime())) {
+      const t = hour.getTime();
+      return t < rise.getTime() || t >= set.getTime();
+    }
   }
-  const d = new Date(timeIso);
-  const h = d.getHours();
+  const d = timeZone
+    ? instantFromNaiveLocal(timeIso, timeZone)
+    : new Date(timeIso);
+  const h =
+    d && !Number.isNaN(d.getTime())
+      ? d.getHours()
+      : Number(timeIso.slice(11, 13));
   return h < 6 || h >= 20;
 }
 
@@ -242,8 +344,9 @@ export function isNightGreyscaleActive(
   sunriseToday?: string,
   sunsetToday?: string,
   window: NightWindow = DEFAULT_NIGHT_WINDOW,
+  timeZone?: string,
 ): boolean {
-  return isNightAt(now, sunriseToday, sunsetToday, window);
+  return isNightAt(now, sunriseToday, sunsetToday, window, timeZone);
 }
 
 export function getWeatherCoordinates(): { lat: number; lon: number } | null {
@@ -313,18 +416,14 @@ function fixtureWeatherSnapshot(coords: {
   lon: number;
 }): WeatherSnapshot {
   const now = new Date();
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const dateKey = (d: Date) =>
-    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-  const hourIso = (d: Date) =>
-    `${dateKey(d)}T${pad(d.getHours())}:00`;
+  const tz = process.env.WEATHER_TIMEZONE?.trim() || "America/Los_Angeles";
+  const zone = safeTimeZone(tz);
+  const today = forecastDateKey(now, zone);
 
   const daily: DailyForecast[] = [];
   const sunByDate: Record<string, SunTimes> = {};
   for (let i = 0; i < WEATHER_FORECAST_DAYS; i++) {
-    const d = new Date(now);
-    d.setDate(d.getDate() + i);
-    const date = dateKey(d);
+    const date = addCivilDays(today, i);
     daily.push({
       date,
       maxF: 68 + (i % 5),
@@ -339,24 +438,21 @@ function fixtureWeatherSnapshot(coords: {
   }
 
   const hourlyNext18: WeatherSnapshot["hourlyNext18"] = [];
-  const hourStart = new Date(now);
-  hourStart.setMinutes(0, 0, 0);
+  const hourStartMs = now.getTime() - (now.getTime() % 3_600_000);
   for (let i = 0; i < HOURLY_FORECAST_HOURS; i++) {
-    const t = new Date(hourStart);
-    t.setHours(t.getHours() + i);
+    const t = new Date(hourStartMs + i * 3_600_000);
     hourlyNext18.push({
-      time: hourIso(t),
+      time: `${forecastDateTimeKey(t, zone).slice(0, 13)}:00`,
       temperatureF: 60 + (i % 8),
       code: i % 4 === 0 ? 3 : 1,
       precipChance: i >= 3 && i <= 6 ? 40 + i * 5 : i % 5 === 0 ? 15 : 0,
     });
   }
 
-  const today = dateKey(now);
   return {
     latitude: coords.lat,
     longitude: coords.lon,
-    timezone: process.env.WEATHER_TIMEZONE?.trim() || "America/Los_Angeles",
+    timezone: zone,
     current: {
       temperatureF: 64,
       humidity: 55,
@@ -780,7 +876,20 @@ function dayPartAnchorDate(timeIso: string): { date: string; part: WeatherDayPar
   return { date: timeIso.slice(0, 10), part };
 }
 
-function currentDayPart(now: Date): { date: string; part: WeatherDayPartId } {
+function currentDayPart(
+  now: Date,
+  timeZone?: string,
+): { date: string; part: WeatherDayPartId } {
+  if (timeZone) {
+    const p = zonedParts(now, timeZone);
+    const date = `${p.year}-${p.month}-${p.day}`;
+    const hour = Number(p.hour);
+    const part = dayPartForHour(Number.isFinite(hour) ? hour : 12);
+    if (part === "night" && hour < 6) {
+      return { date: addCivilDays(date, -1), part };
+    }
+    return { date, part };
+  }
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, "0");
   const day = String(now.getDate()).padStart(2, "0");
@@ -805,6 +914,7 @@ export function summarizeWeatherDayParts(
   hours: WeatherHourlyPoint[] | undefined,
   now: Date = new Date(),
   limit = 3,
+  timeZone?: string,
 ): WeatherDayPart[] {
   if (!hours?.length) return [];
 
@@ -835,7 +945,7 @@ export function summarizeWeatherDayParts(
     }
   }
 
-  const current = currentDayPart(now);
+  const current = currentDayPart(now, timeZone);
   const currentKey = `${current.date}:${current.part}`;
   const startIdx = Math.max(
     0,

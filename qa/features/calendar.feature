@@ -11,6 +11,18 @@ Feature: Calendar column
   Scenario: Calendar chrome is present
     Then I see calendar chrome labeled "Calendar" or "Today"
 
+  Scenario: Traveling clock can switch My time and Pacific
+    Given the device timezone is not Pacific
+    Then the Clock widget shows a "My time" / "Pacific" switch
+    And Settings shows the same Clock and calendar time switch
+    When I choose Pacific
+    Then the Clock zone label is PST or PDT
+    And the calendar day keys follow Pacific
+    When I choose My time
+    Then the Clock zone label matches this device’s zone
+    And the other zone’s current time stays visible under the switch
+    And Clock sunrise/sunset follow the chosen zone (Pacific wall clock when Pacific is selected)
+
   Scenario: Linked Google shows events or empty state
     Given auth status has googleLinked true
     Then I see an events list or empty-state copy containing "No events"

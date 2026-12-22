@@ -5,17 +5,20 @@ import { WeatherIcon } from "@/components/WeatherIcon";
 import { useScrollClickGuard } from "@/components/useScrollClickGuard";
 import type { EventDayWeather } from "@/components/calendar/CompactCalendarGrid";
 import {
-  addDays,
   allDayEventsForCompactDay,
+  dateForDisplayDay,
+  dateKeyForWeekIndex,
   dateKeyLocal,
   displayInstantForTimedOnDay,
   eventBarClass,
   eventColorDotClass,
   formatCompactTime,
+  formatDateKeyMonthDay,
+  formatDateKeyWeekday,
   timedEventsForCompactDay,
   type GEvent,
 } from "@/lib/calendar-layout";
-import { dateKeyInTimeZone } from "@/lib/display-timezone";
+import { addDateKeyDays, dateKeyInTimeZone } from "@/lib/display-timezone";
 import type { DailyForecast } from "@/lib/weather";
 
 type SourceEvent = GEvent & {
@@ -45,13 +48,6 @@ type DayBucket = {
   timed: GEvent[];
   total: number;
 };
-
-const WEEKDAY_SHORT = new Intl.DateTimeFormat(undefined, { weekday: "short" });
-const DAY_HEADER_FMT = new Intl.DateTimeFormat(undefined, {
-  weekday: "short",
-  month: "short",
-  day: "numeric",
-});
 
 function formatEventTimeRange(ev: GEvent, day: Date, timeZone?: string): string {
   const start = displayInstantForTimedOnDay(ev, day, timeZone);
@@ -83,9 +79,7 @@ export function MobileCalendarAgenda({
   const todayKey = timeZone
     ? dateKeyInTimeZone(new Date(), timeZone)
     : dateKeyLocal(new Date());
-  const tomorrowKey = timeZone
-    ? dateKeyInTimeZone(addDays(new Date(), 1), timeZone)
-    : dateKeyLocal(addDays(new Date(), 1));
+  const tomorrowKey = addDateKeyDays(todayKey, 1);
   const agendaScrollRef = useRef<HTMLDivElement>(null);
   useScrollClickGuard(agendaScrollRef);
 
@@ -94,8 +88,8 @@ export function MobileCalendarAgenda({
     const seen = new Set<string>();
     for (const ws of weekStarts) {
       for (let i = 0; i < 7; i += 1) {
-        const date = addDays(ws, i);
-        const key = dateKeyLocal(date);
+        const key = dateKeyForWeekIndex(ws, i);
+        const date = dateForDisplayDay(key, timeZone);
         if (seen.has(key)) continue;
         seen.add(key);
         const allDay = allDayEventsForCompactDay(events, date, timeZone);
@@ -208,10 +202,10 @@ export function MobileCalendarAgenda({
                       : "text-slate-400"
                 }`}
               >
-                {WEEKDAY_SHORT.format(d.date)}
+                {formatDateKeyWeekday(d.key)}
               </span>
               <span className="text-base font-bold leading-tight tabular-nums">
-                {d.date.getDate()}
+                {Number(d.key.slice(8, 10))}
               </span>
               {fc ? (
                 <WeatherIcon
@@ -248,7 +242,7 @@ export function MobileCalendarAgenda({
             : isTomorrow
               ? "Tomorrow"
               : null;
-          const formattedDate = DAY_HEADER_FMT.format(d.date);
+          const formattedDate = `${formatDateKeyWeekday(d.key)}, ${formatDateKeyMonthDay(d.key)}`;
 
           return (
             <section

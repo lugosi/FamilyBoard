@@ -69,7 +69,7 @@ Never conflate these.
 - Default home view: `DEFAULT_HOME_CALENDAR_WEEKS = 3` via `defaultCalendarRangeKeys`
 - Auto-advance current week when still on default weeks range (60s + visibility)
 - Range keys are local `YYYY-MM-DD`; API `to` is exclusive via `rangeKeysToIso`
-- **Display timezone** (`display-timezone.ts` + `useDisplayTimeZone`): clock/calendar labels use browser zone when away from Pacific; Settings can force Pacific (`localStorage`). Calendar **writes** stay Pacific via `calendar-time.ts` / `DEFAULT_TIMEZONE`.
+- **Display timezone** (`display-timezone.ts` + `useDisplayTimeZone` + `TimeZoneSwitch`): when the device is away from Pacific, the Clock and Settings show **My time** / **Pacific**. Default is the device zone. The choice is shared `localStorage` so Clock and Settings stay in sync. Calendar day keys, fetch range, and event forms follow the chosen display zone. Agent/Slack writes stay Pacific via `calendar-time.ts` / `DEFAULT_TIMEZONE`.
 
 ## Weather
 
@@ -78,6 +78,7 @@ Never conflate these.
 - Legacy chart: `WeatherHourlyChart` still available
 - Open-Meteo, no API key; needs `WEATHER_LAT` / `WEATHER_LON`
 - Daily calendar icons use `representativeDaytimeWeatherCode` (daytime hours), not Open-Meteo’s 24h max `weather_code` (overnight skew)
+- Open-Meteo sunrise/sunset/hourly stamps are forecast-local with no offset (`2026-12-22T07:21`). Parse them with `instantFromNaiveLocal(..., weather.timezone)` before comparing to `Date.now()` or formatting in the display zone. `new Date(iso)` treats them as the browser zone and shows the wrong clock times when traveling.
 
 ## Integration hard rules
 

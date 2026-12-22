@@ -69,6 +69,9 @@ export function useScrollClickGuard(
 
     const onPointerMove = (e: PointerEvent) => {
       if (moved) return;
+      // Hovering the mouse across the column is not a drag. Without this,
+      // every mouse click within 450ms of moving onto a widget is eaten.
+      if (e.buttons === 0) return;
       if (Math.hypot(e.clientX - startX, e.clientY - startY) < MOVE_PX) return;
       moved = true;
       armSuppress();

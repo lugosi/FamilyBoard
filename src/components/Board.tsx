@@ -57,6 +57,7 @@ import { WeatherDayParts } from "@/components/WeatherDayParts";
 import { WeatherIcon } from "@/components/WeatherIcon";
 import {
   dailyForecastByDate,
+  forecastDateKey,
   isNightForWeatherIcon,
   isNightGreyscaleActive,
   summarizeWeatherDayParts,
@@ -72,13 +73,20 @@ import { OnekoLoadingCue } from "@/components/OnekoLoadingCue";
 import type { ThermostatState } from "@/lib/nest-thermostat";
 import { nightWindowFromSettings } from "@/lib/board-settings";
 import { useBoardSettings } from "@/components/useBoardSettings";
+import { TimeZoneSwitch } from "@/components/TimeZoneSwitch";
 import { useDisplayTimeZone } from "@/components/useDisplayTimeZone";
 import { useDocumentVisible } from "@/components/useDocumentVisible";
 import { useScrollClickGuard } from "@/components/useScrollClickGuard";
 import {
+  FAMILY_TIME_ZONE,
+  addDateKeyDays,
   dateKeyInTimeZone,
+  datetimeLocalForDateKey,
+  datetimeLocalInZone,
   formatDateInZone,
   formatTimeInZone,
+  instantFromNaiveLocal,
+  isoFromDatetimeLocalInZone,
   shortTimeZoneName,
 } from "@/lib/display-timezone";
 import type { ClimateHistorySample } from "@/lib/nest-climate-history";
@@ -663,14 +671,26 @@ function ClockWidget({
   collapsed,
   onToggleCollapse,
   displayTimeZone,
+  familyTimeZone,
+  browserTimeZone,
+  showTimeZoneSwitch,
+  preferFamily,
+  onPreferFamily,
   sunriseIso,
   sunsetIso,
+  weatherTimeZone,
 }: {
   collapsed: boolean;
   onToggleCollapse: () => void;
   displayTimeZone: string;
+  familyTimeZone: string;
+  browserTimeZone: string;
+  showTimeZoneSwitch: boolean;
+  preferFamily: boolean;
+  onPreferFamily: (value: boolean) => void;
   sunriseIso?: string;
   sunsetIso?: string;
+  weatherTimeZone?: string;
 }) {
   const [now, setNow] = useState(() => new Date());
   const documentVisible = useDocumentVisible();
@@ -696,8 +716,9 @@ function ClockWidget({
   const clockZoneLabel = shortTimeZoneName(now, displayTimeZone);
   const formatSunClock = (iso?: string) => {
     if (!iso) return "—";
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return "—";
+    const zone = weatherTimeZone || familyTimeZone;
+    const d = instantFromNaiveLocal(iso, zone);
+    if (!d) return "—";
     return formatTimeInZone(d, displayTimeZone);
   };
   const clockSunrise = formatSunClock(sunriseIso);
@@ -732,52 +753,71 @@ function ClockWidget({
         </button>
       </div>
       {!collapsed ? (
-        <div className="mt-3 flex min-h-[2.75rem] items-center justify-between gap-4 sm:min-h-[3rem]">
-          <p className="shrink-0 text-3xl font-semibold leading-none tabular-nums text-white sm:text-4xl">
-            {clockTime}
-            <span className="ml-2 align-baseline text-base font-medium text-slate-400 sm:text-lg">
-              {clockZoneLabel}
-            </span>
-          </p>
-          <div className="flex min-w-0 flex-col items-end justify-center gap-1 text-right leading-tight">
-            <p className="truncate text-sm uppercase tracking-wide text-slate-300 sm:text-base">
+        <div className="mt-3 flex flex-col gap-2">
+          <div className="flex min-h-[2.75rem] flex-wrap items-end justify-between gap-x-3 gap-y-1 sm:min-h-[3rem]">
+            <p className="shrink-0 text-3xl font-semibold leading-none tabular-nums text-white sm:text-4xl">
+              {clockTime}
+              <span className="ml-2 align-baseline text-base font-medium text-slate-400 sm:text-lg">
+                {clockZoneLabel}
+              </span>
+            </p>
+            <p className="text-right text-sm uppercase tracking-wide text-slate-300 sm:text-base">
               {clockDate}
             </p>
-            <div className="flex items-center justify-end gap-3 tabular-nums text-sm font-medium text-slate-200 sm:gap-4 sm:text-base">
-              <span className="inline-flex items-center gap-1.5" title="Sunrise">
-                <svg
-                  aria-hidden
-                  viewBox="0 0 24 24"
-                  className="h-4 w-4 shrink-0 text-amber-300 sm:h-5 sm:w-5"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M12 3v4M4.2 10.2l2.8 2.8M19.8 10.2l-2.8 2.8M3 17h18M8 21h8" />
-                  <circle cx="12" cy="14" r="4" />
-                </svg>
-                {clockSunrise}
-              </span>
-              <span className="inline-flex items-center gap-1.5" title="Sunset">
-                <svg
-                  aria-hidden
-                  viewBox="0 0 24 24"
-                  className="h-4 w-4 shrink-0 text-indigo-300 sm:h-5 sm:w-5"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M17 18H7M12 9V3M4.2 15.8l2.8-2.8M19.8 15.8l-2.8-2.8" />
-                  <path d="M6 21h12" />
-                </svg>
-                {clockSunset}
-              </span>
-            </div>
           </div>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 tabular-nums text-sm font-medium text-slate-200 sm:text-base">
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap" title="Sunrise">
+              <svg
+                aria-hidden
+                viewBox="0 0 24 24"
+                className="h-4 w-4 shrink-0 text-amber-300 sm:h-5 sm:w-5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M12 3v4M4.2 10.2l2.8 2.8M19.8 10.2l-2.8 2.8M3 17h18M8 21h8" />
+                <circle cx="12" cy="14" r="4" />
+              </svg>
+              {clockSunrise}
+            </span>
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap" title="Sunset">
+              <svg
+                aria-hidden
+                viewBox="0 0 24 24"
+                className="h-4 w-4 shrink-0 text-indigo-300 sm:h-5 sm:w-5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M17 18H7M12 9V3M4.2 15.8l2.8-2.8M19.8 15.8l-2.8-2.8" />
+                <path d="M6 21h12" />
+              </svg>
+              {clockSunset}
+            </span>
+          </div>
+        </div>
+      ) : null}
+      {showTimeZoneSwitch ? (
+        <div className="mt-3 flex flex-col gap-2">
+          <TimeZoneSwitch
+            compact
+            preferFamily={preferFamily}
+            onPreferFamily={onPreferFamily}
+            browserTimeZone={browserTimeZone}
+            familyTimeZone={familyTimeZone}
+            now={now}
+          />
+          {!collapsed ? (
+            <p className="text-xs text-slate-400 sm:text-sm">
+              {preferFamily
+                ? `My time is ${formatTimeInZone(now, browserTimeZone)} ${shortTimeZoneName(now, browserTimeZone)}.`
+                : `Pacific is ${formatTimeInZone(now, familyTimeZone)} ${shortTimeZoneName(now, familyTimeZone)}.`}
+            </p>
+          ) : null}
         </div>
       ) : null}
     </section>
@@ -798,6 +838,7 @@ function WeatherWidget({
   todayForecast,
   hourlyNext18,
   sunByDate,
+  weatherTimeZone,
 }: {
   collapsed: boolean;
   onToggleCollapse: () => void;
@@ -816,6 +857,7 @@ function WeatherWidget({
   todayForecast: DailyForecast | undefined;
   hourlyNext18: WeatherHourlyPoint[] | undefined;
   sunByDate: Record<string, SunTimes> | undefined;
+  weatherTimeZone?: string;
 }) {
   const [now, setNow] = useState(() => new Date());
   const documentVisible = useDocumentVisible();
@@ -836,12 +878,12 @@ function WeatherWidget({
   }, [documentVisible]);
 
   const weatherIconIsNight = useMemo(
-    () => isNightForWeatherIcon(now, sunByDate),
-    [now, sunByDate],
+    () => isNightForWeatherIcon(now, sunByDate, weatherTimeZone),
+    [now, sunByDate, weatherTimeZone],
   );
   const weatherDayParts = useMemo(
-    () => summarizeWeatherDayParts(hourlyNext18, now, 3),
-    [hourlyNext18, now],
+    () => summarizeWeatherDayParts(hourlyNext18, now, 3, weatherTimeZone),
+    [hourlyNext18, now, weatherTimeZone],
   );
 
   return (
@@ -1153,24 +1195,25 @@ function IsolatedDefaultTextInput({
   );
 }
 
-function toInputValue(isoOrDate: string): string {
-  const d = new Date(isoOrDate);
-  if (Number.isNaN(d.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+function toInputValue(isoOrDate: string, timeZone: string): string {
+  return datetimeLocalInZone(isoOrDate, timeZone);
 }
 
-function initialNewEventRange(forDay?: Date) {
-  const dayKey = dateKeyLocal(forDay ?? new Date());
-  if (dayKey === dateKeyLocal(new Date())) {
+function initialNewEventRange(timeZone: string, forDay?: Date) {
+  const todayKey = dateKeyInTimeZone(new Date(), timeZone);
+  const dayKey = forDay ? dateKeyInTimeZone(forDay, timeZone) : todayKey;
+  if (dayKey === todayKey) {
     const s = new Date();
     s.setMinutes(Math.ceil(s.getMinutes() / 15) * 15, 0, 0);
     const e = new Date(s.getTime() + 60 * 60 * 1000);
-    return { start: toInputValue(s.toISOString()), end: toInputValue(e.toISOString()) };
+    return {
+      start: toInputValue(s.toISOString(), timeZone),
+      end: toInputValue(e.toISOString(), timeZone),
+    };
   }
   return {
-    start: dateKeyToDatetimeLocal(dayKey, 9, 0),
-    end: dateKeyToDatetimeLocal(dayKey, 10, 0),
+    start: datetimeLocalForDateKey(dayKey, 9, 0),
+    end: datetimeLocalForDateKey(dayKey, 10, 0),
   };
 }
 
@@ -1262,12 +1305,6 @@ function eventMeetUrl(ev: CalendarEvent): string | null {
   return any?.uri ?? null;
 }
 
-function dateKeyToDatetimeLocal(key: string, hour: number, minute: number): string {
-  const d = parseLocalDateKey(key);
-  d.setHours(hour, minute, 0, 0);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(hour)}:${pad(minute)}`;
-}
 
 /** Prefer a calendar named "Berkeley" when picking a default from the list. */
 function pickDefaultCalendarId(options: CalendarOption[]): string {
@@ -1533,7 +1570,9 @@ export const Board = memo(function Board({
   const editSummaryRef = useRef<HTMLInputElement | null>(null);
   const [editSummaryKey, setEditSummaryKey] = useState(0);
   const [editSummaryInitial, setEditSummaryInitial] = useState("");
-  const [newTimes, setNewTimes] = useState(() => initialNewEventRange());
+  const [newTimes, setNewTimes] = useState(() =>
+    initialNewEventRange(FAMILY_TIME_ZONE),
+  );
   const [newAllDay, setNewAllDay] = useState(false);
   const [newRepeat, setNewRepeat] = useState<BoardRepeat>("none");
   const [newInterval, setNewInterval] = useState(1);
@@ -1584,7 +1623,10 @@ export const Board = memo(function Board({
     onBusyChange: onScrollBusyChange,
     enabled: Boolean(status?.googleLinked),
   });
-  const fetchIso = useMemo(() => rangeKeysToIso(rangeKeys), [rangeKeys]);
+  const fetchIso = useMemo(
+    () => rangeKeysToIso(rangeKeys, displayTz.displayTimeZone),
+    [rangeKeys, displayTz.displayTimeZone],
+  );
   const weekStarts = useMemo(() => {
     const a = startOfDay(parseLocalDateKey(rangeKeys.fromKey));
     const b = startOfDay(parseLocalDateKey(rangeKeys.toInclusiveKey));
@@ -1717,6 +1759,10 @@ export const Board = memo(function Board({
     typeof weather?.sunriseToday === "string" ? weather.sunriseToday : undefined;
   const sunsetToday =
     typeof weather?.sunsetToday === "string" ? weather.sunsetToday : undefined;
+  const weatherTimeZone =
+    typeof weather?.timezone === "string" && weather.timezone !== "auto"
+      ? weather.timezone
+      : FAMILY_TIME_ZONE;
 
   const [nightGreyscale, setNightGreyscale] = useState(false);
   useEffect(() => {
@@ -1726,7 +1772,7 @@ export const Board = memo(function Board({
         return;
       }
       const now = new Date();
-      const key = dateKeyLocal(now);
+      const key = forecastDateKey(now, weatherTimeZone);
       const byDate = weather?.sunByDate as Record<string, SunTimes> | undefined;
       const sun = byDate?.[key];
       setNightGreyscale(
@@ -1735,6 +1781,7 @@ export const Board = memo(function Board({
           sun?.sunrise ?? sunriseToday,
           sun?.sunset ?? sunsetToday,
           nightWindow,
+          weatherTimeZone,
         ),
       );
     }
@@ -1749,7 +1796,15 @@ export const Board = memo(function Board({
       window.clearInterval(nid);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [nightModeEnabled, nightWindow, sunriseToday, sunsetToday, weather, pollsActive]);
+  }, [
+    nightModeEnabled,
+    nightWindow,
+    sunriseToday,
+    sunsetToday,
+    weather,
+    weatherTimeZone,
+    pollsActive,
+  ]);
 
   useEffect(() => {
     if (!pollsActive) return;
@@ -2949,39 +3004,37 @@ export const Board = memo(function Board({
   const openNewEventModal = useCallback((forDay?: Date) => {
     setNewSummaryKey((k) => k + 1);
     setNewAllDay(false);
-    setNewTimes(initialNewEventRange(forDay));
+    setNewTimes(initialNewEventRange(displayTz.displayTimeZone, forDay));
     setNewRepeat("none");
     setNewInterval(1);
     setNewByDay([]);
     setNewUntil("");
     setNewEventOpen(true);
-  }, []);
+  }, [displayTz.displayTimeZone]);
 
   function onNewAllDayChange(checked: boolean) {
     if (checked) {
       setNewTimes((t) => {
-        const s = new Date(t.start);
-        const e = new Date(t.end);
-        const startKey = Number.isNaN(s.getTime())
-          ? dateKeyLocal(new Date())
-          : dateKeyLocal(s);
-        let endKey = Number.isNaN(e.getTime()) ? startKey : dateKeyLocal(e);
-        if (parseLocalDateKey(endKey) < parseLocalDateKey(startKey)) endKey = startKey;
-        return { start: startKey, end: endKey };
+        const startKey = t.start.trim().slice(0, 10);
+        const endKeyRaw = t.end.trim().slice(0, 10);
+        const safeStart = DATE_KEY_RE.test(startKey)
+          ? startKey
+          : dateKeyInTimeZone(new Date(), displayTz.displayTimeZone);
+        let endKey = DATE_KEY_RE.test(endKeyRaw) ? endKeyRaw : safeStart;
+        if (endKey < safeStart) endKey = safeStart;
+        return { start: safeStart, end: endKey };
       });
     } else {
       setNewTimes((t) => {
         const sk = t.start.trim();
         const ek = t.end.trim();
         if (!DATE_KEY_RE.test(sk) || !DATE_KEY_RE.test(ek)) {
-          return initialNewEventRange();
+          return initialNewEventRange(displayTz.displayTimeZone);
         }
-        const startD = parseLocalDateKey(sk);
-        const lastD = parseLocalDateKey(ek);
-        const last = lastD < startD ? startD : lastD;
+        const last = ek < sk ? sk : ek;
         return {
-          start: dateKeyToDatetimeLocal(dateKeyLocal(startD), 9, 0),
-          end: dateKeyToDatetimeLocal(dateKeyLocal(last), 10, 0),
+          start: datetimeLocalForDateKey(sk, 9, 0),
+          end: datetimeLocalForDateKey(last, 10, 0),
         };
       });
     }
@@ -3012,7 +3065,7 @@ export const Board = memo(function Board({
         setMessage("End date must be on or after the start date.");
         return;
       }
-      const exclusiveEnd = dateKeyLocal(addDays(lastD, 1));
+      const exclusiveEnd = addDateKeyDays(lastInclusive, 1);
       payload = {
         summary: newSummaryRef.current?.value ?? "",
         calendarId: selectedCalendarId,
@@ -3021,10 +3074,23 @@ export const Board = memo(function Board({
         endDate: exclusiveEnd,
       };
     } else {
+      const startIso = isoFromDatetimeLocalInZone(
+        newTimes.start,
+        displayTz.displayTimeZone,
+      );
+      const endIso = isoFromDatetimeLocalInZone(
+        newTimes.end,
+        displayTz.displayTimeZone,
+      );
+      if (!startIso || !endIso) {
+        setBusy(null);
+        setMessage("Start and end must be valid times.");
+        return;
+      }
       payload = {
         summary: newSummaryRef.current?.value ?? "",
-        start: new Date(newTimes.start).toISOString(),
-        end: new Date(newTimes.end).toISOString(),
+        start: startIso,
+        end: endIso,
         calendarId: selectedCalendarId,
       };
     }
@@ -3098,19 +3164,24 @@ export const Board = memo(function Board({
     setEditAllDay(false);
     setEditSummaryInitial(ev.summary ?? "");
     setEditSummaryKey((k) => k + 1);
-    setEditStart(toInputValue(s));
-    setEditEnd(toInputValue(e));
+    setEditStart(toInputValue(s, displayTz.displayTimeZone));
+    setEditEnd(toInputValue(e, displayTz.displayTimeZone));
     return true;
   }
 
-  const openEventDetail = useCallback((ev: CalendarEvent) => {
-    if (!populateEditFields(ev)) {
-      setMessage("Could not open this event.");
-      return;
-    }
-    setEditOpen(ev);
-    setEventModalMode("view");
-  }, []);
+  const openEventDetail = useCallback(
+    (ev: CalendarEvent) => {
+      if (!populateEditFields(ev)) {
+        setMessage("Could not open this event.");
+        return;
+      }
+      setEditOpen(ev);
+      setEventModalMode("view");
+    },
+    // populateEditFields closes over displayTz.displayTimeZone
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [displayTz.displayTimeZone],
+  );
 
   function beginEditEvent() {
     if (!editOpen) return;
@@ -3331,7 +3402,7 @@ export const Board = memo(function Board({
         setMessage("End date must be on or after the start date.");
         return;
       }
-      const exclusiveEnd = dateKeyLocal(addDays(lastD, 1));
+      const exclusiveEnd = addDateKeyDays(lastInclusive, 1);
       patchBody = {
         summary: editSummaryRef.current?.value ?? "",
         allDay: true,
@@ -3339,10 +3410,23 @@ export const Board = memo(function Board({
         endDate: exclusiveEnd,
       };
     } else {
+      const startIso = isoFromDatetimeLocalInZone(
+        editStart,
+        displayTz.displayTimeZone,
+      );
+      const endIso = isoFromDatetimeLocalInZone(
+        editEnd,
+        displayTz.displayTimeZone,
+      );
+      if (!startIso || !endIso) {
+        setBusy(null);
+        setMessage("Start and end must be valid times.");
+        return;
+      }
       patchBody = {
         summary: editSummaryRef.current?.value ?? "",
-        start: new Date(editStart).toISOString(),
-        end: new Date(editEnd).toISOString(),
+        start: startIso,
+        end: endIso,
       };
     }
 
@@ -4532,8 +4616,14 @@ export const Board = memo(function Board({
                   collapsed={collapsedWidgets.clock}
                   onToggleCollapse={() => toggleWidgetCollapse("clock")}
                   displayTimeZone={displayTz.displayTimeZone}
+                  familyTimeZone={displayTz.familyTimeZone}
+                  browserTimeZone={displayTz.browserTimeZone}
+                  showTimeZoneSwitch={displayTz.showTimeZoneSwitch}
+                  preferFamily={displayTz.preferFamily}
+                  onPreferFamily={displayTz.setPreferFamily}
                   sunriseIso={sunriseToday}
                   sunsetIso={sunsetToday}
+                  weatherTimeZone={weatherTimeZone}
                 />
               ),
               weather: (
@@ -4547,6 +4637,7 @@ export const Board = memo(function Board({
                   todayForecast={todayForecast}
                   hourlyNext18={hourlyNext18}
                   sunByDate={weatherSunByDate}
+                  weatherTimeZone={weatherTimeZone}
                 />
               ),
               catlink: (
