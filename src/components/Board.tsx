@@ -5,6 +5,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -92,6 +93,12 @@ import {
   type BoardWidgetKey,
   type BoardWidgetLayout,
 } from "@/lib/board-widget-layout";
+import {
+  boardSnapshotScope,
+  calendarSnapshotMatches,
+  readBoardSnapshotCache,
+  writeBoardSnapshotCache,
+} from "@/lib/board-snapshot-cache";
 import { reportBoardObs, timedFetch } from "@/lib/obs-client";
 import {
   isSpotifyUnreachableNotice,
@@ -235,6 +242,10 @@ function spotifyPollErrorNotice(error: string | undefined): string | null {
 function clearSpotifyUnreachableNotice(prev: string | null): string | null {
   return isSpotifyUnreachableNotice(prev) ? null : prev;
 }
+
+/** Layout effect on the client; useEffect during SSR so React does not warn. */
+const useClientLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 const AUTH_STATUS_CACHE_KEY = "familyboard_auth_status_v1";
 const authStatusCacheListeners = new Set<() => void>();
@@ -905,15 +916,7 @@ function WeatherWidget({
       </div>
       {collapsed || !statusReady ? null : !configured ? (
         <p className="mt-3 text-base text-slate-400 sm:text-lg">
-          Set{" "}
-          <code className="rounded bg-slate-800 px-1 py-0.5 text-slate-200">
-            WEATHER_LAT
-          </code>{" "}
-          and{" "}
-          <code className="rounded bg-slate-800 px-1 py-0.5 text-slate-200">
-            WEATHER_LON
-          </code>
-          .
+          Weather isn&apos;t set up on this server yet.
         </p>
       ) : current ? (
         <div className="mt-2 space-y-2">
@@ -1785,6 +1788,77 @@ export const Board = memo(function Board({
   const fetchBoardRef = useRef<(signal?: AbortSignal) => Promise<void>>(
     async () => {},
   );
+  const snapshotWriteReadyRef = useRef(false);
+  useClientLayoutEffect(() => {
+    const auth = status ?? readCachedAuthStatus();
+    const cached = readBoardSnapshotCache(
+      boardSnapshotScope(auth?.signedInGoogle?.email),
+    );
+    snapshotWriteReadyRef.current = true;
+    if (!cached) return;
+
+    if (cached.widgetLayout) {
+      const nextLayout = normalizeBoardWidgetLayout(cached.widgetLayout);
+      widgetEnabledRef.current = nextLayout.enabled;
+      setWidgetLayout(nextLayout);
+    }
+    if (cached.selectedCalendarId) {
+      setSelectedCalendarId(cached.selectedCalendarId);
+    }
+    if (Array.isArray(cached.calendars)) {
+      setCalendars(cached.calendars as CalendarOption[]);
+    }
+    if (
+      calendarSnapshotMatches(
+        cached,
+        rangeKeys.fromKey,
+        rangeKeys.toInclusiveKey,
+        cached.selectedCalendarId,
+      )
+    ) {
+      if (Array.isArray(cached.events)) {
+        setEvents(cached.events as CalendarEvent[]);
+      }
+      if (Array.isArray(cached.todayEvents)) {
+        setTodayEvents(cached.todayEvents as CalendarEvent[]);
+      }
+    }
+    if (cached.weather && typeof cached.weather === "object") {
+      setWeather(cached.weather);
+    }
+    if (Array.isArray(cached.areas)) {
+      setAreas(cached.areas as HueArea[]);
+    }
+    if (typeof cached.hueAnyLightOn === "boolean") {
+      setHueAnyLightOn(cached.hueAnyLightOn);
+    }
+    if (cached.hueError === null || typeof cached.hueError === "string") {
+      setHueError(cached.hueError ?? null);
+    }
+    if (typeof cached.hueNeedsPair === "boolean") {
+      setHueNeedsPair(cached.hueNeedsPair);
+    }
+    if (cached.catlink && typeof cached.catlink === "object") {
+      setCatlink(cached.catlink as CatlinkSnapshot);
+    }
+    if (cached.petlibro && typeof cached.petlibro === "object") {
+      setPetlibro(cached.petlibro as PetlibroSnapshot);
+    }
+    if (cached.indoorClimate && typeof cached.indoorClimate === "object") {
+      setIndoorClimate(cached.indoorClimate as IndoorClimate);
+    }
+    if (cached.presence && typeof cached.presence === "object") {
+      setPresence(cached.presence as PresenceSnapshot);
+    }
+    if (cached.spotifyPlayback && typeof cached.spotifyPlayback === "object") {
+      setSpotifyPlayback(cached.spotifyPlayback as SpotifyPlayback);
+      spotifyPlaybackFetchedAtRef.current = cached.savedAt;
+    }
+    if (Array.isArray(cached.spotifyDevices)) {
+      setSpotifyDevices(cached.spotifyDevices as SpotifyDevice[]);
+    }
+    // Paint last-good payloads once per mount; live polls revalidate.
+  }, []);
   useEffect(() => {
     widgetEnabledRef.current = widgetLayout.enabled;
   }, [widgetLayout.enabled]);
@@ -2464,6 +2538,56 @@ export const Board = memo(function Board({
   useEffect(() => {
     fetchBoardRef.current = fetchBoard;
   }, [fetchBoard]);
+
+  useEffect(() => {
+    if (!snapshotWriteReadyRef.current || status === null) return;
+    const id = window.setTimeout(() => {
+      writeBoardSnapshotCache({
+        v: 1,
+        savedAt: Date.now(),
+        scope: boardSnapshotScope(status.signedInGoogle?.email),
+        fromKey: rangeKeys.fromKey,
+        toInclusiveKey: rangeKeys.toInclusiveKey,
+        selectedCalendarId,
+        widgetLayout,
+        calendars,
+        events,
+        todayEvents,
+        weather,
+        areas,
+        hueAnyLightOn,
+        hueError,
+        hueNeedsPair,
+        catlink,
+        petlibro,
+        indoorClimate,
+        presence,
+        spotifyPlayback,
+        spotifyDevices,
+      });
+    }, 200);
+    return () => window.clearTimeout(id);
+  }, [
+    status,
+    rangeKeys.fromKey,
+    rangeKeys.toInclusiveKey,
+    selectedCalendarId,
+    widgetLayout,
+    calendars,
+    events,
+    todayEvents,
+    weather,
+    areas,
+    hueAnyLightOn,
+    hueError,
+    hueNeedsPair,
+    catlink,
+    petlibro,
+    indoorClimate,
+    presence,
+    spotifyPlayback,
+    spotifyDevices,
+  ]);
 
   useEffect(() => {
     if (!pollsActive) return;
@@ -4124,15 +4248,7 @@ export const Board = memo(function Board({
             </div>
             {status === null ? null : !status.googleConfigured ? (
               <p className="mt-4 text-base text-slate-400 sm:text-lg">
-                Set{" "}
-                <code className="rounded bg-slate-800 px-1 py-0.5 text-slate-200">
-                  GOOGLE_CLIENT_ID
-                </code>{" "}
-                and{" "}
-                <code className="rounded bg-slate-800 px-1 py-0.5 text-slate-200">
-                  GOOGLE_CLIENT_SECRET
-                </code>{" "}
-                on the server, then restart the app.
+                Calendar isn&apos;t connected on this server yet.
               </p>
             ) : null}
             {status !== null && status.googleConfigured && !status.googleLinked ? (
@@ -4587,15 +4703,7 @@ export const Board = memo(function Board({
                         {busy === "catlink-link" ? "Linking…" : "Link Catlink"}
                       </button>
                       <p className="text-xs text-slate-500 sm:text-sm">
-                        Or set{" "}
-                        <code className="rounded bg-slate-800 px-1 py-0.5 text-slate-300">
-                          CATLINK_PHONE
-                        </code>{" "}
-                        and{" "}
-                        <code className="rounded bg-slate-800 px-1 py-0.5 text-slate-300">
-                          CATLINK_PASSWORD
-                        </code>{" "}
-                        in env for automatic login.
+                        Link with the Catlink app phone and password.
                       </p>
                     </div>
                   ) : catlink ? (
@@ -4827,15 +4935,7 @@ export const Board = memo(function Board({
                         {busy === "petlibro-link" ? "Linking…" : "Link Petlibro"}
                       </button>
                       <p className="text-xs text-slate-500 sm:text-sm">
-                        Or set{" "}
-                        <code className="rounded bg-slate-800 px-1 py-0.5 text-slate-300">
-                          PETLIBRO_EMAIL
-                        </code>{" "}
-                        and{" "}
-                        <code className="rounded bg-slate-800 px-1 py-0.5 text-slate-300">
-                          PETLIBRO_PASSWORD
-                        </code>{" "}
-                        in env.
+                        Link with the Petlibro account email and password.
                       </p>
                     </div>
                   ) : petlibro?.error ? (
@@ -5004,15 +5104,7 @@ export const Board = memo(function Board({
                   </div>
                   {collapsedWidgets.spotify || status === null ? null : !status.spotifyConfigured ? (
                     <p className="mt-3 text-base text-slate-400 sm:text-lg">
-                      Set{" "}
-                      <code className="rounded bg-slate-800 px-1 py-0.5 text-slate-200">
-                        SPOTIFY_CLIENT_ID
-                      </code>{" "}
-                      and{" "}
-                      <code className="rounded bg-slate-800 px-1 py-0.5 text-slate-200">
-                        SPOTIFY_CLIENT_SECRET
-                      </code>
-                      .
+                      Spotify isn&apos;t set up on this server yet.
                     </p>
                   ) : !status.spotifyLinked ? (
                     <div className="mt-3 space-y-3">
@@ -5320,7 +5412,7 @@ export const Board = memo(function Board({
                       <p>
                         {status.hueBridgeIp
                           ? `Bridge address on file: ${status.hueBridgeIp}. `
-                          : "No bridge address yet — Find bridge looks it up on the LAN (or set HUE_BRIDGE_IP). "}
+                          : "No bridge address yet — Find bridge looks it up on the home network. "}
                         Press the{" "}
                         <span className="font-medium text-white">link</span> button on
                         the bridge, then pair within about 30 seconds.
@@ -5589,15 +5681,7 @@ export const Board = memo(function Board({
                   </div>
                   {collapsedWidgets.nest || status === null ? null : !status.googleConfigured ? (
                     <p className="mt-3 text-base text-slate-400 sm:text-lg">
-                      Set{" "}
-                      <code className="rounded bg-slate-800 px-1 py-0.5 text-slate-200">
-                        GOOGLE_CLIENT_ID
-                      </code>{" "}
-                      and{" "}
-                      <code className="rounded bg-slate-800 px-1 py-0.5 text-slate-200">
-                        GOOGLE_CLIENT_SECRET
-                      </code>
-                      .
+                      Google isn&apos;t connected on this server yet.
                     </p>
                   ) : !status.googleLinked ? (
                     <div className="mt-3 space-y-3">
@@ -5613,11 +5697,7 @@ export const Board = memo(function Board({
                     </div>
                   ) : !status.nestConfigured ? (
                     <p className="mt-3 text-base text-slate-400 sm:text-lg">
-                      Set{" "}
-                      <code className="rounded bg-slate-800 px-1 py-0.5 text-slate-200">
-                        GOOGLE_NEST_PROJECT_ID
-                      </code>{" "}
-                      to enable Nest indoor readings.
+                      Nest indoor readings aren&apos;t set up on this server yet.
                     </p>
                   ) : indoorClimate?.hasData ? (
                     <div className="mt-3 space-y-3">

@@ -15,7 +15,8 @@ Feature: WikiLLM AI tab
   Scenario: Assistant setup when Gemini is missing
     Given auth status has geminiConfigured false
     When I open the AI tab
-    Then the assistant panel shows setup copy mentioning GEMINI_API_KEY
+    Then the assistant panel shows plain-language setup copy that the assistant isn't set up on this server yet
+    And I do not see the env KEY name GEMINI_API_KEY
 
   Scenario: Single assistant prompt
     Given auth status has geminiConfigured true

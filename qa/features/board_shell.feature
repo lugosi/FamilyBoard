@@ -35,6 +35,23 @@ Feature: Board shell and access gate
     Then useSyncExternalStore restores the cached flags so configured widgets skip setup copy
     And a live status poll still refreshes the cache (equality-skipped when unchanged)
 
+  Scenario: Family board setup copy stays in plain language
+    Given the board shell is visible on the Board tab
+    And GET "/api/auth/status" has returned
+    When a widget or the calendar is unconfigured on this server
+    Then I see plain-language setup copy such as "isn't set up" or "isn't connected"
+    And I do not see env KEY names such as WEATHER_LAT, GOOGLE_CLIENT_ID, SPOTIFY_CLIENT_ID, CATLINK_PHONE, PETLIBRO_EMAIL, HUE_BRIDGE_IP, or GOOGLE_NEST_PROJECT_ID
+    And Settings may still name those server env vars for the operator
+
+  Scenario: Reload paints the last board snapshot then refreshes
+    Given the Board tab has already loaded live calendar and widget payloads
+    And localStorage holds familyboard_board_snapshot_v1 for this wall or signed-in scope
+    When I reload "/" in the same browser
+    Then the Board paints the cached calendar / widget snapshot before the next poll finishes
+    And calendar events restore only when the cached range and selected calendar match
+    And a live Board poll still refreshes those payloads (equality-skipped when unchanged)
+    And the snapshot cache does not store passwords or link-form drafts
+
   Scenario: Locked root shows public FamilyBoard landing
     Given Google Sign-In unlock is configured (BOARD_GOOGLE_ALLOWLIST is set)
     And I do not have a valid fb_user cookie

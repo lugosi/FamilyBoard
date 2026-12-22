@@ -457,6 +457,45 @@ function readInitialView(): AiSubView {
 
 const subscribeNoop = () => () => {};
 
+const WIKI_AUTH_STATUS_CACHE_KEY = "familyboard_auth_status_v1";
+let cachedWikiAuthStatusMemory: { raw: string | null; parsed: Status | null } = {
+  raw: null,
+  parsed: null,
+};
+
+function isWikiAuthStatusShape(value: unknown): value is Status {
+  if (!value || typeof value !== "object") return false;
+  return typeof (value as { geminiConfigured?: unknown }).geminiConfigured === "boolean";
+}
+
+function readCachedWikiAuthStatus(): Status | null {
+  try {
+    if (typeof window === "undefined") return null;
+    const raw = sessionStorage.getItem(WIKI_AUTH_STATUS_CACHE_KEY);
+    if (raw === cachedWikiAuthStatusMemory.raw) {
+      return cachedWikiAuthStatusMemory.parsed;
+    }
+    if (!raw) {
+      cachedWikiAuthStatusMemory = { raw: null, parsed: null };
+      return null;
+    }
+    const parsed: unknown = JSON.parse(raw);
+    const valid = isWikiAuthStatusShape(parsed) ? parsed : null;
+    cachedWikiAuthStatusMemory = { raw, parsed: valid };
+    return valid;
+  } catch {
+    return null;
+  }
+}
+
+function subscribeWikiAuthStatusCache() {
+  return () => {};
+}
+
+function getWikiAuthStatusServerSnapshot(): Status | null {
+  return null;
+}
+
 async function parseJsonSafe<T>(res: Response): Promise<T> {
   const ct = res.headers.get("content-type") ?? "";
   if (ct.toLowerCase().includes("application/json")) {
@@ -586,7 +625,13 @@ export const WikiLlm = memo(function WikiLlm({
   }) => void;
 }) {
   const isOverlay = variant === "overlay";
-  const [status, setStatus] = useState<Status | null>(null);
+  const [liveStatus, setLiveStatus] = useState<Status | null>(null);
+  const cachedStatus = useSyncExternalStore(
+    subscribeWikiAuthStatusCache,
+    readCachedWikiAuthStatus,
+    getWikiAuthStatusServerSnapshot,
+  );
+  const status = liveStatus ?? cachedStatus;
   const [messages, setMessages] = useState<GmailMessage[]>([]);
   const [chat, setChat] = useState<ChatTurn[]>([]);
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -888,7 +933,7 @@ export const WikiLlm = memo(function WikiLlm({
       const statusRes = await fetch("/api/auth/status", { signal: signalArg });
       const statusJson = (await statusRes.json()) as Status;
       if (signalArg?.aborted) return;
-      setStatus(statusJson);
+      setLiveStatus(statusJson);
       setUxActor({
         email: statusJson.signedInGoogle?.email ?? null,
         signedIn: Boolean(statusJson.signedInGoogle?.email),
@@ -2202,10 +2247,13 @@ export const WikiLlm = memo(function WikiLlm({
                   </section>
               </div>
             </div>
-          ) : !status?.geminiConfigured ? (
+          ) : status === null ? (
             <p className="m-auto max-w-lg px-6 text-center text-lg text-slate-300">
-              Set <code className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-100">GEMINI_API_KEY</code> to
-              chat. Link Google for calendar and inbox.
+              Loading assistant…
+            </p>
+          ) : !status.geminiConfigured ? (
+            <p className="m-auto max-w-lg px-6 text-center text-lg text-slate-300">
+              The assistant isn&apos;t set up on this server yet. Link Google for calendar and inbox.
             </p>
           ) : (
             <>
