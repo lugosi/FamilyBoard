@@ -3,8 +3,9 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { WeatherIcon } from "@/components/WeatherIcon";
 import {
-  addDays,
   allDayEventsForCompactDay,
+  dateForDisplayDay,
+  dateKeyForWeekIndex,
   dateKeyLocal,
   displayInstantForTimedOnDay,
   eventBarClass,
@@ -13,6 +14,11 @@ import {
   getEventBounds,
   timedEventsForCompactDay,
   type GEvent,
+} from "@/lib/calendar-layout";
+import {
+  formatDateKeyMonthDay,
+  formatDateKeyWeekday,
+  isWeekendDateKey,
 } from "@/lib/calendar-layout";
 import type { DailyForecast } from "@/lib/weather";
 
@@ -47,8 +53,6 @@ type DayBucket = {
   total: number;
 };
 
-const WEEKDAY_SHORT = new Intl.DateTimeFormat(undefined, { weekday: "short" });
-
 export function CompactCalendarAgenda({
   weekStarts,
   events,
@@ -71,8 +75,8 @@ export function CompactCalendarAgenda({
     const seen = new Set<string>();
     for (const ws of weekStarts) {
       for (let i = 0; i < 7; i += 1) {
-        const day = addDays(ws, i);
-        const key = dateKeyLocal(day);
+        const key = dateKeyForWeekIndex(ws, i);
+        const day = dateForDisplayDay(key, timeZone);
         if (seen.has(key)) continue;
         seen.add(key);
         const allDay = allDayEventsForCompactDay(events, day, timeZone);
@@ -195,10 +199,10 @@ export function CompactCalendarAgenda({
                       : "text-slate-400"
                 }`}
               >
-                {WEEKDAY_SHORT.format(d.day)}
+                {formatDateKeyWeekday(d.key)}
               </span>
               <span className="text-base font-bold leading-tight tabular-nums">
-                {d.day.getDate()}
+                {Number(d.key.slice(8, 10))}
               </span>
               {fc ? (
                 <WeatherIcon
@@ -230,7 +234,7 @@ export function CompactCalendarAgenda({
         ) : (
           visibleDays.map(({ day, key, allDay, timed, total }) => {
             const today = key === todayKey;
-            const weekend = day.getDay() === 0 || day.getDay() === 6;
+            const weekend = isWeekendDateKey(key);
             const forecast = dailyForecastByDate?.[key];
             return (
               <div
@@ -248,17 +252,14 @@ export function CompactCalendarAgenda({
                         today ? "text-sky-300" : "text-slate-500"
                       }`}
                     >
-                      {day.toLocaleDateString(undefined, { weekday: "short" })}
+                      {formatDateKeyWeekday(key)}
                     </span>
                     <span
                       className={`mt-0.5 inline-flex w-fit items-center rounded-full px-2 py-0.5 text-lg font-semibold tabular-nums ${
                         today ? "bg-blue-600 text-white" : "text-slate-200"
                       }`}
                     >
-                      {day.toLocaleDateString(undefined, {
-                        month: "short",
-                        day: "numeric",
-                      })}
+                      {formatDateKeyMonthDay(key)}
                     </span>
                   </div>
                   {forecast ? (

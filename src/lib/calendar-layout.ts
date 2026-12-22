@@ -1,7 +1,10 @@
 import type { calendar_v3 } from "googleapis";
 import {
+  addDateKeyDays,
   dateKeyInTimeZone,
+  dateKeySpanDays,
   formatTimeInZone,
+  startOfWeekMondayDateKey,
   zonedDateTime,
   zonedMidnight,
 } from "./display-timezone";
@@ -111,11 +114,10 @@ export function defaultCalendarRangeKeys(
 ): CalendarRangeKeys {
   const now = new Date();
   const todayKey = timeZone ? dateKeyInTimeZone(now, timeZone) : dateKeyLocal(now);
-  const ws = startOfWeekMonday(parseLocalDateKey(todayKey));
-  ws.setHours(0, 0, 0, 0);
+  const fromKey = startOfWeekMondayDateKey(todayKey);
   return {
-    fromKey: dateKeyLocal(ws),
-    toInclusiveKey: dateKeyLocal(addDays(ws, 7 * weeksAhead - 1)),
+    fromKey,
+    toInclusiveKey: addDateKeyDays(fromKey, 7 * weeksAhead - 1),
   };
 }
 
@@ -124,11 +126,8 @@ export function isDefaultWeeksRange(
   keys: CalendarRangeKeys,
   weeks = DEFAULT_HOME_CALENDAR_WEEKS,
 ): boolean {
-  const from = startOfDay(parseLocalDateKey(keys.fromKey));
-  const to = startOfDay(parseLocalDateKey(keys.toInclusiveKey));
-  if (dateKeyLocal(startOfWeekMonday(from)) !== keys.fromKey) return false;
-  const spanDays = Math.round((to.getTime() - from.getTime()) / MS_DAY);
-  return spanDays === 7 * weeks - 1;
+  if (startOfWeekMondayDateKey(keys.fromKey) !== keys.fromKey) return false;
+  return dateKeySpanDays(keys.fromKey, keys.toInclusiveKey) === 7 * weeks - 1;
 }
 
 /** Monday of the week containing `d` through last local day of that calendar month. */
@@ -161,17 +160,66 @@ export function shiftCalendarRangeByMonth(
   return calendarMonthRangeKeys(t.getFullYear(), t.getMonth());
 }
 
-export function rangeKeysToIso(keys: CalendarRangeKeys): { from: string; to: string } {
-  return rangeFromPicker(keys.fromKey, keys.toInclusiveKey);
+export function rangeKeysToIso(
+  keys: CalendarRangeKeys,
+  timeZone?: string,
+): { from: string; to: string } {
+  return rangeFromPicker(keys.fromKey, keys.toInclusiveKey, timeZone);
 }
 
-export function rangeFromPicker(fromYmd: string, toYmd: string): { from: string; to: string } {
+export function rangeFromPicker(
+  fromYmd: string,
+  toYmd: string,
+  timeZone?: string,
+): { from: string; to: string } {
+  if (timeZone) {
+    const startKey = fromYmd <= toYmd ? fromYmd : toYmd;
+    const endKey = fromYmd <= toYmd ? toYmd : fromYmd;
+    return {
+      from: zonedMidnight(startKey, timeZone).toISOString(),
+      to: zonedMidnight(addDateKeyDays(endKey, 1), timeZone).toISOString(),
+    };
+  }
   const a = startOfDay(parseLocalDateKey(fromYmd));
   const b = startOfDay(parseLocalDateKey(toYmd));
   if (b.getTime() < a.getTime()) {
     return { from: b.toISOString(), to: addDays(a, 1).toISOString() };
   }
   return { from: a.toISOString(), to: addDays(b, 1).toISOString() };
+}
+
+/** Instant that falls on `dateKey` in the display zone (for day-cell event lookup). */
+export function dateForDisplayDay(dateKey: string, timeZone?: string): Date {
+  return timeZone ? zonedMidnight(dateKey, timeZone) : parseLocalDateKey(dateKey);
+}
+
+export function dateKeyForWeekIndex(weekStart: Date, dayIndex: number): string {
+  return addDateKeyDays(dateKeyLocal(weekStart), dayIndex);
+}
+
+function utcNoonForDateKey(dateKey: string): Date {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d, 12));
+}
+
+export function formatDateKeyWeekday(dateKey: string): string {
+  return new Intl.DateTimeFormat(undefined, {
+    weekday: "short",
+    timeZone: "UTC",
+  }).format(utcNoonForDateKey(dateKey));
+}
+
+export function formatDateKeyMonthDay(dateKey: string): string {
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  }).format(utcNoonForDateKey(dateKey));
+}
+
+export function isWeekendDateKey(dateKey: string): boolean {
+  const utcDay = utcNoonForDateKey(dateKey).getUTCDay();
+  return utcDay === 0 || utcDay === 6;
 }
 
 export function eventOverlapsLocalDay(

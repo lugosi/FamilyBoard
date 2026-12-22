@@ -1,47 +1,50 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import {
   FAMILY_TIME_ZONE,
-  isBrowserInFamilyTimeZone,
-  readPreferFamilyTimeZone,
+  getBrowserTimeZoneServerSnapshot,
+  getBrowserTimeZoneSnapshot,
+  getPreferFamilyTimeZoneServerSnapshot,
+  getPreferFamilyTimeZoneSnapshot,
+  isFamilyDisplayZone,
   resolveDisplayTimeZone,
-  writePreferFamilyTimeZone,
+  setPreferFamilyTimeZone,
+  subscribeDisplayTimeZone,
 } from "@/lib/display-timezone";
 
 export function useDisplayTimeZone() {
-  const [preferFamily, setPreferFamilyState] = useState(false);
-  const [browserInFamily, setBrowserInFamily] = useState(true);
-  const [ready, setReady] = useState(false);
-
-  useEffect(() => {
-    const t = window.setTimeout(() => {
-      setPreferFamilyState(readPreferFamilyTimeZone());
-      setBrowserInFamily(isBrowserInFamilyTimeZone());
-      setReady(true);
-    }, 0);
-    return () => window.clearTimeout(t);
-  }, []);
-
+  const preferFamily = useSyncExternalStore(
+    subscribeDisplayTimeZone,
+    getPreferFamilyTimeZoneSnapshot,
+    getPreferFamilyTimeZoneServerSnapshot,
+  );
+  const browserZone = useSyncExternalStore(
+    subscribeDisplayTimeZone,
+    getBrowserTimeZoneSnapshot,
+    getBrowserTimeZoneServerSnapshot,
+  );
+  const browserInFamily = isFamilyDisplayZone(browserZone);
   const setPreferFamily = useCallback((value: boolean) => {
-    writePreferFamilyTimeZone(value);
-    setPreferFamilyState(value);
+    setPreferFamilyTimeZone(value);
   }, []);
 
-  // Until localStorage/browser zone are read, keep Pacific (home default; avoids SSR UTC flash).
-  const displayTimeZone = ready
-    ? resolveDisplayTimeZone(preferFamily)
-    : FAMILY_TIME_ZONE;
-  /** Show the Pacific toggle whenever the browser isn't already on family time, or the user forced Pacific. */
-  const showPacificToggle = ready && (!browserInFamily || preferFamily);
+  // Traveling: default to this device’s zone unless Pacific is pinned.
+  // At home, always Pacific so the wall clock matches the family calendar.
+  const displayTimeZone = browserInFamily
+    ? FAMILY_TIME_ZONE
+    : resolveDisplayTimeZone(preferFamily);
+  /** Show My time / Pacific whenever the device is away from Pacific. */
+  const showTimeZoneSwitch = !browserInFamily;
 
   return {
-    ready,
-    preferFamily,
+    preferFamily: browserInFamily ? true : preferFamily,
     setPreferFamily,
     displayTimeZone,
     familyTimeZone: FAMILY_TIME_ZONE,
+    browserTimeZone: browserZone,
     browserInFamily,
-    showPacificToggle,
+    showPacificToggle: showTimeZoneSwitch,
+    showTimeZoneSwitch,
   };
 }

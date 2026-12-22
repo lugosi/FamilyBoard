@@ -36,3 +36,29 @@ test("forecast date follows the weather timezone", () => {
   assert.equal(forecastDateKey(instant, "America/Los_Angeles"), "2026-11-29");
   assert.equal(forecastDateKey(instant, "UTC"), "2026-11-30");
 });
+
+test("naive Pacific sunset is night after 4:52pm Pacific even on a UTC clock", () => {
+  const window = { ...DEFAULT_NIGHT_WINDOW, startRule: "sun" };
+  const afterSunsetUtc = new Date("2026-11-30T01:00:00Z"); // 5:00pm PST Nov 29
+  const beforeSunsetUtc = new Date("2026-11-30T00:30:00Z"); // 4:30pm PST Nov 29
+  assert.equal(
+    isNightAt(
+      afterSunsetUtc,
+      sunrise,
+      sunset,
+      window,
+      "America/Los_Angeles",
+    ),
+    true,
+  );
+  assert.equal(
+    isNightAt(
+      beforeSunsetUtc,
+      sunrise,
+      sunset,
+      window,
+      "America/Los_Angeles",
+    ),
+    false,
+  );
+});

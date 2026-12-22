@@ -8,7 +8,8 @@ import type {
   NightStartRule,
 } from "@/lib/board-settings";
 import { nightWindowFromSettings } from "@/lib/board-settings";
-import { shortTimeZoneName } from "@/lib/display-timezone";
+import { formatTimeInZone, shortTimeZoneName } from "@/lib/display-timezone";
+import { TimeZoneSwitch } from "@/components/TimeZoneSwitch";
 import { nightModeStatusText } from "@/lib/weather";
 import { PwaInstallCard } from "@/components/PwaManager";
 import { PresenceSettingsSection } from "@/components/PresenceSettingsSection";
@@ -71,6 +72,7 @@ export function SettingsPane({ onClose }: { onClose: () => void }) {
   const [sunTimes, setSunTimes] = useState<{
     sunrise?: string;
     sunset?: string;
+    timeZone?: string;
   }>({});
 
   const loadUnlockSession = useCallback(async () => {
@@ -120,12 +122,20 @@ export function SettingsPane({ onClose }: { onClose: () => void }) {
       .then((res) => (res.ok ? res.json() : null))
       .then(
         (
-          json: { sunriseToday?: string; sunsetToday?: string } | null,
+          json: {
+            sunriseToday?: string;
+            sunsetToday?: string;
+            timezone?: string;
+          } | null,
         ) => {
           if (!json || ac.signal.aborted) return;
           setSunTimes({
             sunrise: json.sunriseToday,
             sunset: json.sunsetToday,
+            timeZone:
+              json.timezone && json.timezone !== "auto"
+                ? json.timezone
+                : undefined,
           });
         },
       )
@@ -154,6 +164,7 @@ export function SettingsPane({ onClose }: { onClose: () => void }) {
     sunTimes.sunset,
     nightWindow,
     settings?.nightMode ?? true,
+    sunTimes.timeZone,
   );
 
   const displayTimeZoneLabel = shortTimeZoneName(
@@ -247,38 +258,22 @@ export function SettingsPane({ onClose }: { onClose: () => void }) {
                   </p>
                 </div>
 
-                {displayTz.showPacificToggle ? (
-                  <section className="flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className={FIELD_LABEL} id="board-pacific-tz-label">
-                        Show Pacific time
-                      </p>
-                      <p className="text-xs text-slate-400 sm:text-sm">
-                        {displayTz.preferFamily
-                          ? `Clock and calendar use Pacific (${displayTimeZoneLabel}) for family planning.`
-                          : `Using this device’s zone (${displayTimeZoneLabel}). Turn on to match home (Pacific).`}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={displayTz.preferFamily}
-                      aria-labelledby="board-pacific-tz-label"
-                      className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${
-                        displayTz.preferFamily ? "bg-sky-500" : "bg-slate-700"
-                      }`}
-                      onClick={() =>
-                        displayTz.setPreferFamily(!displayTz.preferFamily)
-                      }
-                    >
-                      <span
-                        className={`absolute top-0.5 left-0.5 h-6 w-6 rounded-full bg-white shadow transition-transform ${
-                          displayTz.preferFamily
-                            ? "translate-x-5"
-                            : "translate-x-0"
-                        }`}
-                      />
-                    </button>
+                {displayTz.showTimeZoneSwitch ? (
+                  <section className="space-y-2">
+                    <p className={FIELD_LABEL} id="board-pacific-tz-label">
+                      Clock and calendar time
+                    </p>
+                    <TimeZoneSwitch
+                      preferFamily={displayTz.preferFamily}
+                      onPreferFamily={displayTz.setPreferFamily}
+                      browserTimeZone={displayTz.browserTimeZone}
+                      familyTimeZone={displayTz.familyTimeZone}
+                    />
+                    <p className="text-xs text-slate-400 sm:text-sm">
+                      {displayTz.preferFamily
+                        ? `Showing Pacific (${displayTimeZoneLabel}), ${formatTimeInZone(clockNow, displayTz.familyTimeZone)}. My time is ${formatTimeInZone(clockNow, displayTz.browserTimeZone)} ${shortTimeZoneName(clockNow, displayTz.browserTimeZone)}.`
+                        : `Showing my time (${displayTimeZoneLabel}). Pacific is ${formatTimeInZone(clockNow, displayTz.familyTimeZone)} ${shortTimeZoneName(clockNow, displayTz.familyTimeZone)}.`}
+                    </p>
                   </section>
                 ) : null}
 

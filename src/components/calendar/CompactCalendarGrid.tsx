@@ -10,12 +10,14 @@ import {
 } from "react";
 import { WeatherIcon } from "@/components/WeatherIcon";
 import {
-  addDays,
   bucketCompactEventsByDayKeys,
+  dateForDisplayDay,
+  dateKeyForWeekIndex,
   dateKeyLocal,
   displayInstantForTimedOnDay,
   eventColorDotClass,
   formatCompactTime,
+  formatDateKeyMonthDay,
   eventBarClass,
   type GEvent,
 } from "@/lib/calendar-layout";
@@ -122,7 +124,7 @@ export const CompactCalendarGrid = memo(function CompactCalendarGrid({
     const keys: string[] = [];
     for (const ws of weekStarts) {
       for (let i = 0; i < 7; i++) {
-        keys.push(dateKeyLocal(addDays(ws, i)));
+        keys.push(dateKeyForWeekIndex(ws, i));
       }
     }
     return keys;
@@ -137,8 +139,9 @@ export const CompactCalendarGrid = memo(function CompactCalendarGrid({
     return weekStarts.map((ws) => {
       const days: DayModel[] = [];
       for (let dayIndex = 0; dayIndex < 7; dayIndex++) {
-        const d = addDays(ws, dayIndex);
-        const key = dateKeyLocal(d);
+        const key = dateKeyForWeekIndex(ws, dayIndex);
+        const d = dateForDisplayDay(key, timeZone);
+        const dayNum = Number(key.slice(8, 10));
         const bucket = eventsByDay.get(key);
         const allDayList = bucket?.allDay ?? [];
         const visibleAllDay = allDayList.slice(0, visibleAllDayLimit);
@@ -150,14 +153,8 @@ export const CompactCalendarGrid = memo(function CompactCalendarGrid({
           day: d,
           today: key === todayKey,
           weekend: dayIndex >= 5,
-          dayLabel:
-            d.getDate() === 1
-              ? d.toLocaleDateString(undefined, {
-                  month: "short",
-                  day: "numeric",
-                })
-              : String(d.getDate()),
-          dayNum: d.getDate(),
+          dayLabel: dayNum === 1 ? formatDateKeyMonthDay(key) : String(dayNum),
+          dayNum,
           forecast: dailyForecastByDate?.[key],
           allDay: visibleAllDay.map((ev) => ({
             ev,
