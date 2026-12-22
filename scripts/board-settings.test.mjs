@@ -6,6 +6,7 @@ import {
   DEFAULT_BOARD_SETTINGS,
   DEFAULT_GEMINI_MODEL,
   GEMINI_MODEL_OPTIONS,
+  canonicalizeGeminiModelId,
   mergeBoardSettings,
   normalizeBoardSettings,
   resolveGeminiModelId,
@@ -14,6 +15,16 @@ import {
 test("default Gemini model is 3.5 flash-lite and listed", () => {
   assert.equal(DEFAULT_GEMINI_MODEL, "gemini-3.5-flash-lite");
   assert.ok(GEMINI_MODEL_OPTIONS.some((m) => m.id === DEFAULT_GEMINI_MODEL));
+  assert.ok(GEMINI_MODEL_OPTIONS.some((m) => m.id === "gemini-helium"));
+  assert.ok(!GEMINI_MODEL_OPTIONS.some((m) => m.id === "gemini-4-hydrogen"));
+});
+
+test("legacy Hydrogen ids map to Helium", () => {
+  assert.equal(canonicalizeGeminiModelId("gemini-4-hydrogen"), "gemini-helium");
+  assert.equal(
+    normalizeBoardSettings({ geminiModel: "gemini-4-hydrogen" }).geminiModel,
+    "gemini-helium",
+  );
 });
 
 test("normalizeBoardSettings falls back to defaults", () => {
@@ -58,8 +69,9 @@ test("older settings files pick up the night schedule defaults", () => {
 });
 
 test("resolveGeminiModelId: setting beats env beats default", () => {
-  assert.equal(resolveGeminiModelId({ geminiModel: "gemini-3.8-flash" }, "gemini-4-hydrogen"), "gemini-3.8-flash");
-  assert.equal(resolveGeminiModelId({ geminiModel: null }, " gemini-4-hydrogen "), "gemini-4-hydrogen");
+  assert.equal(resolveGeminiModelId({ geminiModel: "gemini-3.8-flash" }, "gemini-helium"), "gemini-3.8-flash");
+  assert.equal(resolveGeminiModelId({ geminiModel: null }, " gemini-helium "), "gemini-helium");
+  assert.equal(resolveGeminiModelId({ geminiModel: null }, "gemini-4-hydrogen"), "gemini-helium");
   assert.equal(resolveGeminiModelId({ geminiModel: null }, ""), DEFAULT_GEMINI_MODEL);
   assert.equal(resolveGeminiModelId({ geminiModel: null }, undefined), DEFAULT_GEMINI_MODEL);
 });
