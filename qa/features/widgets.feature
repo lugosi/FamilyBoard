@@ -26,7 +26,8 @@ Feature: Right-column widgets
     And Settings shows separate "Your settings" / "Wall display settings" and "Household settings" sections
     And Your/Wall settings show Night mode (toggle + start/end hours) and Privacy (away screensaver toggle)
     And when the device timezone is not Pacific, Your/Wall settings show a "My time" / "Pacific" switch for clock and calendar
-    And GET "/api/settings" returns settings (including nightMode fields and privacyAwayScreensaver), geminiModels (including Gemini Helium, not Hydrogen), themes, and settingsScope
+    And GET "/api/settings" returns settings (including nightMode fields, privacyAwayScreensaver, and geminiThinkingLevel), geminiModels (including Gemini Helium, not Hydrogen), geminiThinkingLevels, themes, and settingsScope
+    And Household settings show Gemini thinking (Auto plus Minimal / Low / Medium / High / Extra high)
     And GET "/api/presence/devices" returns people from people/members.md with IP or null
     And choosing a theme sets html[data-theme] and persists across reload (personal or wall scope)
     And Gemini model and Who's-home IP maps stay household-shared

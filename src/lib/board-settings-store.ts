@@ -43,7 +43,7 @@ async function writeSettingsFile(
   await fs.writeFile(filePath, JSON.stringify(settings, null, 2), "utf-8");
 }
 
-/** Household settings (Gemini model + wall defaults). Always the shared file. */
+/** Household settings (Gemini model + thinking + wall defaults). Always the shared file. */
 export async function readSharedBoardSettings(): Promise<BoardSettings> {
   return (
     (await readSettingsFile(path.join(getDataDir(), SETTINGS_FILE))) ?? {
@@ -54,7 +54,7 @@ export async function readSharedBoardSettings(): Promise<BoardSettings> {
 
 /**
  * Effective settings for this viewer: personal theme/night when signed in as a
- * non-wall user; Gemini model always from the shared household file.
+ * non-wall user; Gemini model and thinking always from the shared household file.
  */
 export async function readBoardSettings(
   signedInEmail?: string | null,
@@ -73,13 +73,14 @@ export async function readBoardSettings(
   return {
     ...personal,
     geminiModel: shared.geminiModel,
+    geminiThinkingLevel: shared.geminiThinkingLevel,
   };
 }
 
 /**
  * Personal viewers may change theme/night (their `*.users/` file only).
- * geminiModel always reads/writes the household `board-settings.json`.
- * Wall / unlocked writes the shared file (wall defaults + household Gemini).
+ * geminiModel and geminiThinkingLevel always read/write the household
+ * `board-settings.json`. Wall / unlocked writes the shared file.
  */
 export async function updateBoardSettings(
   patch: unknown,
@@ -101,17 +102,18 @@ export async function updateBoardSettings(
     };
 
   // Split the patch: household keys never live only on the personal file.
-  const geminiPatch =
-    patch &&
-    typeof patch === "object" &&
-    !Array.isArray(patch) &&
-    "geminiModel" in (patch as object)
-      ? { geminiModel: (patch as { geminiModel: unknown }).geminiModel }
-      : null;
+  const householdPatch =
+    patch && typeof patch === "object" && !Array.isArray(patch)
+      ? Object.fromEntries(
+          Object.entries(patch as Record<string, unknown>).filter(([key]) =>
+            HOUSEHOLD_KEY_SET.has(key),
+          ),
+        )
+      : {};
 
   let nextShared = shared;
-  if (geminiPatch) {
-    nextShared = mergeBoardSettings(shared, geminiPatch);
+  if (Object.keys(householdPatch).length > 0) {
+    nextShared = mergeBoardSettings(shared, householdPatch);
     await writeSettingsFile(path.join(getDataDir(), SETTINGS_FILE), nextShared);
   }
 
@@ -124,13 +126,18 @@ export async function updateBoardSettings(
         )
       : {};
   const merged = mergeBoardSettings(
-    { ...existing, geminiModel: nextShared.geminiModel },
+    {
+      ...existing,
+      geminiModel: nextShared.geminiModel,
+      geminiThinkingLevel: nextShared.geminiThinkingLevel,
+    },
     personalPatch,
   );
 
   const personalNext: BoardSettings = {
     ...merged,
     geminiModel: nextShared.geminiModel,
+    geminiThinkingLevel: nextShared.geminiThinkingLevel,
   };
   // Persist personal look only; Gemini always comes from the household file.
   await writeSettingsFile(personalPath, {
@@ -143,6 +150,7 @@ export async function updateBoardSettings(
     theme: personalNext.theme,
     // Mirror shared Gemini so older readers of the personal file stay coherent.
     geminiModel: nextShared.geminiModel,
+    geminiThinkingLevel: nextShared.geminiThinkingLevel,
   });
   return personalNext;
 }

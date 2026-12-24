@@ -7,9 +7,13 @@ import {
   DEFAULT_GEMINI_MODEL,
   GEMINI_MODEL_OPTIONS,
   canonicalizeGeminiModelId,
+  clampGeminiThinkingLevel,
+  geminiThinkingLevelsForModel,
   mergeBoardSettings,
   normalizeBoardSettings,
+  parseGeminiThinkingLevel,
   resolveGeminiModelId,
+  resolveGeminiThinkingLevelId,
 } from "../src/lib/board-settings.ts";
 
 test("default Gemini model is 3.5 flash-lite and listed", () => {
@@ -49,6 +53,21 @@ test("mergeBoardSettings applies valid fields and keeps current on invalid", () 
   assert.deepEqual(mergeBoardSettings(current, { theme: "bogus", geminiModel: "x" }), current);
   assert.equal(mergeBoardSettings(current, { geminiModel: null }).geminiModel, null);
   assert.equal(mergeBoardSettings(current, { geminiModel: "" }).geminiModel, null);
+  assert.equal(
+    mergeBoardSettings(current, { geminiThinkingLevel: "HIGH" }).geminiThinkingLevel,
+    "high",
+  );
+  assert.equal(
+    mergeBoardSettings(current, { geminiThinkingLevel: "nope" }).geminiThinkingLevel,
+    null,
+  );
+  assert.equal(
+    mergeBoardSettings(
+      { ...current, geminiThinkingLevel: "medium" },
+      { geminiThinkingLevel: null },
+    ).geminiThinkingLevel,
+    null,
+  );
 });
 
 test("older settings files pick up the night schedule defaults", () => {
@@ -66,6 +85,75 @@ test("older settings files pick up the night schedule defaults", () => {
   );
   assert.equal(mergeBoardSettings(settings, { nightEndTime: "21:15" }).nightEndTime, "21:15");
   assert.equal(mergeBoardSettings(settings, { nightStartRule: "noon" }).nightStartRule, "later");
+});
+
+test("thinking levels clamp to what the model accepts", () => {
+  assert.deepEqual(geminiThinkingLevelsForModel("gemini-3.5-flash-lite"), [
+    "minimal",
+    "low",
+    "medium",
+    "high",
+  ]);
+  assert.deepEqual(geminiThinkingLevelsForModel("gemini-3.8-flash"), [
+    "low",
+    "medium",
+    "high",
+  ]);
+  assert.deepEqual(geminiThinkingLevelsForModel("gemini-helium"), [
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+  ]);
+  assert.deepEqual(geminiThinkingLevelsForModel("gemini-2.5-flash"), []);
+  assert.equal(clampGeminiThinkingLevel("xhigh", "gemini-3.5-flash-lite"), "high");
+  assert.equal(clampGeminiThinkingLevel("minimal", "gemini-3.8-flash"), "low");
+  assert.equal(clampGeminiThinkingLevel("high", "gemini-2.5-flash"), null);
+  assert.equal(parseGeminiThinkingLevel(" Medium "), "medium");
+});
+
+test("resolveGeminiThinkingLevelId: setting beats env, then clamps", () => {
+  assert.equal(
+    resolveGeminiThinkingLevelId(
+      { geminiThinkingLevel: "high" },
+      "low",
+      "gemini-3.5-flash-lite",
+    ),
+    "high",
+  );
+  assert.equal(
+    resolveGeminiThinkingLevelId(
+      { geminiThinkingLevel: null },
+      "medium",
+      "gemini-3.5-flash-lite",
+    ),
+    "medium",
+  );
+  assert.equal(
+    resolveGeminiThinkingLevelId(
+      { geminiThinkingLevel: "xhigh" },
+      null,
+      "gemini-3.5-flash-lite",
+    ),
+    "high",
+  );
+  assert.equal(
+    resolveGeminiThinkingLevelId(
+      { geminiThinkingLevel: null },
+      null,
+      "gemini-3.5-flash-lite",
+    ),
+    null,
+  );
+  assert.equal(
+    resolveGeminiThinkingLevelId(
+      { geminiThinkingLevel: "high" },
+      null,
+      "gemini-2.5-flash",
+    ),
+    null,
+  );
 });
 
 test("resolveGeminiModelId: setting beats env beats default", () => {

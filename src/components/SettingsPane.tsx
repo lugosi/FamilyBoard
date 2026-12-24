@@ -4,10 +4,16 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type {
   BoardSettings,
   BoardThemeId,
+  GeminiThinkingLevel,
   NightEndRule,
   NightStartRule,
 } from "@/lib/board-settings";
-import { nightWindowFromSettings } from "@/lib/board-settings";
+import {
+  clampGeminiThinkingLevel,
+  geminiThinkingLevelsForModel,
+  nightWindowFromSettings,
+  resolveGeminiModelId,
+} from "@/lib/board-settings";
 import { formatTimeInZone, shortTimeZoneName } from "@/lib/display-timezone";
 import { TimeZoneSwitch } from "@/components/TimeZoneSwitch";
 import { nightModeStatusText } from "@/lib/weather";
@@ -476,7 +482,8 @@ export function SettingsPane({ onClose }: { onClose: () => void }) {
                   </h2>
                   <p className="text-sm leading-relaxed text-slate-400">
                     Shared for everyone on this board. Not keyed to whoever opens
-                    Settings — Gemini and Who’s home stay on the household files.
+                    Settings — Gemini model, thinking, and Who’s home stay on the
+                    household files.
                   </p>
                 </div>
 
@@ -488,12 +495,25 @@ export function SettingsPane({ onClose }: { onClose: () => void }) {
                     id="board-gemini-model"
                     className="w-full rounded-md border border-slate-700 bg-slate-950/70 px-3 py-2.5 text-base text-slate-100 sm:text-lg"
                     value={settings.geminiModel ?? ""}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const geminiModel = (e.target.value ||
+                        null) as BoardSettings["geminiModel"];
+                      const nextModel = resolveGeminiModelId(
+                        { geminiModel },
+                        snapshot.envGeminiModel,
+                      );
+                      const saved = settings.geminiThinkingLevel;
+                      const supported = geminiThinkingLevelsForModel(nextModel);
+                      if (!saved || supported.includes(saved)) {
+                        onChange({ geminiModel });
+                        return;
+                      }
                       onChange({
-                        geminiModel: (e.target.value ||
-                          null) as BoardSettings["geminiModel"],
-                      })
-                    }
+                        geminiModel,
+                        geminiThinkingLevel:
+                          clampGeminiThinkingLevel(saved, nextModel),
+                      });
+                    }}
                   >
                     <option value="">
                       Auto
@@ -517,6 +537,84 @@ export function SettingsPane({ onClose }: { onClose: () => void }) {
                       ? ""
                       : " Set GEMINI_API_KEY to enable it."}
                   </p>
+                </section>
+
+                <section className="space-y-1.5">
+                  <label className={FIELD_LABEL} htmlFor="board-gemini-thinking">
+                    Gemini thinking
+                  </label>
+                  {(() => {
+                    const supported =
+                      snapshot.supportedGeminiThinkingLevels ??
+                      geminiThinkingLevelsForModel(
+                        snapshot.effectiveGeminiModel,
+                      );
+                    const thinkingApplies = supported.length > 0;
+                    const saved = settings.geminiThinkingLevel;
+                    const savedUnsupported =
+                      Boolean(saved) &&
+                      thinkingApplies &&
+                      !supported.includes(saved as GeminiThinkingLevel);
+                    const selectValue = !thinkingApplies
+                      ? ""
+                      : saved && supported.includes(saved)
+                        ? saved
+                        : (snapshot.effectiveGeminiThinkingLevel ?? "");
+                    return (
+                      <>
+                        <select
+                          id="board-gemini-thinking"
+                          className="w-full rounded-md border border-slate-700 bg-slate-950/70 px-3 py-2.5 text-base text-slate-100 sm:text-lg disabled:opacity-60"
+                          value={selectValue}
+                          disabled={!thinkingApplies}
+                          onChange={(e) =>
+                            onChange({
+                              geminiThinkingLevel: (e.target.value ||
+                                null) as BoardSettings["geminiThinkingLevel"],
+                            })
+                          }
+                        >
+                          <option value="">
+                            Auto
+                            {snapshot.envGeminiThinkingLevel
+                              ? ` (${snapshot.envGeminiThinkingLevel} from server env)`
+                              : " (model default)"}
+                          </option>
+                          {(snapshot.geminiThinkingLevels ?? []).map((level) => {
+                            const allowed = supported.includes(level.id);
+                            return (
+                              <option
+                                key={level.id}
+                                value={level.id}
+                                disabled={!allowed}
+                              >
+                                {level.label} — {level.note}
+                                {allowed ? "" : " (not on this model)"}
+                              </option>
+                            );
+                          })}
+                        </select>
+                        <p className="text-xs text-slate-400 sm:text-sm">
+                          {thinkingApplies ? (
+                            <>
+                              Using{" "}
+                              <code className="rounded bg-slate-800 px-1 py-0.5 text-slate-200">
+                                {snapshot.effectiveGeminiThinkingLevel ??
+                                  "model default"}
+                              </code>
+                              {savedUnsupported
+                                ? ` for this model (saved ${saved} is not supported here).`
+                                : " for WikiLLM, Slack, and briefs."}{" "}
+                              Higher thinking is slower and bills more output
+                              tokens.
+                            </>
+                          ) : (
+                            "This model ignores thinking level."
+                          )}
+                        </p>
+                      </>
+                    );
+                  })()}
                 </section>
 
                 <PresenceSettingsSection />

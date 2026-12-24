@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   BoardSettings,
   BoardThemeId,
+  GeminiThinkingLevel,
 } from "@/lib/board-settings";
 import { themeMetaColor } from "@/lib/mobile-nav";
 import { useDocumentVisible } from "@/components/useDocumentVisible";
@@ -13,6 +14,14 @@ export type BoardSettingsSnapshot = {
   effectiveGeminiModel: string;
   envGeminiModel: string | null;
   defaultGeminiModel: string;
+  effectiveGeminiThinkingLevel: GeminiThinkingLevel | null;
+  envGeminiThinkingLevel: string | null;
+  geminiThinkingLevels: readonly {
+    id: GeminiThinkingLevel;
+    label: string;
+    note: string;
+  }[];
+  supportedGeminiThinkingLevels: readonly GeminiThinkingLevel[];
   geminiConfigured: boolean;
   geminiModels: readonly { id: string; label: string; note: string }[];
   themes: readonly {

@@ -4,7 +4,10 @@ import {
   BOARD_THEMES,
   DEFAULT_GEMINI_MODEL,
   GEMINI_MODEL_OPTIONS,
+  GEMINI_THINKING_LEVEL_OPTIONS,
+  geminiThinkingLevelsForModel,
   resolveGeminiModelId,
+  resolveGeminiThinkingLevelId,
 } from "@/lib/board-settings";
 import {
   isSharedBoardPrefsOwner,
@@ -22,12 +25,24 @@ async function snapshot(
 ) {
   const current = settings ?? (await readBoardSettings(email));
   const envModel = process.env.GEMINI_MODEL?.trim() || null;
+  const envThinking = process.env.GEMINI_THINKING_LEVEL?.trim() || null;
   const owner = resolveBoardPrefsOwner(email);
+  const effectiveGeminiModel = resolveGeminiModelId(current, envModel);
   return {
     settings: current,
-    effectiveGeminiModel: resolveGeminiModelId(current, envModel),
+    effectiveGeminiModel,
     envGeminiModel: envModel,
     defaultGeminiModel: DEFAULT_GEMINI_MODEL,
+    effectiveGeminiThinkingLevel: resolveGeminiThinkingLevelId(
+      current,
+      envThinking,
+      effectiveGeminiModel,
+    ),
+    envGeminiThinkingLevel: envThinking,
+    geminiThinkingLevels: GEMINI_THINKING_LEVEL_OPTIONS,
+    supportedGeminiThinkingLevels: geminiThinkingLevelsForModel(
+      effectiveGeminiModel,
+    ),
     geminiConfigured: isGeminiConfigured(),
     geminiModels: GEMINI_MODEL_OPTIONS,
     themes: BOARD_THEMES,
