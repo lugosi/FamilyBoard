@@ -1,5 +1,11 @@
 import { readBoardSettings } from "./board-settings-store";
-import { DEFAULT_GEMINI_MODEL, resolveGeminiModelId } from "./board-settings";
+import {
+  DEFAULT_GEMINI_MODEL,
+  clampGeminiThinkingLevel,
+  parseGeminiThinkingLevel,
+  resolveGeminiModelId,
+  resolveGeminiThinkingLevelId,
+} from "./board-settings";
 
 /** Gemini 3.5 Flash-Lite by default. Picked in Settings or overridden with GEMINI_MODEL. */
 const DEFAULT_MODEL = DEFAULT_GEMINI_MODEL;
@@ -19,7 +25,7 @@ const DEFAULT_API_BASE = "https://generativelanguage.googleapis.com";
 const MAX_RETRY_DELAY_MS = 12_000;
 
 /** Thinking levels (GenerateContent uses UPPERCASE). */
-const THINKING_LEVELS = new Set(["LOW", "MEDIUM", "HIGH", "XHIGH"]);
+const THINKING_LEVELS = new Set(["MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH"]);
 
 /** Gemini 4 ids plus Helium, which uses the same GenerateContent schema. */
 function isGemini4ClassModel(model: string): boolean {
@@ -54,14 +60,26 @@ export function getGeminiSearchModels(): string[] {
 }
 
 /**
- * Optional GEMINI_THINKING_LEVEL override (low|medium|high|xhigh).
- * When unset, the API default applies. Ignored for Gemini 2.x (no thinkingLevel).
+ * Optional GEMINI_THINKING_LEVEL override (minimal|low|medium|high|xhigh).
+ * Settings choice wins over this. When both are unset, the API default applies.
+ * Ignored for Gemini 2.x (no thinkingLevel).
  */
 export function getGeminiThinkingLevel(): string | undefined {
-  const raw = process.env.GEMINI_THINKING_LEVEL?.trim();
-  if (!raw) return undefined;
-  const level = raw.toUpperCase();
-  return THINKING_LEVELS.has(level) ? level : undefined;
+  const level = parseGeminiThinkingLevel(process.env.GEMINI_THINKING_LEVEL);
+  return level ? level.toUpperCase() : undefined;
+}
+
+/** Settings choice → GEMINI_THINKING_LEVEL → API default. Clamped to the model. */
+export async function resolveGeminiThinkingLevel(
+  model?: string,
+): Promise<string | undefined> {
+  const effectiveModel = model?.trim() || (await resolveGeminiModel());
+  const level = resolveGeminiThinkingLevelId(
+    await readBoardSettings(),
+    process.env.GEMINI_THINKING_LEVEL,
+    effectiveModel,
+  );
+  return level ? level.toUpperCase() : undefined;
 }
 
 function getGeminiApiBase(): string {
@@ -187,7 +205,7 @@ export async function generateGeminiContent(input: {
   /** application/json (+ optional schema) for structured extraction. */
   responseMimeType?: string;
   responseSchema?: Record<string, unknown>;
-  /** Override thinking level for this call (LOW|MEDIUM|HIGH|XHIGH). */
+  /** Override thinking level for this call (MINIMAL|LOW|MEDIUM|HIGH|XHIGH). */
   thinkingLevel?: string;
   signal?: AbortSignal;
 }): Promise<GeminiGenerateResult> {
@@ -220,8 +238,10 @@ export async function generateGeminiContent(input: {
   // / compacted histories.
   const thinkingConfig: Record<string, unknown> = {};
   if (isGemini4ClassModel(model)) thinkingConfig.prefixMismatchBehavior = "DROP";
-  const thinkingLevel =
-    input.thinkingLevel?.trim().toUpperCase() || getGeminiThinkingLevel();
+  const requestedThinking = parseGeminiThinkingLevel(input.thinkingLevel);
+  const thinkingLevel = requestedThinking
+    ? clampGeminiThinkingLevel(requestedThinking, model)?.toUpperCase()
+    : await resolveGeminiThinkingLevel(model);
   if (
     thinkingLevel &&
     THINKING_LEVELS.has(thinkingLevel) &&

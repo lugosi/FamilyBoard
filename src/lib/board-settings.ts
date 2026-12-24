@@ -20,6 +20,25 @@ export const GEMINI_MODEL_OPTIONS = [
 
 export type GeminiModelId = (typeof GEMINI_MODEL_OPTIONS)[number]["id"];
 
+export const GEMINI_THINKING_LEVEL_OPTIONS = [
+  { id: "minimal", label: "Minimal", note: "Fastest, cheapest" },
+  { id: "low", label: "Low", note: "Light reasoning" },
+  { id: "medium", label: "Medium", note: "Balanced" },
+  { id: "high", label: "High", note: "Deeper, slower, costs more" },
+  { id: "xhigh", label: "Extra high", note: "Helium only · deepest" },
+] as const;
+
+export type GeminiThinkingLevel =
+  (typeof GEMINI_THINKING_LEVEL_OPTIONS)[number]["id"];
+
+const GEMINI_THINKING_RANK: Record<GeminiThinkingLevel, number> = {
+  minimal: 0,
+  low: 1,
+  medium: 2,
+  high: 3,
+  xhigh: 4,
+};
+
 /** Older Settings / env ids that should resolve to a current option. */
 const LEGACY_GEMINI_MODEL_ALIASES: Record<string, GeminiModelId> = {
   "gemini-4-hydrogen": "gemini-helium",
@@ -84,6 +103,11 @@ export type BoardSettings = {
    * null = use GEMINI_MODEL from the environment, else the built-in default.
    */
   geminiModel: GeminiModelId | null;
+  /**
+   * Household-shared (always `board-settings.json`).
+   * null = use GEMINI_THINKING_LEVEL from the environment, else the model's API default.
+   */
+  geminiThinkingLevel: GeminiThinkingLevel | null;
   /** Personal (or wall defaults): greyscale the board on the night schedule. */
   nightMode: boolean;
   /** Personal (or wall defaults): clock = the time, sun = sunset, later = whichever is later. */
@@ -105,7 +129,10 @@ export type BoardSettings = {
 };
 
 /** Fields that stay household-shared even for personal Sign-In viewers. */
-export const HOUSEHOLD_BOARD_SETTING_KEYS = ["geminiModel"] as const;
+export const HOUSEHOLD_BOARD_SETTING_KEYS = [
+  "geminiModel",
+  "geminiThinkingLevel",
+] as const;
 
 /** Fields that follow the signed-in personal account (wall uses the shared file). */
 export const PERSONAL_BOARD_SETTING_KEYS = [
@@ -120,6 +147,7 @@ export const PERSONAL_BOARD_SETTING_KEYS = [
 
 export const DEFAULT_BOARD_SETTINGS: BoardSettings = {
   geminiModel: null,
+  geminiThinkingLevel: null,
   nightMode: true,
   nightStartRule: "later",
   nightStartTime: "22:00",
@@ -157,6 +185,56 @@ export function isGeminiModelId(v: unknown): v is GeminiModelId {
   );
 }
 
+export function isGeminiThinkingLevel(v: unknown): v is GeminiThinkingLevel {
+  return (
+    typeof v === "string" &&
+    GEMINI_THINKING_LEVEL_OPTIONS.some((level) => level.id === v)
+  );
+}
+
+export function parseGeminiThinkingLevel(
+  v: unknown,
+): GeminiThinkingLevel | null {
+  if (typeof v !== "string") return null;
+  const id = v.trim().toLowerCase();
+  return isGeminiThinkingLevel(id) ? id : null;
+}
+
+/** Levels the GenerateContent API accepts for this model. Empty = do not send thinkingLevel. */
+export function geminiThinkingLevelsForModel(
+  model: string,
+): readonly GeminiThinkingLevel[] {
+  const id = canonicalizeGeminiModelId(model).toLowerCase();
+  if (/^gemini-2/.test(id)) return [];
+  if (id === "gemini-helium" || id.startsWith("gemini-4")) {
+    return ["minimal", "low", "medium", "high", "xhigh"];
+  }
+  if (id === "gemini-3.8-flash") return ["low", "medium", "high"];
+  return ["minimal", "low", "medium", "high"];
+}
+
+/** Nearest supported level, or null when this model ignores thinkingLevel. */
+export function clampGeminiThinkingLevel(
+  level: GeminiThinkingLevel,
+  model: string,
+): GeminiThinkingLevel | null {
+  const allowed = geminiThinkingLevelsForModel(model);
+  if (allowed.length === 0) return null;
+  if (allowed.includes(level)) return level;
+  let best = allowed[0]!;
+  let bestDist = Infinity;
+  for (const candidate of allowed) {
+    const dist = Math.abs(
+      GEMINI_THINKING_RANK[candidate] - GEMINI_THINKING_RANK[level],
+    );
+    if (dist < bestDist) {
+      best = candidate;
+      bestDist = dist;
+    }
+  }
+  return best;
+}
+
 export function isBoardThemeId(v: unknown): v is BoardThemeId {
   return typeof v === "string" && BOARD_THEMES.some((t) => t.id === v);
 }
@@ -174,6 +252,14 @@ export function mergeBoardSettings(
     else if (typeof p.geminiModel === "string") {
       const id = canonicalizeGeminiModelId(p.geminiModel);
       if (isGeminiModelId(id)) next.geminiModel = id;
+    }
+  }
+  if ("geminiThinkingLevel" in p) {
+    if (p.geminiThinkingLevel === null || p.geminiThinkingLevel === "") {
+      next.geminiThinkingLevel = null;
+    } else {
+      const level = parseGeminiThinkingLevel(p.geminiThinkingLevel);
+      if (level) next.geminiThinkingLevel = level;
     }
   }
   if (typeof p.nightMode === "boolean") next.nightMode = p.nightMode;
@@ -204,4 +290,19 @@ export function resolveGeminiModelId(
   if (settings.geminiModel) return settings.geminiModel;
   const env = envModel?.trim();
   return env ? canonicalizeGeminiModelId(env) : DEFAULT_GEMINI_MODEL;
+}
+
+/**
+ * Settings choice → GEMINI_THINKING_LEVEL env → null (API default).
+ * The result is clamped to levels the effective model accepts.
+ */
+export function resolveGeminiThinkingLevelId(
+  settings: Pick<BoardSettings, "geminiThinkingLevel">,
+  envLevel: string | null | undefined,
+  model: string,
+): GeminiThinkingLevel | null {
+  const chosen =
+    settings.geminiThinkingLevel ?? parseGeminiThinkingLevel(envLevel);
+  if (!chosen) return null;
+  return clampGeminiThinkingLevel(chosen, model);
 }
