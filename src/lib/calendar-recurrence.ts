@@ -1,4 +1,9 @@
-/** Pure Google Calendar RRULE builder. No I/O. */
+/**
+ * Pure Google Calendar RRULE builder. No I/O.
+ * Recurring timed events expand in the family zone (America/Los_Angeles).
+ * A traveler's 3pm local start is stored as the matching Pacific wall-clock,
+ * then the series repeats at that Pacific time so the home board stays stable.
+ */
 
 export const WEEKDAYS = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"] as const;
 export type WeekdayCode = (typeof WEEKDAYS)[number];

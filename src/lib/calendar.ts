@@ -11,11 +11,17 @@ import {
 import {
   addDaysToDateKey,
   defaultEndFromStart,
+  defaultStorageEndFromStart,
   isDateKey,
-  toFamilyLocalDateTime,
+  toFamilyStorageDateTime,
 } from "./calendar-time";
 
-export { addDaysToDateKey, defaultEndFromStart, toFamilyLocalDateTime } from "./calendar-time";
+export {
+  addDaysToDateKey,
+  defaultEndFromStart,
+  toFamilyLocalDateTime,
+  toFamilyStorageDateTime,
+} from "./calendar-time";
 
 export type CalendarEventSummary = {
   id: string;
@@ -36,6 +42,11 @@ export type EventTimeInput = {
   allDay?: boolean;
   startDate?: string;
   endDate?: string;
+  /**
+   * Zone used to interpret naive start/end. Defaults to DEFAULT_TIMEZONE.
+   * Board chat on My time passes the traveler zone; writes still store Pacific.
+   */
+  interpretTimeZone?: string;
 };
 
 export type NewEventInput = EventTimeInput & {
@@ -96,8 +107,13 @@ export function todayDateKey(timeZone: string, now = new Date()): string {
   }).format(now);
 }
 
-function normalizeTimed(value: string, field: string): string {
-  return toFamilyLocalDateTime(value, field);
+function normalizeTimed(
+  value: string,
+  field: string,
+  interpretTimeZone: string,
+  familyTimeZone: string,
+): string {
+  return toFamilyStorageDateTime(value, interpretTimeZone, field, familyTimeZone);
 }
 
 function buildTimes(
@@ -127,8 +143,15 @@ function buildTimes(
   if (!input.start) {
     throw new Error("Timed events need a start (end defaults to +1 hour)");
   }
-  const start = normalizeTimed(input.start, "start");
-  const end = input.end ? normalizeTimed(input.end, "end") : defaultEndFromStart(start);
+  const interpretTimeZone = input.interpretTimeZone?.trim() || tz;
+  const start = normalizeTimed(input.start, "start", interpretTimeZone, tz);
+  const end = input.end
+    ? normalizeTimed(input.end, "end", interpretTimeZone, tz)
+    : interpretTimeZone === tz
+      ? defaultEndFromStart(start)
+      : defaultStorageEndFromStart(input.start, interpretTimeZone, tz);
+  // Store naive Pacific wall-clock + America/Los_Angeles. Recurring series
+  // expand in that same family zone (see calendar-recurrence).
   return {
     start: { dateTime: start, timeZone: tz },
     end: { dateTime: end, timeZone: tz },
@@ -187,12 +210,12 @@ export async function listEventsInRange(
   redirectUri: string,
   fromDate: string,
   toDate: string,
-  opts?: { query?: string; max?: number },
+  opts?: { query?: string; max?: number; timeZone?: string },
 ): Promise<CalendarEventSummary[]> {
   if (!isDateKey(fromDate) || !isDateKey(toDate)) {
     throw new Error("from and to must be YYYY-MM-DD");
   }
-  const tz = getDefaultTimeZone();
+  const tz = opts?.timeZone?.trim() || getDefaultTimeZone();
   const calendar = await client(redirectUri);
   const listRes = await calendar.calendarList.list({ maxResults: 250 });
   const sources = (listRes.data.items ?? []).filter((c) => c.id);

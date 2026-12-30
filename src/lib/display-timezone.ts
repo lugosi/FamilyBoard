@@ -254,6 +254,45 @@ export function isoFromDatetimeLocalInZone(
   ).toISOString();
 }
 
+/**
+ * Keep the same instant when the form switches My time ↔ Pacific.
+ * All-day YYYY-MM-DD keys are left unchanged.
+ */
+export function remapDatetimeLocalZone(
+  value: string,
+  fromZone: string,
+  toZone: string,
+): string {
+  if (fromZone === toZone) return value;
+  const iso = isoFromDatetimeLocalInZone(value, fromZone);
+  if (!iso) return value;
+  return datetimeLocalInZone(iso, toZone);
+}
+
+export function isValidIanaTimeZone(timeZone: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone }).format();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Board chat display zone. Invalid or Pacific-equivalent zones stay on the
+ * family calendar zone. Slack never calls this.
+ */
+export function resolveBoardChatTimeZone(
+  requested: unknown,
+  familyTimeZone = FAMILY_TIME_ZONE,
+): string {
+  if (typeof requested !== "string") return familyTimeZone;
+  const tz = requested.trim();
+  if (!tz || !isValidIanaTimeZone(tz)) return familyTimeZone;
+  if (isFamilyDisplayZone(tz)) return familyTimeZone;
+  return tz;
+}
+
 export function datetimeLocalForDateKey(
   dateKey: string,
   hour: number,

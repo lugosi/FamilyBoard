@@ -10,6 +10,8 @@ import {
   isFamilyDisplayZone,
   instantFromNaiveLocal,
   isoFromDatetimeLocalInZone,
+  remapDatetimeLocalZone,
+  resolveBoardChatTimeZone,
   resolveDisplayTimeZone,
   startOfWeekMondayDateKey,
 } from "../src/lib/display-timezone.ts";
@@ -53,6 +55,27 @@ test("datetime-local round-trips in Pacific and Paris", () => {
     instant,
   );
   assert.equal(datetimeLocalForDateKey("2026-12-22", 9, 0), "2026-12-22T09:00");
+});
+
+test("datetime-local remaps between Shanghai and Pacific", () => {
+  assert.equal(
+    remapDatetimeLocalZone("2026-12-30T15:00", "Asia/Shanghai", "America/Los_Angeles"),
+    "2026-12-29T23:00",
+  );
+  assert.equal(
+    remapDatetimeLocalZone("2026-12-29T23:00", "America/Los_Angeles", "Asia/Shanghai"),
+    "2026-12-30T15:00",
+  );
+});
+
+test("board chat zone stays Pacific for family zones and honors Shanghai", () => {
+  assert.equal(resolveBoardChatTimeZone("America/Los_Angeles"), "America/Los_Angeles");
+  assert.equal(resolveBoardChatTimeZone("Asia/Shanghai"), "Asia/Shanghai");
+  assert.equal(resolveBoardChatTimeZone("not-a-zone"), "America/Los_Angeles");
+  assert.equal(resolveBoardChatTimeZone(undefined), "America/Los_Angeles");
+  if (isFamilyDisplayZone("America/Vancouver")) {
+    assert.equal(resolveBoardChatTimeZone("America/Vancouver"), "America/Los_Angeles");
+  }
 });
 
 test("Open-Meteo sunrise stamps parse in the forecast zone", () => {

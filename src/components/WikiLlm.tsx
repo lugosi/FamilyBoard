@@ -14,6 +14,7 @@ import {
   type ChatComposerHandle,
 } from "@/components/ChatComposer";
 import { ChatMarkdown } from "@/components/ChatMarkdown";
+import { useDisplayTimeZone } from "@/components/useDisplayTimeZone";
 import { WikiBrowser } from "@/components/WikiBrowser";
 import { shouldSteerInFlightChat } from "@/lib/chat-steer";
 import {
@@ -625,6 +626,7 @@ export const WikiLlm = memo(function WikiLlm({
   }) => void;
 }) {
   const isOverlay = variant === "overlay";
+  const displayTz = useDisplayTimeZone();
   const [liveStatus, setLiveStatus] = useState<Status | null>(null);
   const cachedStatus = useSyncExternalStore(
     subscribeWikiAuthStatusCache,
@@ -1198,6 +1200,7 @@ export const WikiLlm = memo(function WikiLlm({
                 actorName: member,
               }
             : {}),
+          displayTimeZone: displayTz.displayTimeZone,
         }),
         signal: ac.signal,
       });
