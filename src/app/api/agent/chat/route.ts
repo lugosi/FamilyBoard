@@ -11,6 +11,8 @@ import {
 } from "@/lib/attachments";
 import { findReading, hashImageData, readingsPrompt } from "@/lib/image-extraction-format";
 import { listReadings } from "@/lib/image-extractions";
+import { resolveBoardChatTimeZone } from "@/lib/display-timezone";
+import { getDefaultTimeZone } from "@/lib/google";
 import { getGoogleSignInSession } from "@/lib/google-signin-sessions";
 import { getUserSessionCookieName } from "@/lib/security-gate";
 import { boardAccountKey, isStravaConfigured, normalizeBoardMemberId } from "@/lib/strava";
@@ -29,6 +31,8 @@ type ChatBody = {
   /** Board: which family member is chatting (for per-user Strava, etc.). */
   actorMember?: string;
   actorName?: string;
+  /** Board Clock / Settings display zone. Ignored by Slack. */
+  displayTimeZone?: string;
 };
 
 const MAX_HISTORY = 20;
@@ -186,6 +190,10 @@ export async function POST(request: NextRequest) {
       messages,
       redirectUri: getGoogleRedirectUri(request),
       channel: "board",
+      displayTimeZone: resolveBoardChatTimeZone(
+        body.displayTimeZone,
+        getDefaultTimeZone(),
+      ),
       actor,
       senderName: actor?.displayName,
       personalContext,

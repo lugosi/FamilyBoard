@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getGoogleRedirectUri } from "@/lib/app-url";
 import { invalidateCalendarEventsCache } from "@/lib/calendar-events-cache";
+import { googleTimedDateTime } from "@/lib/calendar-time";
 import {
   getCalendarClient,
   getDefaultCalendarId,
@@ -62,8 +63,8 @@ export async function PATCH(
     patch.start = { date: body.startDate };
     patch.end = { date: body.endDate };
   } else {
-    if (body.start) patch.start = { dateTime: body.start, timeZone: tz };
-    if (body.end) patch.end = { dateTime: body.end, timeZone: tz };
+    if (body.start) patch.start = googleTimedDateTime(body.start, tz);
+    if (body.end) patch.end = googleTimedDateTime(body.end, tz);
   }
 
   try {

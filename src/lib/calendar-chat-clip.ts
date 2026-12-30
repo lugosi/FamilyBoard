@@ -20,6 +20,8 @@ export type CalendarEventClipInput = {
   /** Human-readable when label (already formatted for the board display zone). */
   whenLabel: string;
   allDay: boolean;
+  /** Wall-clock zone for start/end in the clip. Defaults to Pacific. */
+  timeZone?: string;
 };
 
 /** Local copy of tabular.truncateLines — keeps this module import-free for Node tests. */
@@ -82,12 +84,17 @@ export function calendarEventToChatAttachment(ev: CalendarEventClipInput): ChatA
     if (ev.end?.date) toolLines.push(`endDate: ${ev.end.date} (Google exclusive end)`);
   } else {
     toolLines.push("allDay: false");
+    const timeZone = ev.timeZone?.trim() || "America/Los_Angeles";
+    const zoneLabel =
+      timeZone === "America/Los_Angeles" ? "Pacific wall-clock" : `${timeZone} wall-clock`;
     const startWall = ev.start?.dateTime
-      ? toPacificWallClock(ev.start.dateTime)
+      ? toPacificWallClock(ev.start.dateTime, timeZone)
       : null;
-    const endWall = ev.end?.dateTime ? toPacificWallClock(ev.end.dateTime) : null;
-    if (startWall) toolLines.push(`start: ${startWall} (Pacific wall-clock)`);
-    if (endWall) toolLines.push(`end: ${endWall} (Pacific wall-clock)`);
+    const endWall = ev.end?.dateTime
+      ? toPacificWallClock(ev.end.dateTime, timeZone)
+      : null;
+    if (startWall) toolLines.push(`start: ${startWall} (${zoneLabel})`);
+    if (endWall) toolLines.push(`end: ${endWall} (${zoneLabel})`);
   }
 
   const body = [

@@ -7,6 +7,7 @@ import {
   invalidateCalendarEventsCache,
   setCachedCalendarEvents,
 } from "@/lib/calendar-events-cache";
+import { googleTimedDateTime } from "@/lib/calendar-time";
 import {
   getCalendarClient,
   getDefaultCalendarId,
@@ -184,13 +185,15 @@ export async function POST(request: Request) {
     } else {
       requestBody = {
         summary,
-        start: { dateTime: body.start!, timeZone: tz },
-        end: { dateTime: body.end!, timeZone: tz },
+        start: googleTimedDateTime(body.start!, tz),
+        end: googleTimedDateTime(body.end!, tz),
       };
     }
 
     const recurrence = buildEventRecurrence(body.recurrence, {
-      start: hasAllDay ? body.startDate! : body.start!,
+      start: hasAllDay
+        ? body.startDate!
+        : googleTimedDateTime(body.start!, tz).dateTime,
       allDay: hasAllDay,
       timeZone: tz,
     });

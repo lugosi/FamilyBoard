@@ -23,6 +23,17 @@ Feature: Calendar column
     And the other zone’s current time stays visible under the switch
     And Clock sunrise/sunset follow the chosen zone (Pacific wall clock when Pacific is selected)
 
+  Scenario: New event and edit dialogs show the active time zone
+    When I open the new event form
+    Then I see a zone label such as "Times are" plus the short zone name or GMT offset
+    Given the device timezone is not Pacific
+    Then the new event form shows the same "My time" / "Pacific" switch as the Clock
+    When I choose Pacific on that form
+    Then the form times rewrite to the Pacific clock for the same instant
+    When I choose My time
+    Then the form times rewrite back to this device’s local clock
+    And editing an existing timed event shows the same zone label and switch
+
   Scenario: Linked Google shows events or empty state
     Given auth status has googleLinked true
     Then I see an events list or empty-state copy containing "No events"
@@ -39,6 +50,7 @@ Feature: Calendar column
     Then I see an "Add to chat" action
     And choosing it attaches an Event chip in the AI composer (desktop Ask overlay or phone AI tab)
     And the clip includes title, when, calendar, and eventId/calendarId for edit/reschedule/cancel
+    And timed clip start/end use the board display zone wall-clock (Pacific at home; My time when traveling on that switch)
 
   Scenario: Desktop grid overflow opens Agenda for that day
     Given auth status has googleLinked true

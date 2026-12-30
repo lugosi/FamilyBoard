@@ -87,6 +87,7 @@ import {
   formatTimeInZone,
   instantFromNaiveLocal,
   isoFromDatetimeLocalInZone,
+  remapDatetimeLocalZone,
   shortTimeZoneName,
 } from "@/lib/display-timezone";
 import type { ClimateHistorySample } from "@/lib/nest-climate-history";
@@ -1217,6 +1218,37 @@ function initialNewEventRange(timeZone: string, forDay?: Date) {
   };
 }
 
+function EventFormTimeZoneBar({
+  displayTz,
+}: {
+  displayTz: ReturnType<typeof useDisplayTimeZone>;
+}) {
+  const now = new Date();
+  const zoneLabel = shortTimeZoneName(now, displayTz.displayTimeZone);
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-slate-400">Times are {zoneLabel}</p>
+      {displayTz.showTimeZoneSwitch ? (
+        <>
+          <TimeZoneSwitch
+            compact
+            preferFamily={displayTz.preferFamily}
+            onPreferFamily={displayTz.setPreferFamily}
+            browserTimeZone={displayTz.browserTimeZone}
+            familyTimeZone={displayTz.familyTimeZone}
+            now={now}
+          />
+          <p className="text-xs text-slate-500">
+            {displayTz.preferFamily
+              ? `My time is ${formatTimeInZone(now, displayTz.browserTimeZone)} ${shortTimeZoneName(now, displayTz.browserTimeZone)}.`
+              : `Pacific is ${formatTimeInZone(now, displayTz.familyTimeZone)} ${shortTimeZoneName(now, displayTz.familyTimeZone)}.`}
+          </p>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
 /** Google Calendar all-day `end.date` is exclusive; form uses inclusive last day. */
 const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -1598,9 +1630,34 @@ export const Board = memo(function Board({
 
   const boardSettings = useBoardSettings({ enabled: visible });
   const displayTz = useDisplayTimeZone();
+  const formDisplayTzRef = useRef(displayTz.displayTimeZone);
   const documentVisible = useDocumentVisible();
   /** Board polls only while this tab/tree is active and the screen is visible. */
   const pollsActive = visible && documentVisible;
+
+  useEffect(() => {
+    const prev = formDisplayTzRef.current;
+    const next = displayTz.displayTimeZone;
+    if (prev === next) return;
+    formDisplayTzRef.current = next;
+    if (newEventOpen && !newAllDay) {
+      setNewTimes((t) => ({
+        start: remapDatetimeLocalZone(t.start, prev, next),
+        end: remapDatetimeLocalZone(t.end, prev, next),
+      }));
+    }
+    if (editOpen && eventModalMode === "edit" && !editAllDay) {
+      setEditStart((s) => remapDatetimeLocalZone(s, prev, next));
+      setEditEnd((s) => remapDatetimeLocalZone(s, prev, next));
+    }
+  }, [
+    displayTz.displayTimeZone,
+    newEventOpen,
+    newAllDay,
+    editOpen,
+    eventModalMode,
+    editAllDay,
+  ]);
 
   const [rangeKeys, setRangeKeys] = useState<CalendarRangeKeys>(() =>
     defaultCalendarRangeKeys(DEFAULT_HOME_CALENDAR_WEEKS),
@@ -3217,6 +3274,7 @@ export const Board = memo(function Board({
         end: editOpen.end,
         whenLabel: when.text,
         allDay: when.allDay,
+        timeZone: displayTz.displayTimeZone,
       }),
     );
     closeEventModal();
@@ -6044,6 +6102,7 @@ export const Board = memo(function Board({
               </div>
             </div>
             <div className="board-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
+              <EventFormTimeZoneBar displayTz={displayTz} />
               <label className="block text-xs font-medium uppercase tracking-wide text-slate-500">
                 Title
                 <IsolatedDefaultTextInput
@@ -6378,6 +6437,7 @@ export const Board = memo(function Board({
                   </div>
                 </div>
                 <div className="board-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
+                  <EventFormTimeZoneBar displayTz={displayTz} />
                   <label className="block text-xs font-medium uppercase tracking-wide text-slate-500">
                     Title
                     <IsolatedDefaultTextInput

@@ -28,6 +28,8 @@ export type PendingWriteBatch = {
   channel: "board" | "slack";
   /** Slack conversation key, when channel is slack. */
   conversationKey?: string;
+  /** Zone used to interpret naive calendar times on approve. */
+  timeZone?: string;
   redirectUri: string;
   items: PendingWriteItem[];
   /** Paths read during the proposing turn (needed for rewrite_wiki_page). */
@@ -75,6 +77,7 @@ async function writePendingBatch(batch: PendingWriteBatch): Promise<void> {
 export async function savePendingBatch(input: {
   channel: "board" | "slack";
   conversationKey?: string;
+  timeZone?: string;
   redirectUri: string;
   items: PendingWriteItem[];
   wikiReads: Map<string, { path: string; sha: string }>;
@@ -86,6 +89,7 @@ export async function savePendingBatch(input: {
     expiresAt: new Date(now + TTL_MS).toISOString(),
     channel: input.channel,
     conversationKey: input.conversationKey,
+    timeZone: input.timeZone,
     redirectUri: input.redirectUri,
     items: input.items,
     wikiReads: Object.fromEntries(input.wikiReads),

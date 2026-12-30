@@ -38,6 +38,22 @@ test("calendarEventToChatAttachment includes ids and tool-ready times", () => {
   assert.match(attachmentsToPrompt([a]), /Attached calendar event/);
 });
 
+test("traveler clip labels wall-clock in the display zone", () => {
+  const a = calendarEventToChatAttachment({
+    id: "evt-cn",
+    summary: "Call home",
+    sourceCalendarId: "berkeley@group.calendar.google.com",
+    sourceCalendarSummary: "Berkeley",
+    start: { dateTime: "2026-12-30T07:00:00.000Z" },
+    end: { dateTime: "2026-12-30T08:00:00.000Z" },
+    whenLabel: "Wed, Dec 30 · 3:00 – 4:00 PM",
+    allDay: false,
+    timeZone: "Asia/Shanghai",
+  });
+  assert.match(a.text, /start: 2026-12-30T15:00 \(Asia\/Shanghai wall-clock\)/);
+  assert.match(a.text, /end: 2026-12-30T16:00 \(Asia\/Shanghai wall-clock\)/);
+});
+
 test("all-day clip uses date keys", () => {
   const a = calendarEventToChatAttachment({
     id: "day1",
