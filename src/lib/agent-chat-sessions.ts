@@ -49,6 +49,13 @@ export type StoredChatTurn = {
     expiresAt: string;
   };
   approvalResolved?: ApprovalResolved;
+  unsureWikiSave?: {
+    id: string;
+    proposed: string;
+    subjects: { id: string; label: string }[];
+    expiresAt: string;
+  };
+  unsureWikiSaveResolved?: "saved" | "skipped" | "expired";
 };
 
 export type ChatSessionMeta = {

@@ -50,14 +50,24 @@ import { AGENT_GROUNDING_RULES } from "./agent-grounding";
 import { TODO_POLICY_RULES, unrequestedTodoMutationError } from "./agent-todo-guard";
 import {
   acknowledgmentToolError,
+  applyChosenSubjectToWrite,
   isPureAcknowledgment,
   isSelfKnowledgeAsk,
-  offTopicWikiWriteError,
+  noteForChosenSubject,
   selfKnowledgeToolError,
   TOPIC_FOCUS_RULES,
   unsavedWikiWriteNotice,
+  wikiWriteTopicVerdict,
   writeTarget,
+  type UnsureWikiSaveView,
 } from "./agent-topic-focus";
+import {
+  isUnsureWikiSaveExpired,
+  markUnsureWikiSave,
+  readUnsureWikiSave,
+  saveUnsureWikiSave,
+  unsureWikiSaveView,
+} from "./agent-unsure-wiki-save";
 import {
   amazonProductSearchUrl,
   extractUrlFromText,
@@ -158,6 +168,8 @@ export type AgentResult = {
   skillsUsed?: AgentSkillUsed[];
   /** Calendar/wiki writes staged for explicit family approval. */
   pendingApproval?: PendingApprovalView;
+  /** Follow-up wiki save the board should confirm by picking a chat subject. */
+  unsureWikiSave?: UnsureWikiSaveView;
   /**
    * Chart specs from tools (e.g. Strava). Board injects SVG fences into `reply`;
    * Slack formats these as Unicode bars — callers never pick a channel.
@@ -1204,7 +1216,7 @@ function buildSystemPrompt(input: {
         ? `This is a private chat (Slack DM or signed-in board): read and update pages under \`${pc.folder}/\` when the latest message is about them.`
         : "This is a shared channel: prefer open-loops / thin profile for write-back; avoid dumping private detail into the channel reply.",
       "Only read a context page (read_wiki_page) when the latest message matches it; do not open a page for another topic.",
-      "SILENT WRITES (no Approve): edit_wiki_section / create_wiki_page under this folder apply immediately (unless the message has an attachment or you used web/file/mail tools this turn; then it is proposed for Approve, so tell them in a few words), only for new durable facts the latest message just stated (when it is a vague “update wiki” / “save that”, the durable facts from the recent conversation) — do not wait for “remember” / “save”. Topic-agnostic: pets, hikes, trips, work, house, training, shopping — anything they may follow up on after chat memory dies.",
+      "SILENT WRITES (no Approve): edit_wiki_section / create_wiki_page under this folder apply immediately (unless the message has an attachment or you used web/file/mail tools this turn; then it is proposed for Approve, so tell them in a few words), only for new durable facts the latest message just stated (when it continues the subject already on screen — a reminder, “update wiki”, “save that”, or a short reply like “Both” — the durable facts from this chat) — do not wait for “remember” / “save”. Topic-agnostic: pets, hikes, trips, work, house, training, shopping — anything they may follow up on after chat memory dies.",
     );
     if (selfKnowledge) {
       lines.push(
@@ -1222,7 +1234,7 @@ function buildSystemPrompt(input: {
       `- profile.md ## Facts — how they like to be addressed, standing prefs that aren’t topic-specific.`,
       `Fact line exactly: \`- <text> · created: YYYY-MM-DD · updated: YYYY-MM-DD · weight: N\`. New → created=updated=today, weight 1 (prefs) or 2 (episodes). Same fact again → bump weight (max 5) + refresh updated. Fresh for 30×weight days — do NOT trust STALE facts.`,
       "Facts that start with “Worked well:” (usually on praised-answers.md) are short gists of answers this person soft-acked with Cool/Thanks. When a new question looks similar, prefer that approach — read praised-answers.md if needed. Do not invent praise, and do not write Worked well lines yourself (the server records those on Cool/Thanks).",
-      "Write back only what the latest user message just added (for a vague “update wiki” / “save that”, what the recent conversation just established). If a write is blocked or fails, say plainly what was not saved; never claim it was. If it is a question or a new subject, answer it and do not update notes from an earlier topic. Skipping write-back is correct when the latest message adds nothing new.",
+      "Write back only what the latest user message just added (when it continues the subject already on screen — a reminder, “update wiki”, “save that”, or a short reply — what this chat just established). If a write is blocked or fails, say plainly what was not saved; never claim it was. If a follow-up save is unsure, do not say it was saved or dropped: the board will ask which subject from this chat to update. If it is a question or a new subject, answer it and do not update notes from an earlier topic. Skipping write-back is correct when the latest message adds nothing new.",
       "Do not announce wiki paths or “I saved to the wiki” unless they asked you to remember something. Stamp page frontmatter updated when you edit.",
       "Family wiki outside `.context/` still needs Approve — after a silent `.context/` write, you may also propose a shared-page edit, only when the latest message is about that page. Do not invent personal facts. Chat memory may be empty after ~30 minutes — rely on fresh context.",
       "=== PERSONAL INDEX ===",
@@ -1446,6 +1458,15 @@ export async function runFamilyAgent(input: {
   const contents: GeminiContent[] = toGeminiContents(input.messages);
   const actions: AgentAction[] = [];
   const staged: PendingWriteItem[] = [];
+  let unsureSave:
+    | {
+        tool: string;
+        args: Record<string, unknown>;
+        proposed: string;
+        subjects: { id: string; label: string; gist: string }[];
+        untrustedInput: boolean;
+      }
+    | undefined;
   const skillsUsed = createSkillsUsedCollector();
   let quickActions: AgentQuickAction[] | undefined;
   const collectedCharts: import("./chat-chart").ChatChartSpec[] = [];
@@ -1469,7 +1490,7 @@ export async function runFamilyAgent(input: {
         (actions.length ? "Done." : "Sorry, I didn't get a reply. Try again?");
       // Same attachment for every channel; AI tab renders SVG, Slack turns fences into bars.
       const reply = injectChatCharts(
-        `${rawReply}${unsavedWikiWriteNotice(actions)}`,
+        `${rawReply}${unsavedWikiWriteNotice(actions)}${unsureSaveAskNotice(unsureSave)}`,
         collectedCharts,
       );
       return finalizeAgentResult({
@@ -1479,6 +1500,7 @@ export async function runFamilyAgent(input: {
         skillsUsed: skillsUsed.list(),
         charts: collectedCharts,
         staged,
+        unsureSave,
         ctx,
         channel,
         conversationKey: input.conversationKey,
@@ -1500,7 +1522,9 @@ export async function runFamilyAgent(input: {
       const selfKnowledgeBlocked = tool
         ? selfKnowledgeToolError(input.messages, call.name, call.args ?? {})
         : undefined;
-      const offTopic = tool ? offTopicWikiWriteError(input.messages, call.name, call.args ?? {}) : undefined;
+      const topicVerdict = tool
+        ? wikiWriteTopicVerdict(input.messages, call.name, call.args ?? {})
+        : { decision: "allow" as const };
       const unrequestedTodo = tool ? unrequestedTodoMutationError(input.messages, call.name) : undefined;
       if (!tool) {
         response = { error: `Tool ${call.name} is not available` };
@@ -1525,8 +1549,28 @@ export async function runFamilyAgent(input: {
           label: `${call.name} blocked: self-knowledge — durable facts only`,
           target: writeTarget(call.args ?? {}),
         });
-      } else if (offTopic) {
-        response = { error: offTopic };
+      } else if (topicVerdict.decision === "unsure") {
+        const args = call.args ?? {};
+        unsureSave = {
+          tool: call.name,
+          args,
+          proposed: topicVerdict.proposed,
+          subjects: topicVerdict.subjects,
+          untrustedInput: roundUntrusted,
+        };
+        response = {
+          status: "needs_choice",
+          message:
+            "Not saved yet. The family must pick which subject from this chat to update. Do not say it was saved or dropped.",
+        };
+        actions.push({
+          tool: call.name,
+          ok: true,
+          label: "Asked which note to save",
+          target: writeTarget(args),
+        });
+      } else if (topicVerdict.decision === "block") {
+        response = { error: topicVerdict.error };
         actions.push({
           tool: call.name,
           ok: false,
@@ -1595,17 +1639,33 @@ export async function runFamilyAgent(input: {
   {
     const { injectChatCharts } = await import("./chat-chart");
     return finalizeAgentResult({
-      reply: injectChatCharts(`Done.${unsavedWikiWriteNotice(actions)}`, collectedCharts),
+      reply: injectChatCharts(
+        `Done.${unsavedWikiWriteNotice(actions)}${unsureSaveAskNotice(unsureSave)}`,
+        collectedCharts,
+      ),
       actions,
       quickActions,
       skillsUsed: skillsUsed.list(),
       charts: collectedCharts,
       staged,
+      unsureSave,
       ctx,
       channel,
       conversationKey: input.conversationKey,
     });
   }
+}
+
+function unsureSaveAskNotice(
+  unsureSave:
+    | {
+        subjects: { label: string }[];
+      }
+    | undefined,
+): string {
+  if (!unsureSave?.subjects.length) return "";
+  const labels = unsureSave.subjects.map((subject) => subject.label).join("; ");
+  return `\n\nI wasn't sure which note to save. Pick one from this chat: ${labels}.`;
 }
 
 async function finalizeAgentResult(input: {
@@ -1615,6 +1675,13 @@ async function finalizeAgentResult(input: {
   skillsUsed?: AgentSkillUsed[];
   charts?: import("./chat-chart").ChatChartSpec[];
   staged: PendingWriteItem[];
+  unsureSave?: {
+    tool: string;
+    args: Record<string, unknown>;
+    proposed: string;
+    subjects: { id: string; label: string; gist: string }[];
+    untrustedInput: boolean;
+  };
   ctx: ToolContext;
   channel: AgentChannel;
   conversationKey?: string;
@@ -1626,6 +1693,22 @@ async function finalizeAgentResult(input: {
     ...(input.skillsUsed?.length ? { skillsUsed: input.skillsUsed } : {}),
     ...(input.charts?.length ? { charts: input.charts } : {}),
   };
+  if (input.unsureSave?.subjects.length) {
+    const batch = await saveUnsureWikiSave({
+      channel: input.channel,
+      conversationKey: input.conversationKey,
+      timeZone: input.ctx.timeZone,
+      redirectUri: input.ctx.redirectUri,
+      tool: input.unsureSave.tool,
+      args: input.unsureSave.args,
+      proposed: input.unsureSave.proposed,
+      subjects: input.unsureSave.subjects,
+      contextOwnerId: input.ctx.contextOwnerId,
+      untrustedInput: input.unsureSave.untrustedInput,
+      wikiReads: input.ctx.wikiReads,
+    });
+    base.unsureWikiSave = unsureWikiSaveView(batch);
+  }
   if (!input.staged.length) return base;
 
   const batch = await savePendingBatch({
@@ -1704,4 +1787,89 @@ export async function resolvePendingApproval(input: {
         : `Done — applied ${ok} change(s).`
       : `Applied ${ok}, failed ${fail}.`;
   return { reply, actions };
+}
+
+/** Apply or skip a follow-up wiki save after the family picks a chat subject. */
+export async function resolveUnsureWikiSave(input: {
+  id: string;
+  subjectId?: string;
+  skip?: boolean;
+  redirectUri?: string;
+}): Promise<AgentResult> {
+  const batch = await readUnsureWikiSave(input.id);
+  if (!batch) throw new Error("No unsure wiki save with that id.");
+  if (batch.status !== "pending") throw new Error("That wiki save was already resolved.");
+  if (isUnsureWikiSaveExpired(batch.expiresAt)) {
+    await markUnsureWikiSave(batch.id, "expired");
+    throw new Error("That wiki save expired.");
+  }
+
+  if (input.skip) {
+    await markUnsureWikiSave(batch.id, "skipped");
+    return {
+      reply: "Didn't save a wiki note.",
+      actions: [{ tool: batch.tool, ok: true, label: "Skipped wiki save" }],
+    };
+  }
+
+  const subjectId = input.subjectId?.trim() ?? "";
+  const subject = batch.subjects.find((item) => item.id === subjectId);
+  if (!subject) throw new Error("Pick a subject from this chat.");
+
+  const note = noteForChosenSubject(batch.proposed, subject);
+  const args = applyChosenSubjectToWrite(batch.tool, batch.args, note);
+  const packed = await collectAgentTools();
+  const tool = packed.byName.get(batch.tool);
+  if (!tool) {
+    throw new Error(`${batch.tool} is not available right now`);
+  }
+
+  const ctx: ToolContext = {
+    redirectUri: input.redirectUri || batch.redirectUri,
+    timeZone:
+      batch.channel === "board"
+        ? resolveBoardChatTimeZone(batch.timeZone, packed.timeZone)
+        : packed.timeZone,
+    channel: batch.channel,
+    wikiReads: restoreWikiReadsMap(batch.wikiReads, getWikilmGithubConfig()?.basePath ?? ""),
+    skipWriteApproval: false,
+    conversationKey: batch.conversationKey,
+    contextOwnerId: batch.contextOwnerId,
+  };
+
+  const needsApproval =
+    WRITE_TOOLS_NEEDING_APPROVAL.has(batch.tool) &&
+    !isSilentContextWrite(batch.tool, args, {
+      ownerId: ctx.contextOwnerId,
+      untrustedInput: batch.untrustedInput,
+    });
+
+  if (needsApproval) {
+    const preError = tool.beforeStage?.(args, ctx);
+    if (preError) throw new Error(preError);
+    const label = createEventPreviewLabel(batch.tool, args, ctx.timeZone);
+    const stagedBatch = await savePendingBatch({
+      channel: batch.channel,
+      conversationKey: batch.conversationKey,
+      timeZone: ctx.timeZone,
+      redirectUri: ctx.redirectUri,
+      items: [{ tool: batch.tool, args, label }],
+      wikiReads: ctx.wikiReads,
+    });
+    await markUnsureWikiSave(batch.id, "saved");
+    return {
+      reply: `Ready to save “${subject.label}”. Approve to write it.`,
+      actions: [{ tool: batch.tool, ok: true, label: `Proposed: ${label}` }],
+      pendingApproval: pendingBatchView(stagedBatch),
+    };
+  }
+
+  const preError = tool.beforeStage?.(args, ctx);
+  if (preError) throw new Error(preError);
+  const outcome = await tool.run(args, ctx);
+  await markUnsureWikiSave(batch.id, "saved");
+  return {
+    reply: `Saved the note about ${subject.label}.`,
+    actions: [{ tool: batch.tool, ok: true, label: outcome.label }],
+  };
 }

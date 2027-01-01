@@ -4,12 +4,15 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   acknowledgmentToolError,
+  chatSubjectsForWikiSave,
   isPureAcknowledgment,
   isSelfKnowledgeAsk,
+  noteForChosenSubject,
   offTopicWikiWriteError,
   selfKnowledgeToolError,
   TOPIC_FOCUS_RULES,
   unsavedWikiWriteNotice,
+  wikiWriteTopicVerdict,
 } from "../src/lib/agent-topic-focus.ts";
 
 const KART_TEXT =
@@ -298,7 +301,8 @@ test("create_event is not gated by the wiki topic check on a real subject", () =
 test("agent.ts wires topic focus, acknowledgment blocking, and drops the always-write-back wording", () => {
   const agent = readFileSync(new URL("../src/lib/agent.ts", import.meta.url), "utf8");
   assert.match(agent, /TOPIC_FOCUS_RULES/);
-  assert.match(agent, /offTopicWikiWriteError/);
+  assert.match(agent, /wikiWriteTopicVerdict/);
+  assert.match(agent, /unsureWikiSave/);
   assert.match(agent, /acknowledgmentToolError/);
   assert.match(agent, /isPureAcknowledgment/);
   assert.match(agent, /acknowledgmentTurn/);
@@ -345,7 +349,15 @@ test("vague 'Update wiki' after a bike thread does not block the bike notes", ()
   }
 });
 
-test("vague follow-up still blocks a write about something else entirely", () => {
+test("vague follow-up asks when the note is not about this chat", () => {
+  const verdict = wikiWriteTopicVerdict(bikeThread("Caroline: Update wiki"), "edit_wiki_section", {
+    path: "notes/k1-speed-race-results.md",
+    section: "Results",
+    text: KART_TEXT,
+    mode: "append",
+  });
+  assert.equal(verdict.decision, "unsure");
+  assert.ok(verdict.subjects.some((subject) => /Seigla|Pirelli|gravel/i.test(subject.label)));
   assert.match(
     offTopicWikiWriteError(bikeThread("Caroline: Update wiki"), "edit_wiki_section", {
       path: "notes/k1-speed-race-results.md",
@@ -353,7 +365,7 @@ test("vague follow-up still blocks a write about something else entirely", () =>
       text: KART_TEXT,
       mode: "append",
     }) ?? "",
-    /Blocked/,
+    /unsure|which subject/i,
   );
 });
 
@@ -418,15 +430,14 @@ test("short continuation (Both) keeps the gym thread topic for open-loop writes"
     }),
     undefined,
   );
-  assert.match(
-    offTopicWikiWriteError(messages, "edit_wiki_section", {
-      path: ".context/U0CKZ8L46RL/open-loops.md",
-      section: "Active",
-      text: KART_TEXT,
-      mode: "append",
-    }) ?? "",
-    /Blocked/,
-  );
+  const kartOnGymFollowUp = wikiWriteTopicVerdict(messages, "edit_wiki_section", {
+    path: ".context/U0CKZ8L46RL/open-loops.md",
+    section: "Active",
+    text: KART_TEXT,
+    mode: "append",
+  });
+  assert.equal(kartOnGymFollowUp.decision, "unsure");
+  assert.ok(kartOnGymFollowUp.subjects.some((subject) => /rockreation|boulder|ropes/i.test(subject.label)));
 });
 
 test("a longer note about the tires just discussed is allowed", () => {
@@ -456,6 +467,92 @@ test("a longer note about the tires just discussed is allowed", () => {
   );
 });
 
+const roadyThread = (latest) => [
+  {
+    role: "user",
+    content: "Can you find the Telecaster setup place — Roady Repair, Steven, (424) 298-5114?",
+  },
+  {
+    role: "model",
+    content:
+      "Roady Repair (Steven, (424) 298-5114) can look at the Telecaster setup. I added that to active open loops.",
+  },
+  { role: "user", content: latest },
+];
+
+const ROADY_NOTE =
+  "- Roady Repair (Steven, (424) 298-5114) — Telecaster setup";
+
+test("reminder after the Roady Repair turn allows the open-loops note", () => {
+  const messages = roadyThread("Remind me to text tomorrow night");
+  assert.equal(
+    offTopicWikiWriteError(messages, "edit_wiki_section", {
+      path: ".context/U0CFFEQ7HKM/open-loops.md",
+      section: "Active",
+      text: ROADY_NOTE,
+      mode: "append",
+    }),
+    undefined,
+  );
+  assert.equal(
+    offTopicWikiWriteError(messages, "edit_wiki_section", {
+      path: ".context/U0CFFEQ7HKM/open-loops.md",
+      section: "Active",
+      text: "- Text Roady Repair about Telecaster setup",
+      mode: "append",
+    }),
+    undefined,
+  );
+  const unsure = wikiWriteTopicVerdict(messages, "edit_wiki_section", {
+    path: "notes/k1-speed-race-results.md",
+    section: "Results",
+    text: KART_TEXT,
+    mode: "append",
+  });
+  assert.equal(unsure.decision, "unsure");
+  assert.ok(unsure.subjects.some((subject) => /Roady|Telecaster/i.test(subject.label)));
+});
+
+test("a reminder paraphrase that misses shop words asks instead of dropping the save", () => {
+  const messages = roadyThread("Remind me to text tomorrow night");
+  const verdict = wikiWriteTopicVerdict(messages, "edit_wiki_section", {
+    path: ".context/U0CFFEQ7HKM/open-loops.md",
+    section: "Active",
+    text: "- Follow up with the guitar shop",
+    mode: "append",
+  });
+  assert.equal(verdict.decision, "unsure");
+  assert.ok(verdict.subjects.length >= 1);
+  assert.match(verdict.subjects.map((subject) => subject.label).join(" "), /Roady|Telecaster/);
+});
+
+test("picking a chat subject keeps a matching note and otherwise saves that subject", () => {
+  const subjects = chatSubjectsForWikiSave(roadyThread("Remind me to text tomorrow night"));
+  const shop = subjects.find((subject) => /Roady|Telecaster/i.test(subject.label));
+  assert.ok(shop);
+  assert.equal(
+    noteForChosenSubject("- Text Roady Repair about Telecaster setup", shop),
+    "- Text Roady Repair about Telecaster setup",
+  );
+  assert.match(noteForChosenSubject("- Follow up with the guitar shop", shop), /Roady|Telecaster/);
+});
+
+test("a new subject after the Roady Repair turn blocks the old shop note", () => {
+  assert.match(
+    offTopicWikiWriteError(
+      roadyThread("What time does the farmers market open on Sunday?"),
+      "edit_wiki_section",
+      {
+        path: ".context/U0CFFEQ7HKM/open-loops.md",
+        section: "Active",
+        text: ROADY_NOTE,
+        mode: "append",
+      },
+    ) ?? "",
+    /Blocked/,
+  );
+});
+
 test("naming one word from the new subject does not smuggle the old topic back", () => {
   const messages = thread(GTA_MESSAGE);
   assert.match(
@@ -475,6 +572,10 @@ test("unsaved notice appears for blocked writes and clears when the same tool is
   assert.equal(unsavedWikiWriteNotice([blocked, { tool: "edit_wiki_section", ok: true, label: "ok" }]), "");
   assert.equal(unsavedWikiWriteNotice([{ tool: "find_events", ok: false, label: "no" }]), "");
   assert.equal(unsavedWikiWriteNotice([]), "");
+  assert.equal(
+    unsavedWikiWriteNotice([{ tool: "edit_wiki_section", ok: false, label: "Asked which note to save" }]),
+    "",
+  );
   const two = unsavedWikiWriteNotice([blocked, { ...blocked, tool: "create_wiki_page", target: "gravel-bike" }]);
   assert.match(two, /edit wiki section.*create wiki page \(gravel-bike\)/);
 });

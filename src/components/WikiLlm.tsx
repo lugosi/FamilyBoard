@@ -153,6 +153,13 @@ type PendingApproval = {
   items: { tool: string; label: string }[];
   expiresAt: string;
 };
+type UnsureWikiSave = {
+  id: string;
+  proposed: string;
+  subjects: { id: string; label: string }[];
+  expiresAt: string;
+};
+type UnsureWikiSaveResolved = "saved" | "skipped" | "expired";
 
 type ChatTurn = {
   role: "user" | "model";
@@ -165,6 +172,8 @@ type ChatTurn = {
   pendingApproval?: PendingApproval;
   /** Once resolved, hide Approve/Deny and show the outcome. */
   approvalResolved?: ApprovalResolved;
+  unsureWikiSave?: UnsureWikiSave;
+  unsureWikiSaveResolved?: UnsureWikiSaveResolved;
 };
 
 function approvalOutcome(m: ChatTurn): ApprovalResolved | undefined {
@@ -386,6 +395,93 @@ function ApprovalButtons({
       >
         {busy === `reject-${pendingId}` ? "Denying…" : "Deny"}
       </button>
+    </div>
+  );
+}
+
+function unsureSaveOutcome(m: ChatTurn): UnsureWikiSaveResolved | undefined {
+  if (m.unsureWikiSaveResolved) return m.unsureWikiSaveResolved;
+  if (m.unsureWikiSave && isPendingApprovalExpired(m.unsureWikiSave.expiresAt)) {
+    return "expired";
+  }
+  return undefined;
+}
+
+function UnsureSaveCard({
+  pending,
+  outcome,
+  busy,
+  selectedId,
+  onSelect,
+  onSave,
+  onSkip,
+}: {
+  pending: UnsureWikiSave;
+  outcome: UnsureWikiSaveResolved | undefined;
+  busy: string | null;
+  selectedId: string;
+  onSelect: (id: string) => void;
+  onSave: () => void;
+  onSkip: () => void;
+}) {
+  const heading =
+    outcome === "saved"
+      ? "Saved the chosen note"
+      : outcome === "skipped"
+        ? "Didn't save a wiki note"
+        : outcome === "expired"
+          ? "Expired — ask again to retry"
+          : "Which note should I save?";
+  return (
+    <div className="mt-4 rounded-2xl border border-sky-600/60 bg-sky-950/40 px-4 py-3.5 text-base leading-relaxed text-sky-50 shadow-[0_0_0_1px_rgba(56,189,248,0.12)]">
+      <p className="mb-2 font-semibold text-sky-50">{heading}</p>
+      <p className="mb-3 text-[1.05rem] leading-[1.55] text-sky-50/95">
+        These subjects are already in this chat. Pick the one to update.
+      </p>
+      {pending.proposed ? (
+        <p className="mb-3 whitespace-pre-wrap text-sm leading-relaxed text-sky-100/90">
+          Proposed note: {pending.proposed}
+        </p>
+      ) : null}
+      <fieldset className="mb-3 space-y-2" disabled={Boolean(outcome) || Boolean(busy)}>
+        <legend className="sr-only">Subjects from this chat</legend>
+        {pending.subjects.map((subject) => (
+          <label
+            key={subject.id}
+            className="flex cursor-pointer items-start gap-2 rounded-md border border-sky-800/70 bg-slate-950/40 px-3 py-2 text-sky-50"
+          >
+            <input
+              type="radio"
+              className="mt-1"
+              name={`unsure-save-${pending.id}`}
+              value={subject.id}
+              checked={selectedId === subject.id}
+              onChange={() => onSelect(subject.id)}
+            />
+            <span>{subject.label}</span>
+          </label>
+        ))}
+      </fieldset>
+      {!outcome ? (
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className={fbBtnApprove}
+            disabled={Boolean(busy) || !selectedId}
+            onClick={onSave}
+          >
+            {busy === `unsure-save-${pending.id}` ? "Saving…" : "Save selected"}
+          </button>
+          <button
+            type="button"
+            className={fbBtnDeny}
+            disabled={Boolean(busy)}
+            onClick={onSkip}
+          >
+            {busy === `unsure-skip-${pending.id}` ? "Skipping…" : "Don't save"}
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -647,6 +743,7 @@ export const WikiLlm = memo(function WikiLlm({
   const draftRef = useRef("");
   const approvalCardRef = useRef<HTMLDivElement | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [unsureChoice, setUnsureChoice] = useState<Record<string, string>>({});
   const [attachProgress, setAttachProgress] = useState<AttachUploadProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -1210,6 +1307,7 @@ export const WikiLlm = memo(function WikiLlm({
         quickActions?: AgentQuickAction[];
         skillsUsed?: AgentSkillUsed[];
         pendingApproval?: PendingApproval;
+        unsureWikiSave?: UnsureWikiSave;
         error?: string;
       }>(res);
       if (myGen !== chatRequestGenRef.current) return;
@@ -1223,6 +1321,7 @@ export const WikiLlm = memo(function WikiLlm({
           ...(json.quickActions?.length ? { quickActions: json.quickActions } : {}),
           ...(json.skillsUsed?.length ? { skillsUsed: json.skillsUsed } : {}),
           ...(json.pendingApproval ? { pendingApproval: json.pendingApproval } : {}),
+          ...(json.unsureWikiSave ? { unsureWikiSave: json.unsureWikiSave } : {}),
         },
       ];
       chatRef.current = withReply;
@@ -1443,6 +1542,89 @@ export const WikiLlm = memo(function WikiLlm({
         if (turn?.pendingApproval && !turn.approvalResolved) {
           const next = [...prev];
           next[idx] = { ...turn, approvalResolved: "expired" };
+          chatRef.current = next;
+          setChat(next);
+          await persistSession(next);
+        }
+      }
+      setError(message);
+    } finally {
+      window.clearTimeout(timer);
+      setBusy(null);
+      focusPrompt();
+    }
+  }
+
+  async function resolveUnsureSave(
+    turnIndex: number,
+    pending: UnsureWikiSave,
+    subjectId: string,
+    skip = false,
+  ) {
+    if (busy) return;
+    if (!skip && !subjectId) {
+      setError("Pick a subject from this chat.");
+      return;
+    }
+    setBusy(`${skip ? "unsure-skip" : "unsure-save"}-${pending.id}`);
+    setError(null);
+    const ac = new AbortController();
+    const timer = window.setTimeout(() => ac.abort(), 45_000);
+    try {
+      const res = await fetch("/api/agent/wiki-save-choice", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(skip ? { id: pending.id, skip: true } : { id: pending.id, subjectId }),
+        signal: ac.signal,
+      });
+      const json = await parseJsonSafe<{
+        reply?: string;
+        actions?: AgentAction[];
+        pendingApproval?: PendingApproval;
+        error?: string;
+      }>(res);
+      if (!res.ok) throw new Error(json.error || "Could not update that wiki save");
+      const prev = chatRef.current;
+      let idx = prev.findIndex(
+        (t) => t.role === "model" && t.unsureWikiSave?.id === pending.id && !t.unsureWikiSaveResolved,
+      );
+      if (idx < 0) idx = turnIndex;
+      const turn = prev[idx];
+      if (!turn || turn.role !== "model") return;
+      const next: ChatTurn[] = [...prev];
+      next[idx] = {
+        ...turn,
+        unsureWikiSaveResolved: skip ? "skipped" : "saved",
+        actions: [...(turn.actions ?? []), ...(json.actions ?? [])],
+      };
+      next.push({
+        role: "model",
+        content: json.reply || (skip ? "Didn't save a wiki note." : "Saved."),
+        actions: json.actions ?? [],
+        ...(json.pendingApproval ? { pendingApproval: json.pendingApproval } : {}),
+      });
+      chatRef.current = next;
+      setChat(next);
+      await persistSession(next);
+      if (json.actions?.some((a) => a.ok && WIKI_WRITE_TOOLS.has(a.tool) && !a.label.startsWith("Proposed:"))) {
+        setWikiRefreshKey((k) => k + 1);
+      }
+    } catch (e) {
+      const aborted = e instanceof Error && e.name === "AbortError";
+      const message = aborted
+        ? "That is taking too long. If nothing changed, try Save selected again."
+        : e instanceof Error
+          ? e.message
+          : "wiki_save_choice_error";
+      if (/expired/i.test(message)) {
+        const prev = chatRef.current;
+        const idx = prev.findIndex(
+          (t) => t.role === "model" && t.unsureWikiSave?.id === pending.id && !t.unsureWikiSaveResolved,
+        );
+        const turn = idx >= 0 ? prev[idx] : prev[turnIndex];
+        if (turn?.unsureWikiSave && !turn.unsureWikiSaveResolved) {
+          const next = [...prev];
+          next[idx >= 0 ? idx : turnIndex] = { ...turn, unsureWikiSaveResolved: "expired" };
           chatRef.current = next;
           setChat(next);
           await persistSession(next);
@@ -2389,6 +2571,34 @@ export const WikiLlm = memo(function WikiLlm({
                                   </button>
                                 ))}
                               </div>
+                            ) : null}
+                            {m.role === "model" && m.unsureWikiSave ? (
+                              <UnsureSaveCard
+                                pending={m.unsureWikiSave}
+                                outcome={unsureSaveOutcome(m)}
+                                busy={busy}
+                                selectedId={
+                                  unsureChoice[m.unsureWikiSave.id] ??
+                                  m.unsureWikiSave.subjects[0]?.id ??
+                                  ""
+                                }
+                                onSelect={(id) =>
+                                  setUnsureChoice((prev) => ({
+                                    ...prev,
+                                    [m.unsureWikiSave!.id]: id,
+                                  }))
+                                }
+                                onSave={() =>
+                                  void resolveUnsureSave(
+                                    i,
+                                    m.unsureWikiSave!,
+                                    unsureChoice[m.unsureWikiSave!.id] ??
+                                      m.unsureWikiSave!.subjects[0]?.id ??
+                                      "",
+                                  )
+                                }
+                                onSkip={() => void resolveUnsureSave(i, m.unsureWikiSave!, "", true)}
+                              />
                             ) : null}
                             {m.role === "model" && m.pendingApproval ? (
                               <ApprovalCard
