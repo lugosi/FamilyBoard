@@ -456,6 +456,69 @@ test("a longer note about the tires just discussed is allowed", () => {
   );
 });
 
+const roadyThread = (latest) => [
+  {
+    role: "user",
+    content: "Can you find the Telecaster setup place — Roady Repair, Steven, (424) 298-5114?",
+  },
+  {
+    role: "model",
+    content:
+      "Roady Repair (Steven, (424) 298-5114) can look at the Telecaster setup. I added that to active open loops.",
+  },
+  { role: "user", content: latest },
+];
+
+const ROADY_NOTE =
+  "- Roady Repair (Steven, (424) 298-5114) — Telecaster setup";
+
+test("reminder after the Roady Repair turn allows the open-loops note", () => {
+  const messages = roadyThread("Remind me to text tomorrow night");
+  assert.equal(
+    offTopicWikiWriteError(messages, "edit_wiki_section", {
+      path: ".context/U0CFFEQ7HKM/open-loops.md",
+      section: "Active",
+      text: ROADY_NOTE,
+      mode: "append",
+    }),
+    undefined,
+  );
+  assert.equal(
+    offTopicWikiWriteError(messages, "edit_wiki_section", {
+      path: ".context/U0CFFEQ7HKM/open-loops.md",
+      section: "Active",
+      text: "- Text Roady Repair about Telecaster setup",
+      mode: "append",
+    }),
+    undefined,
+  );
+  assert.match(
+    offTopicWikiWriteError(messages, "edit_wiki_section", {
+      path: "notes/k1-speed-race-results.md",
+      section: "Results",
+      text: KART_TEXT,
+      mode: "append",
+    }) ?? "",
+    /Blocked/,
+  );
+});
+
+test("a new subject after the Roady Repair turn blocks the old shop note", () => {
+  assert.match(
+    offTopicWikiWriteError(
+      roadyThread("What time does the farmers market open on Sunday?"),
+      "edit_wiki_section",
+      {
+        path: ".context/U0CFFEQ7HKM/open-loops.md",
+        section: "Active",
+        text: ROADY_NOTE,
+        mode: "append",
+      },
+    ) ?? "",
+    /Blocked/,
+  );
+});
+
 test("naming one word from the new subject does not smuggle the old topic back", () => {
   const messages = thread(GTA_MESSAGE);
   assert.match(
