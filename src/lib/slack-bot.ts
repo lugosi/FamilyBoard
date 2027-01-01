@@ -542,7 +542,11 @@ async function handle(msg: Incoming): Promise<void> {
         ? `\n\n*Actions — reply with one:*\n${result.quickActions.map((a) => `• ${a.label}`).join("\n")}`
         : "";
     const fileNotes = problems.length ? `\n${problems.map((p) => `⚠️ ${p}`).join("\n")}` : "";
-    const raw = `${result.reply}${footer}${quick}${fileNotes}`;
+    const unsure =
+      result.unsureWikiSave?.subjects.length
+        ? `\n\n*Which note should I save?* Reply with one subject from this chat:\n${result.unsureWikiSave.subjects.map((s) => `• ${s.label}`).join("\n")}`
+        : "";
+    const raw = `${result.reply}${footer}${quick}${unsure}${fileNotes}`;
     const charts: ChatChartSpec[] = [
       ...(result.charts ?? []),
       ...extractChatChartsFromText(result.reply),

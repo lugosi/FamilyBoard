@@ -20,7 +20,7 @@ export const TOPIC_FOCUS_RULES = [
   "The latest user message is the only task. Earlier messages are background: use them only when the latest message clearly continues that subject (a reminder, a short follow-up, or “that” / “it” / “save that”). When the latest message is a new subject, answer only that subject. Do not recap, continue, or write about the earlier one.",
   "When the latest message is only an acknowledgment (Cool, Thanks, Nice, Got it, 👍, and similar — not Yes / OK / Sure confirming an offer you just made), reply briefly about the last subject only. Do not call tools. Do not bring back an earlier open loop, calendar item, shopping thread, or personal-context note.",
   "When they ask what you know / remember about them (their profile, prefs, or personal context summary), answer with durable personal facts only. Do not mention open loops, pending tasks, upcoming calendar items, or hedge about older screenshots or attachments unless they asked about those. Open loops and plans belong only when they ask about tasks, plans, or what’s coming up.",
-  "Wiki writes — family wiki and `.context/` — may record a subject already in this chat when the latest message continues that subject (a reminder like “remind me to text tomorrow night”, “save that”, “update wiki”, or a short reply like “Both”). When the latest message is a new subject, write only that subject. The server rejects a write about an earlier subject after the chat has moved on. If a write is blocked or fails, never say it was saved: retry with a correct write or state plainly what was not saved.",
+  "Wiki writes — family wiki and `.context/` — may record a subject already in this chat when the latest message continues that subject (a reminder like “remind me to text tomorrow night”, “save that”, “update wiki”, or a short reply like “Both”). When the latest message is a new subject, write only that subject. The server rejects a write about an earlier subject after the chat has moved on. When a follow-up save is unsure, do not say it was saved and do not treat it as dropped: the board asks which subject from this chat to update. If a write is blocked or fails, never say it was saved: retry with a correct write or state plainly what was not saved.",
 ] as const;
 
 const WIKI_WRITE_TOOLS = new Set(["create_wiki_page", "edit_wiki_section", "rewrite_wiki_page"]);
@@ -130,33 +130,153 @@ export function selfKnowledgeToolError(
   return undefined;
 }
 
+export type ChatWikiSubject = {
+  id: string;
+  label: string;
+  gist: string;
+};
+
+export type WikiWriteTopicVerdict =
+  | { decision: "allow" }
+  | { decision: "block"; error: string }
+  | { decision: "unsure"; subjects: ChatWikiSubject[]; proposed: string };
+
+export type UnsureWikiSaveView = {
+  id: string;
+  proposed: string;
+  subjects: { id: string; label: string }[];
+  expiresAt: string;
+};
+
+/**
+ * Allow, block, or ask. A follow-up whose note does not clearly match this chat
+ * is unsure: the board should offer the subjects already on screen instead of
+ * dropping the write. A clear new subject still blocks an old note.
+ */
+type TopicChatMessage = { role: string; content: string };
+
+function asGeminiTurns(
+  messages: TopicChatMessage[],
+): Pick<GeminiMessage, "role" | "content">[] {
+  return messages.map((message) => ({
+    role: message.role === "user" ? "user" : "model",
+    content: message.content,
+  }));
+}
+
+export function wikiWriteTopicVerdict(
+  messages: TopicChatMessage[],
+  tool: string,
+  args: Record<string, unknown>,
+): WikiWriteTopicVerdict {
+  if (!WIKI_WRITE_TOOLS.has(tool)) return { decision: "allow" };
+  const turns = asGeminiTurns(messages);
+  const latest = latestUserText(turns);
+  if (!latest.trim()) return { decision: "allow" };
+  // Acknowledgments are handled by acknowledgmentToolError (no writes at all).
+  if (isAcknowledgmentText(latest)) return { decision: "block", error: ACK_TOOL_ERROR };
+  const written = writtenText(args);
+  if (!written.trim()) return { decision: "allow" };
+  const { prior, chat } = chatAroundLatest(turns);
+  if (latestContinuesChat(latest, prior)) {
+    // Reminder / "save that" / "Both": the note may name the subject already
+    // on screen, even when the latest sentence does not repeat those words.
+    if (!topicTokens(chat).length) return { decision: "allow" };
+    if (sharesChatTopic(chat, written)) return { decision: "allow" };
+    const subjects = chatSubjectsForWikiSave(messages);
+    if (subjects.length) {
+      return { decision: "unsure", subjects, proposed: written.trim() };
+    }
+    return { decision: "block", error: OFF_TOPIC_ERROR };
+  }
+  // New subject: the note must be about the latest message, not an earlier one.
+  if (sharesLatestSubject(latest, written, prior)) return { decision: "allow" };
+  return { decision: "block", error: OFF_TOPIC_ERROR };
+}
+
 export function offTopicWikiWriteError(
   messages: Pick<GeminiMessage, "role" | "content">[],
   tool: string,
   args: Record<string, unknown>,
 ): string | undefined {
-  if (!WIKI_WRITE_TOOLS.has(tool)) return undefined;
-  const latest = latestUserText(messages);
-  if (!latest.trim()) return undefined;
-  // Acknowledgments are handled by acknowledgmentToolError (no writes at all).
-  if (isAcknowledgmentText(latest)) return ACK_TOOL_ERROR;
-  const written = writtenText(args);
-  if (!written.trim()) return undefined;
-  const { prior, chat } = chatAroundLatest(messages);
-  if (latestContinuesChat(latest, prior)) {
-    // Reminder / "save that" / "Both": the note may name the subject already
-    // on screen, even when the latest sentence does not repeat those words.
-    if (!topicTokens(chat).length) return undefined;
-    if (sharesChatTopic(chat, written)) return undefined;
-    return OFF_TOPIC_ERROR;
+  const verdict = wikiWriteTopicVerdict(messages, tool, args);
+  if (verdict.decision === "allow") return undefined;
+  if (verdict.decision === "unsure") return UNSURE_TOPIC_ERROR;
+  return verdict.error;
+}
+
+/** Subjects already in this chat that a follow-up save could reasonably update. */
+export function chatSubjectsForWikiSave(
+  messages: TopicChatMessage[],
+): ChatWikiSubject[] {
+  const out: ChatWikiSubject[] = [];
+  for (const message of messages) {
+    if (message.role !== "user" && message.role !== "model" && message.role !== "assistant") continue;
+    if (message.role === "user" && isAcknowledgmentText(message.content)) continue;
+    const subject = topicTokens(message.content);
+    if (!subject.length) continue;
+    const gist = clipChatLabel(message.content, 140);
+    const label = clipChatLabel(message.content, 88);
+    if (!gist) continue;
+    const dup = out.find((existing) =>
+      topicTokens(existing.gist).some((token) =>
+        subject.some((candidate) => sameToken(token, candidate)),
+      ),
+    );
+    if (dup) {
+      if (gist.length > dup.gist.length) {
+        dup.gist = gist;
+        dup.label = label;
+      }
+      continue;
+    }
+    out.push({ id: `s${out.length + 1}`, label, gist });
   }
-  // New subject: the note must be about the latest message, not an earlier one.
-  if (sharesLatestSubject(latest, written, prior)) return undefined;
-  return OFF_TOPIC_ERROR;
+  return out.slice(-6);
+}
+
+/** Keep the model's note when it matches the chosen subject; otherwise save that subject's gist. */
+export function noteForChosenSubject(
+  proposed: string,
+  subject: ChatWikiSubject,
+): string {
+  const chosen = topicTokens(subject.gist);
+  const content = contentTokens(proposed);
+  if (content.some((token) => chosen.some((candidate) => sameToken(token, candidate)))) {
+    return proposed.trim();
+  }
+  const bullet = subject.gist.replace(/^\s*[-*]\s*/, "").trim();
+  return bullet ? `- ${bullet}` : proposed.trim();
+}
+
+export function applyChosenSubjectToWrite(
+  tool: string,
+  args: Record<string, unknown>,
+  note: string,
+): Record<string, unknown> {
+  if (tool === "edit_wiki_section") {
+    return { ...args, text: note, mode: typeof args.mode === "string" ? args.mode : "append" };
+  }
+  if (tool === "rewrite_wiki_page") {
+    return { ...args, body: note };
+  }
+  if (tool === "create_wiki_page") {
+    return { ...args, body: note };
+  }
+  return { ...args, text: note };
 }
 
 const OFF_TOPIC_ERROR =
   "Blocked: this wiki write is about a different topic than the latest user message and the recent conversation. If the user asked you to save what the thread has been about, retry with a write that records that subject. Otherwise answer the latest message only and do not update notes from an earlier topic. If you did not save something, say so plainly.";
+
+const UNSURE_TOPIC_ERROR =
+  "Not saved yet: this follow-up wiki write is unsure. Ask which subject already in this chat to update. Do not say the note was saved, and do not say it was dropped.";
+
+function clipChatLabel(text: string, max: number): string {
+  const one = messageBody(text).replace(/\s+/g, " ").trim();
+  if (!one) return "";
+  return one.length > max ? `${one.slice(0, max - 1)}…` : one;
+}
 
 function latestUserText(messages: Pick<GeminiMessage, "role" | "content">[]): string {
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -338,6 +458,7 @@ export function unsavedWikiWriteNotice(
   const unsaved: string[] = [];
   actions.forEach((action, i) => {
     if (action.ok || !WIKI_WRITE_TOOLS.has(action.tool)) return;
+    if (/asked which note/i.test(action.label)) return;
     const retried = actions
       .slice(i + 1)
       .some((later) => later.ok && later.tool === action.tool);
