@@ -81,6 +81,17 @@ Feature: WikiLLM AI tab
     When I click Approve
     Then the reply confirms the add and the event appears on the Board calendar after refresh
 
+  Scenario: Reminder choice is one tap
+    Given auth status has geminiConfigured true
+    When I send a reminder that is not yet a clear todo or calendar request (for example "That won't remind me")
+    And the assistant offers the family todo list or the calendar
+    Then the board chat shows tappable "To-do" and "Calendar" chips
+    When I tap "To-do" (or type To-do / Todo)
+    Then the todo is added in that turn without a second "say yes"
+    When instead I tap "Calendar"
+    Then the event is staged and the existing Approve / Deny card appears
+    And a passing mention still does not create a todo
+
   Scenario: Wiki section approval uses human add labels
     Given auth status has wikilmGithubConfigured true and geminiConfigured true
     When I send "Add a vinyl turntable to Rose's wishlist"

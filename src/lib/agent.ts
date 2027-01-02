@@ -49,6 +49,10 @@ const SHOPPING_LISTS_SKILL = `skills/shopping-lists.md — Named checklist lists
 import { AGENT_GROUNDING_RULES } from "./agent-grounding";
 import { TODO_POLICY_RULES, unrequestedTodoMutationError } from "./agent-todo-guard";
 import {
+  REMINDER_CHOICE_RULES,
+  withReminderChoiceChips,
+} from "./agent-reminder-choice";
+import {
   acknowledgmentToolError,
   applyChosenSubjectToWrite,
   isPureAcknowledgment,
@@ -1116,6 +1120,7 @@ function buildSystemPrompt(input: {
     "Use tools to act; never claim you changed the calendar, todos, or wiki unless a tool call succeeded (and was not pending_approval).",
     "Calendar writes and family-wiki writes (people/, house/, … — create/edit/move/delete, save_skill) need Approve/Deny first (web and Slack buttons; Slack also accepts reply approve / deny). Summarize what you proposed; do not say you already wrote those. Exception: create_wiki_page / edit_wiki_section inside the speaker's own `.context/<SlackUserId>/` folder apply immediately with NO Approve (silent personal continuity), unless the message has an attachment or you used search_web / fetch_url / scan_inbox / read_google_sheet this turn — then they are proposed like any other write. The speaker's own open-loops.md (the Active list) is the further exception: edit or rewrite of that one page applies immediately with NO Approve even after a web search or an attachment. Moving, deleting, or rewriting any other `.context/` page still needs Approve, and you cannot read or search other people's `.context/` folders.",
     ...TODO_POLICY_RULES,
+    ...REMINDER_CHOICE_RULES,
     "Durable facts still belong in other wiki folders (people, house, …), not todos.",
     "Only delete an event when the user explicitly asked to remove or cancel it. If a request is ambiguous (missing day or time), ask one short question instead of guessing.",
     input.timeZone === getDefaultTimeZone()
@@ -1686,10 +1691,11 @@ async function finalizeAgentResult(input: {
   channel: AgentChannel;
   conversationKey?: string;
 }): Promise<AgentResult> {
+  const quickActions = withReminderChoiceChips(input.reply, input.quickActions);
   const base: AgentResult = {
     reply: input.reply,
     actions: input.actions,
-    ...(input.quickActions?.length ? { quickActions: input.quickActions } : {}),
+    ...(quickActions?.length ? { quickActions } : {}),
     ...(input.skillsUsed?.length ? { skillsUsed: input.skillsUsed } : {}),
     ...(input.charts?.length ? { charts: input.charts } : {}),
   };
