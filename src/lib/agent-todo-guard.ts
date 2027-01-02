@@ -5,7 +5,7 @@ import type { GeminiMessage } from "./gemini";
  * user explicitly asked for that action (or confirmed an offer).
  */
 export const TODO_POLICY_RULES = [
-  "Todos are explicit family tasks or named checklist lists (title, optional owner(s), optional dueDate YYYY-MM-DD). NEVER call add_todo unless the user explicitly asks to add something to the todo, task, shopping, packing, or trip list (or says yes when you offer). Casual mentions, ideas, chores mentioned in passing, and open questions are NOT todo requests (in Slack, ongoing personal thoughts belong in `.context/<SlackUserId>/open-loops.md`, never the shared family todo list).",
+  "Todos are explicit family tasks or named checklist lists (title, optional owner(s), optional dueDate YYYY-MM-DD). NEVER call add_todo unless the user explicitly asks to add something to the todo, task, shopping, packing, or trip list (or says yes, To-do, or Todo when you offer). Casual mentions, ideas, chores mentioned in passing, and open questions are NOT todo requests (in Slack, ongoing personal thoughts belong in `.context/<SlackUserId>/open-loops.md`, never the shared family todo list).",
   "When adding or updating a todo, resolve relative dates ('tomorrow', 'Friday', 'next Monday') into dueDate as YYYY-MM-DD against today's date, and set owner when someone is named (comma-separated for multiple household people from people/members.md — not cats or wiki folder pages; use the speaker if they say 'for me' / 'my todo'). Shopping, packing, and trip prep use kind=list with nested line items (list= or shopping=true) — never one top-level todo per item. Prefer list_todos / add_todo / update_todo / complete_todo / delete_todo over hand-editing todos/list.md.",
   "Only call delete_todo when the user explicitly asked to delete or remove a todo.",
 ] as const;
@@ -35,6 +35,28 @@ const MODEL_OFFERED_ADD_RE =
 
 const MODEL_OFFERED_DELETE_RE =
   /\b(?:delete|remove|clear)\b[\s\S]{0,60}\b(?:to[\s-]?do|todos|list|item)\b/i;
+
+/** Typed To-do / Todo after an offer. Keep in sync with agent-reminder-choice.ts. */
+const SHORT_TODO_CHOICE_RE =
+  /^(?:the\s+)?to[\s-]?dos?(?:\s+list)?(?:\s+please)?[!?.]*$/i;
+
+const REMINDER_CHOICE_OFFER_RE =
+  /\b(?:to[\s-]?dos?|task\s+list|todo\s+list)\b[\s\S]{0,240}\bcalendar\b|\bcalendar\b[\s\S]{0,240}\b(?:to[\s-]?dos?|task\s+list|todo\s+list)\b/i;
+
+function isShortTodoChoice(text: string): boolean {
+  const words = text.split(/\s+/).filter(Boolean);
+  return words.length > 0 && words.length <= 4 && SHORT_TODO_CHOICE_RE.test(text);
+}
+
+function isReminderChoiceOffer(text: string): boolean {
+  return (
+    REMINDER_CHOICE_OFFER_RE.test(text) &&
+    /\bor\b/i.test(text) &&
+    /\b(?:want|shall|should|would|can|could|put|add|offer|remind|pick|choose|which)\b/i.test(
+      text,
+    )
+  );
+}
 
 const ADD_TODO_BLOCKED_ERROR =
   "Blocked: only call add_todo when the user explicitly asks to add something to the todo, task, or shopping list (or confirms your offer). Do not add todos proactively from casual conversation, questions, or open thoughts. Answer normally without adding a todo, or ask if they would like it added.";
@@ -99,12 +121,30 @@ export function isTodoAddRequested(
   const { latestUser, prevModel, prevUser } = lastMessages(messages);
   if (!latestUser) return false;
 
+  // A calendar pick after a reminder offer is not a todo add, even if the
+  // offer mentioned the todo list.
+  if (
+    /\bcalendar\b/i.test(latestUser) &&
+    !/\b(?:to[\s-]?dos?|task\s+list|shopping(?:\s+list)?)\b/i.test(latestUser)
+  ) {
+    return false;
+  }
+
   if (PREFIX_TODO_RE.test(latestUser)) return true;
   if (EXPLICIT_ADD_PHRASE_RE.test(latestUser)) return true;
   if (LIST_NOUN_RE.test(latestUser) && ADD_VERB_RE.test(latestUser)) return true;
 
   // Short follow-up like "yes, add it" after the assistant offered to add a todo.
   if (isShortConfirmation(latestUser) && MODEL_OFFERED_ADD_RE.test(prevModel)) {
+    return true;
+  }
+
+  // After a todo offer, or a todo-or-calendar reminder choice, "To-do" / "Todo"
+  // is the ask. Do not require a second "yes".
+  if (
+    isShortTodoChoice(latestUser) &&
+    (MODEL_OFFERED_ADD_RE.test(prevModel) || isReminderChoiceOffer(prevModel))
+  ) {
     return true;
   }
 

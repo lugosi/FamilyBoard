@@ -73,6 +73,49 @@ test("allows add_todo on short confirmation only when the assistant just offered
   assert.equal(isTodoAddRequested(withoutOffer), false);
 });
 
+test("allows add_todo when the user picks To-do or Todo after a reminder choice", () => {
+  const offer =
+    "I can put “Text Nick for the guitar” on the family todo list for tomorrow, or add it to the calendar.";
+  for (const choice of ["To-do", "Todo", "to-do", "Add it to the todo list"]) {
+    const thread = [
+      userTurn("That won't remind me"),
+      modelTurn(offer),
+      userTurn(choice),
+    ];
+    assert.equal(isTodoAddRequested(thread), true, `expected allowed: ${choice}`);
+    assert.equal(unrequestedTodoMutationError(thread, "add_todo"), undefined);
+  }
+
+  const calendarPick = [
+    userTurn("That won't remind me"),
+    modelTurn(offer),
+    userTurn("Calendar"),
+  ];
+  assert.equal(isTodoAddRequested(calendarPick), false);
+  assert.equal(
+    isTodoAddRequested([
+      userTurn("That won't remind me"),
+      modelTurn(offer),
+      userTurn("Add it to the calendar"),
+    ]),
+    false,
+  );
+});
+
+test("blocks a short To-do reply and a passing reminder mention when nothing was offered", () => {
+  assert.equal(isTodoAddRequested([userTurn("To-do")]), false);
+  assert.equal(isTodoAddRequested([userTurn("Todo")]), false);
+  assert.equal(isTodoAddRequested([userTurn("That won't remind me")]), false);
+  assert.equal(
+    isTodoAddRequested([
+      userTurn("That won't remind me"),
+      modelTurn("I saved that as an open loop."),
+      userTurn("To-do"),
+    ]),
+    false,
+  );
+});
+
 test("allows add_todo in direct continuation of a todo conversation", () => {
   const continuation = [
     userTurn("Show me the todo list"),
